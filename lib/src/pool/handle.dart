@@ -36,8 +36,12 @@ final class Slot {
   /// Reconnects that failed in a row, for the retry's backoff.
   int failures = 0;
 
+  /// Whether the slot is one of the pool's interactive workers, which
+  /// serve the [Interactive] requests while the others serve the rest.
+  final bool interactive;
+
   /// A slot served by [worker].
-  Slot(this.worker);
+  Slot(this.worker, {this.interactive = false});
 }
 
 /// A file opened through a [Smb2Pool], bound to one of its workers.

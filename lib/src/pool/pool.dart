@@ -88,6 +88,17 @@ final class Smb2Pool extends _PoolCore
   /// [Smb2ErrorType.notFound] for a share that does not exist, a network
   /// failure for a host that does not answer. [workers] below 1 throws
   /// [Smb2ErrorType.invalidParam].
+  ///
+  /// [interactiveWorkers] of the [workers] serve only the calls that take
+  /// a round trip or a few: [stat], [exists], [listDirectory], [statvfs],
+  /// [readlink], [echo], [mkdir], [rmdir], [deleteFile], [rename], [link],
+  /// [symlink], [truncate] and [setFileTimes]. The others serve the opens,
+  /// the reads and writes and the tree walks. A worker serves its calls one
+  /// at a time, so without them a [stat] waits for the chunk of a transfer
+  /// sent before it; with one, it waits only for the calls of its kind.
+  /// When every worker of one kind is down, its calls go to the other kind
+  /// until it is back. It must be less than [workers]; the default, 0, lets
+  /// every worker serve every call.
   static Future<Smb2Pool> connect({
     required String host,
     required String share,
@@ -95,6 +106,7 @@ final class Smb2Pool extends _PoolCore
     String? password,
     String? domain,
     int workers = 4,
+    int interactiveWorkers = 0,
     Duration timeout = const Duration(seconds: 30),
     bool seal = false,
     bool signing = false,
@@ -103,6 +115,12 @@ final class Smb2Pool extends _PoolCore
     if (workers < 1) {
       throw const Smb2Exception(
         'A pool needs at least one worker',
+        type: Smb2ErrorType.invalidParam,
+      );
+    }
+    if (interactiveWorkers < 0 || interactiveWorkers >= workers) {
+      throw const Smb2Exception(
+        'interactiveWorkers must be at least 0 and less than workers',
         type: Smb2ErrorType.invalidParam,
       );
     }
@@ -126,7 +144,8 @@ final class Smb2Pool extends _PoolCore
       throw failure;
     }
     final pool = Smb2Pool._([
-      for (final w in spawned) Slot(w as Worker),
+      for (final (i, w) in spawned.indexed)
+        Slot(w as Worker, interactive: i < interactiveWorkers),
     ], params);
     for (final slot in pool._slots) {
       pool._watch(slot, slot.worker);

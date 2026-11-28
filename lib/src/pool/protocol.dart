@@ -50,8 +50,14 @@ abstract interface class Write {
 /// A test-only fault injection, which the faults themselves do not touch.
 abstract interface class Injection {}
 
+/// A request that answers in one round trip or a few, which the pool's
+/// interactive workers serve, so that it does not wait behind a transfer
+/// (the `interactiveWorkers` of `Smb2Pool.connect`).
+abstract interface class Interactive {}
+
 /// Lists a directory.
-final class ListDirectory extends Request<List<Smb2DirEntry>> {
+final class ListDirectory extends Request<List<Smb2DirEntry>>
+    implements Interactive {
   /// The directory.
   final String path;
 
@@ -69,7 +75,7 @@ final class ListDirectoryIds extends Request<(int, int, List<Smb2DirEntry>)> {
 }
 
 /// Stats a path.
-final class Stat extends Request<Smb2Stat> {
+final class Stat extends Request<Smb2Stat> implements Interactive {
   /// The path.
   final String path;
 
@@ -78,7 +84,7 @@ final class Stat extends Request<Smb2Stat> {
 }
 
 /// Space statistics of the share that holds a path.
-final class StatVfs extends Request<Smb2StatVfs> {
+final class StatVfs extends Request<Smb2StatVfs> implements Interactive {
   /// The path.
   final String path;
 
@@ -87,7 +93,7 @@ final class StatVfs extends Request<Smb2StatVfs> {
 }
 
 /// Reads the target of a symbolic link.
-final class Readlink extends Request<String> {
+final class Readlink extends Request<String> implements Interactive {
   /// The link.
   final String path;
 
@@ -96,7 +102,7 @@ final class Readlink extends Request<String> {
 }
 
 /// Sends an echo.
-final class Echo extends Request<void> {
+final class Echo extends Request<void> implements Interactive {
   /// An echo.
   const Echo();
 }
@@ -165,7 +171,7 @@ final class WriteRange extends Request<void> implements Write, Mutation {
 }
 
 /// Creates a directory.
-final class Mkdir extends Request<void> {
+final class Mkdir extends Request<void> implements Interactive {
   /// The directory.
   final String path;
 
@@ -174,7 +180,7 @@ final class Mkdir extends Request<void> {
 }
 
 /// Removes a directory.
-final class Rmdir extends Request<void> implements Mutation {
+final class Rmdir extends Request<void> implements Mutation, Interactive {
   /// The directory.
   final String path;
 
@@ -189,7 +195,7 @@ final class Rmdir extends Request<void> implements Mutation {
 }
 
 /// Deletes a file.
-final class DeleteFile extends Request<void> implements Mutation {
+final class DeleteFile extends Request<void> implements Mutation, Interactive {
   /// The file.
   final String path;
 
@@ -204,7 +210,7 @@ final class DeleteFile extends Request<void> implements Mutation {
 }
 
 /// Renames or moves a path.
-final class Rename extends Request<void> implements Mutation {
+final class Rename extends Request<void> implements Mutation, Interactive {
   /// The path as it is.
   final String oldPath;
 
@@ -225,7 +231,7 @@ final class Rename extends Request<void> implements Mutation {
 }
 
 /// Creates a hard link.
-final class Link extends Request<void> implements Mutation {
+final class Link extends Request<void> implements Mutation, Interactive {
   /// The file the link names.
   final String existingPath;
 
@@ -243,7 +249,7 @@ final class Link extends Request<void> implements Mutation {
 }
 
 /// Creates a symbolic link.
-final class Symlink extends Request<void> {
+final class Symlink extends Request<void> implements Interactive {
   /// What the link points at.
   final String target;
 
@@ -258,7 +264,7 @@ final class Symlink extends Request<void> {
 }
 
 /// Truncates, or extends, a file.
-final class Truncate extends Request<void> implements Mutation {
+final class Truncate extends Request<void> implements Mutation, Interactive {
   /// The file.
   final String path;
 
@@ -276,7 +282,8 @@ final class Truncate extends Request<void> implements Mutation {
 }
 
 /// Sets the times of a path.
-final class SetFileTimes extends Request<void> implements Mutation {
+final class SetFileTimes extends Request<void>
+    implements Mutation, Interactive {
   /// The path.
   final String path;
 

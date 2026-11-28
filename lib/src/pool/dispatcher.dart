@@ -72,15 +72,31 @@ abstract class _PoolCore {
     }
   }
 
+  /// Whether some slots are interactive workers ([Smb2Pool.connect]'s
+  /// `interactiveWorkers`).
+  bool get _hasInteractive => _slots.any((s) => s.interactive);
+
   /// The least busy slot that is not reconnecting (round robin among
   /// equals), preferring live workers to ones whose reconnect failed; null
   /// when every slot is reconnecting.
-  Slot? _pickNow() {
+  ///
+  /// With interactive workers, [request] takes a slot of its class while
+  /// one of them is live, and any other slot when none is.
+  Slot? _pickNow([Request<Object?>? request]) {
+    if (request != null && _hasInteractive) {
+      final interactive = request is Interactive;
+      final own = _pickAmong((s) => s.interactive == interactive);
+      if (own != null && own.worker.isUsable) return own;
+    }
+    return _pickAmong((_) => true);
+  }
+
+  Slot? _pickAmong(bool Function(Slot) serves) {
     final start = _next++;
     Slot? best;
     for (var i = 0; i < _slots.length; i++) {
       final slot = _slots[(start + i) % _slots.length];
-      if (slot.reconnecting != null) continue;
+      if (slot.reconnecting != null || !serves(slot)) continue;
       if (best == null || _better(slot, best)) best = slot;
     }
     return best;
@@ -92,14 +108,14 @@ abstract class _PoolCore {
     return a.worker.load < b.worker.load;
   }
 
-  /// The first slot to finish reconnecting.
-  Future<Slot> _pickLater() async {
+  /// The first slot to finish reconnecting, for [request] as [_pickNow].
+  Future<Slot> _pickLater(Request<Object?> request) async {
     while (true) {
       await Future.any(
         _slots.map((s) => s.reconnecting ?? Future<void>.value()),
       ).catchError((Object _) {});
       _ensureOpen(null);
-      final slot = _pickNow();
+      final slot = _pickNow(request);
       if (slot != null) return slot;
     }
   }
@@ -148,7 +164,9 @@ abstract class _PoolCore {
         await _orCancel(Future.wait(closes), cancelToken, path);
       }
     }
-    Slot slot = _pickNow() ?? await _orCancel(_pickLater(), cancelToken, path);
+    Slot slot =
+        _pickNow(request) ??
+        await _orCancel(_pickLater(request), cancelToken, path);
     final worker = slot.worker;
     // A worker already dead never sends the request: repeating it is safe
     // whatever the call.
@@ -173,7 +191,7 @@ abstract class _PoolCore {
         if (!repeatable) throw e;
         // The slot cannot reconnect now: repeat on another live worker, or
         // report why the reconnect failed.
-        final other = _pickNow();
+        final other = _pickNow(request);
         if (other == null || !other.worker.isUsable) rethrow;
         slot = other;
         fresh = other.worker;

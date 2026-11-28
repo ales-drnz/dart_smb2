@@ -200,4 +200,70 @@ void main() {
       );
     });
   });
+
+  group('interactive workers', () {
+    late Smb2Pool split;
+    setUp(() async => split = await connectPool(interactiveWorkers: 1));
+    tearDown(() => split.disconnect());
+
+    test(
+      'a stat does not wait for an open stuck on the other worker',
+      () async {
+        final [interactive, bulk] = poolWorkers(split);
+        await bulk.hangNext();
+        final stuck = split.openFile(seedFile)
+          ..then(split.closeHandle).ignore();
+        final st = await split
+            .stat(seedFile)
+            .timeout(const Duration(seconds: 5));
+        expect(st.size, seedSize);
+        expect(interactive.isDead, isFalse);
+        bulk.killForTest();
+        await expectLater(
+          stuck.timeout(const Duration(seconds: 30)),
+          completion(isA<Smb2PoolHandle>()),
+        );
+      },
+    );
+
+    test(
+      'an open does not wait for a stat stuck on the other worker',
+      () async {
+        final [interactive, _] = poolWorkers(split);
+        await interactive.hangNext();
+        final stuck = split.stat(seedFile);
+        final handle = await split
+            .openFile(seedFile)
+            .timeout(const Duration(seconds: 5));
+        await split.closeHandle(handle);
+        interactive.killForTest();
+        expect(
+          (await stuck.timeout(const Duration(seconds: 30))).size,
+          seedSize,
+        );
+      },
+    );
+
+    test('a call goes to the other kind while its own is down', () async {
+      final [interactive, _] = poolWorkers(split);
+      await interactive.failNext(1);
+      // The stat fails over the network, the slot reconnects and the stat
+      // is repeated; meanwhile the opens keep their worker.
+      final st = await split.stat(seedFile);
+      expect(st.size, seedSize);
+      final handle = await split.openFile(seedFile);
+      await split.closeHandle(handle);
+    });
+
+    test('interactiveWorkers must be less than workers', () async {
+      await expectLater(
+        connectPool(interactiveWorkers: 2),
+        throwsType(Smb2ErrorType.invalidParam),
+      );
+      await expectLater(
+        connectPool(interactiveWorkers: -1),
+        throwsType(Smb2ErrorType.invalidParam),
+      );
+    });
+  });
 }

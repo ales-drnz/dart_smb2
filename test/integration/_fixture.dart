@@ -75,6 +75,7 @@ Smb2Client connectClient() => Smb2Client()
 /// A connected pool, to the server or to [host] (a [TcpProxy]'s).
 Future<Smb2Pool> connectPool({
   int workers = 2,
+  int interactiveWorkers = 0,
   Duration? timeout,
   String? host,
 }) => Smb2Pool.connect(
@@ -83,6 +84,7 @@ Future<Smb2Pool> connectPool({
   user: server.user,
   password: server.password,
   workers: workers,
+  interactiveWorkers: interactiveWorkers,
   timeout: timeout ?? const Duration(seconds: 30),
 );
 
