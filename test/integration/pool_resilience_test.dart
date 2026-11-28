@@ -131,6 +131,19 @@ void main() {
         await expectLater(stream.drain<void>(), throwsType(Smb2ErrorType.io));
       },
     );
+
+    test('a last chunk cut short fails the stream with io', () async {
+      // One chunk for the whole file: no read follows the short one.
+      final stream = pool.streamFile(seedFile);
+      await poolWorkers(pool).single.shortReadNext();
+      await expectLater(stream.drain<void>(), throwsType(Smb2ErrorType.io));
+    });
+
+    test('a chunk cut short before the end fails the stream with io', () async {
+      final stream = pool.streamFile(seedFile, chunkSize: 64 * 1024);
+      await poolWorkers(pool).single.shortReadNext();
+      await expectLater(stream.drain<void>(), throwsType(Smb2ErrorType.io));
+    });
   });
 
   group('worker death', () {
@@ -206,53 +219,38 @@ void main() {
     setUp(() async => split = await connectPool(interactiveWorkers: 1));
     tearDown(() => split.disconnect());
 
-    test(
-      'a stat does not wait for an open stuck on the other worker',
-      () async {
-        final [interactive, bulk] = poolWorkers(split);
-        await bulk.hangNext();
-        final stuck = split.openFile(seedFile)
-          ..then(split.closeHandle).ignore();
-        final st = await split
-            .stat(seedFile)
-            .timeout(const Duration(seconds: 5));
-        expect(st.size, seedSize);
-        expect(interactive.isDead, isFalse);
-        bulk.killForTest();
-        await expectLater(
-          stuck.timeout(const Duration(seconds: 30)),
-          completion(isA<Smb2PoolHandle>()),
-        );
-      },
-    );
+    test('an open waits for its own worker, the other one idle', () async {
+      final [_, bulk] = poolWorkers(split);
+      await bulk.hangNext();
+      final open = split.openFile(seedFile);
+      await expectLater(
+        open.timeout(const Duration(seconds: 2)),
+        throwsA(isA<TimeoutException>()),
+      );
+      bulk.killForTest();
+      await split.closeHandle(await open.timeout(const Duration(seconds: 30)));
+    });
 
-    test(
-      'an open does not wait for a stat stuck on the other worker',
-      () async {
-        final [interactive, _] = poolWorkers(split);
-        await interactive.hangNext();
-        final stuck = split.stat(seedFile);
-        final handle = await split
-            .openFile(seedFile)
-            .timeout(const Duration(seconds: 5));
-        await split.closeHandle(handle);
-        interactive.killForTest();
-        expect(
-          (await stuck.timeout(const Duration(seconds: 30))).size,
-          seedSize,
-        );
-      },
-    );
-
-    test('a call goes to the other kind while its own is down', () async {
+    test('a stat waits for its own worker, the other one idle', () async {
       final [interactive, _] = poolWorkers(split);
-      await interactive.failNext(1);
-      // The stat fails over the network, the slot reconnects and the stat
-      // is repeated; meanwhile the opens keep their worker.
-      final st = await split.stat(seedFile);
-      expect(st.size, seedSize);
-      final handle = await split.openFile(seedFile);
-      await split.closeHandle(handle);
+      await interactive.hangNext();
+      final stat = split.stat(seedFile);
+      await expectLater(
+        stat.timeout(const Duration(seconds: 2)),
+        throwsA(isA<TimeoutException>()),
+      );
+      interactive.killForTest();
+      expect((await stat.timeout(const Duration(seconds: 30))).size, seedSize);
+    });
+
+    test('a stat goes to the other worker while its own is dead', () async {
+      final [interactive, bulk] = poolWorkers(split);
+      interactive.killForTest();
+      expect((await split.stat(seedFile)).size, seedSize);
+      // Served by the other worker: the dead one was not asked, so not
+      // replaced.
+      expect(identical(poolWorkers(split).first, interactive), isTrue);
+      expect(bulk.isDead, isFalse);
     });
 
     test('interactiveWorkers must be less than workers', () async {

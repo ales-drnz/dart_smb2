@@ -31,6 +31,9 @@ extension WorkerFaults on Worker {
   /// The next handle read returns no bytes.
   Future<void> emptyReadNext() => call(const InjectEmptyRead());
 
+  /// The next handle read returns one byte fewer than asked.
+  Future<void> shortReadNext() => call(const InjectShortRead());
+
   /// How many files the worker holds open.
   Future<int> handleCount() => call(const InjectHandleCount());
 

@@ -166,14 +166,18 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
         dirs.add(at);
       }
     }
-    await _each(entries, (e) => _removeEntry(e, cancelToken));
+    await _each(entries, DeleteFile(root), (e) => _removeEntry(e, cancelToken));
     // Deepest first, as many at once as there are workers per level.
     final byDepth = <int, List<String>>{};
     for (final d in dirs) {
       byDepth.putIfAbsent('/'.allMatches(d).length, () => []).add(d);
     }
     for (final depth in byDepth.keys.toList()..sort((a, b) => b - a)) {
-      await _each(byDepth[depth]!, (d) => _gone(Rmdir(d), d, cancelToken));
+      await _each(
+        byDepth[depth]!,
+        Rmdir(root),
+        (d) => _gone(Rmdir(d), d, cancelToken),
+      );
     }
   }
 
@@ -197,9 +201,14 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
   }
 
   /// Runs [action] on each of [items], as many at once as there are
-  /// workers. After the first failure it starts no more, waits for those
-  /// in flight and throws that failure.
-  Future<void> _each<T>(List<T> items, Future<void> Function(T) action) async {
+  /// workers to serve [request]'s kind of call. After the first failure it
+  /// starts no more, waits for those in flight and throws that failure.
+  Future<void> _each<T>(
+    List<T> items,
+    Request<Object?> request,
+    Future<void> Function(T) action,
+  ) async {
+    final lanes = _lanesFor(request);
     var next = 0;
     Object? error;
     StackTrace? trace;
@@ -216,7 +225,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     }
 
     await Future.wait([
-      for (var i = 0; i < min(workerCount, items.length); i++) lane(),
+      for (var i = 0; i < min(lanes, items.length); i++) lane(),
     ]);
     if (error case final e?) Error.throwWithStackTrace(e, trace!);
   }
@@ -241,8 +250,8 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
   /// Lists the whole tree first, so [onProgress] gets the bytes copied so
   /// far and the total of all the files. Directories are created as needed
   /// and merge with existing ones; files are copied as [copy] does, as many
-  /// at once as the pool has workers, and an existing file fails the copy
-  /// unless [overwrite] is set. Symbolic links are skipped, and so are the links to a
+  /// at once as the pool has workers for transfers, and an existing file
+  /// fails the copy unless [overwrite] is set. Symbolic links are skipped, and so are the links to a
   /// directory that Samba shows as the directory, when [streamDirectory]
   /// would not enter them. A failure starts no further file, waits for the
   /// ones under way, and leaves what was copied.
@@ -294,7 +303,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     // The files as many at once as there are workers, each through its own
     // temporary file: the progress is the sum of what each has copied.
     var done = 0;
-    await _each(files, (name) async {
+    await _each(files, Open(src), (name) async {
       var mine = 0;
       final copied = await copy(
         _under(src, name),
@@ -318,8 +327,8 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
   /// The entries of the directory [path] as a stream; with [recursive], the
   /// entries of every directory below it too, each directory followed by
   /// its contents. A recursive walk lists the directories next in line
-  /// ahead, as many at once as the pool has workers, and still yields them
-  /// in the same order.
+  /// ahead, as many at once as the pool has workers for them, and still
+  /// yields them in the same order.
   ///
   /// Each entry's [Smb2DirEntry.name] is its path relative to [path]
   /// (`Album/01.flac`), with `/` separators. Links are listed but not
@@ -331,8 +340,8 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
   /// [Smb2ErrorType.notSupported].
   ///
   /// The stream lists further only when the listener asks for more, so
-  /// pausing the subscription stops it once the listings already sent are
-  /// back, and cancelling it ends them at once.
+  /// pausing or cancelling the subscription sends no more listings; those
+  /// already sent finish on their workers, and their results are dropped.
   Stream<Smb2DirEntry> streamDirectory(
     String path, {
     bool recursive = false,

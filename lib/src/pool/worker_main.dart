@@ -67,6 +67,7 @@ final class _Server {
   int failNext = 0;
   bool hangNext = false;
   bool emptyReadNext = false;
+  bool shortReadNext = false;
 
   _Server(this.client, this.replies, this.commands);
 
@@ -152,7 +153,10 @@ final class _Server {
             client.readNative(
               h,
               offset: offset,
-              length: left <= 0 ? 0 : (length < left ? length : left),
+              // A negative length is left to readNative, which rejects it.
+              length: length < 0 || length < left
+                  ? length
+                  : (left <= 0 ? 0 : left),
             ),
           );
         } finally {
@@ -223,6 +227,12 @@ final class _Server {
           emptyReadNext = false;
           return const NativeBytes(0, 0);
         }
+        if (shortReadNext && length > 1) {
+          shortReadNext = false;
+          return _bytes(
+            client.readNative(h, offset: offset, length: length - 1),
+          );
+        }
         return _bytes(client.readNative(h, offset: offset, length: length));
       case WriteHandle(:final id, :final length, :final offset):
         client.writeNative(
@@ -254,6 +264,9 @@ final class _Server {
         return null;
       case InjectEmptyRead():
         emptyReadNext = true;
+        return null;
+      case InjectShortRead():
+        shortReadNext = true;
         return null;
       case InjectHandleCount():
         return handles.length;

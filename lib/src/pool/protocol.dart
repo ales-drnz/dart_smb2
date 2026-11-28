@@ -432,6 +432,13 @@ final class InjectEmptyRead extends Request<void> implements Injection {
   const InjectEmptyRead();
 }
 
+/// Test only: the next handle read returns one byte fewer than asked, as a
+/// file cut short after its open would.
+final class InjectShortRead extends Request<void> implements Injection {
+  /// Shortens the next handle read.
+  const InjectShortRead();
+}
+
 /// Test only: answers how many files the worker holds open.
 final class InjectHandleCount extends Request<int> implements Injection {
   /// Counts the open handles.

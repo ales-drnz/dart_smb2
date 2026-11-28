@@ -5,8 +5,8 @@
 - `Smb2Pool.connect` takes `interactiveWorkers`: workers kept for the calls of one round trip, so a `stat` no longer waits behind a transfer.
 
 **Changed**
-- `streamDirectory`, `copyTree` and the recursive `rmdir` list several directories at once, one per worker, in the same order.
-- `copyTree` copies as many files at once as the pool has workers.
+- `streamDirectory`, `copyTree` and the recursive `rmdir` list several directories at once, one per worker that serves them, in the same order.
+- `copyTree` copies as many files at once as the pool has workers for transfers.
 - With more than one worker, `streamFile` and `downloadToFile` keep two reads queued: at most three chunks are in memory.
 - `readFileRange` past the end of the file returns what is left, instead of failing with `invalidParam` for a large `length`.
 - Opening a file to read it no longer asks the server for its size apart: one round trip fewer.

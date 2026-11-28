@@ -101,11 +101,19 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
           if (stopped) return;
           reads.throwIfCancelled(path: path);
           received += chunk.length;
-          // A short chunk means the file ended early: the read queued after
-          // it comes back empty and fails the stream above.
+          // A short chunk means the file ended early: a read queued after
+          // it comes back empty and fails the stream above, and after the
+          // last one the check below does.
           refill();
           onProgress?.call(received, size);
           controller.add(chunk);
+        }
+        if (received < size) {
+          throw Smb2Exception(
+            'The file shrank while it was read: $received of $size bytes',
+            type: Smb2ErrorType.io,
+            path: path,
+          );
         }
         // Read to the end: the stream is done once the file is closed, so
         // the listener can delete or rename it next.
