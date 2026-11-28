@@ -419,9 +419,16 @@ final class Smb2Client implements Finalizable {
   /// ends first.
   Uint8List readFileRange(String path, {int offset = 0, required int length}) {
     _checkRange(offset, length, path);
-    final handle = openFile(path);
+    final (handle, size) = openFileWithSize(path);
     try {
-      return readFromHandle(handle, offset: offset, length: length);
+      // The size comes with the open: past it, a read would only cost a
+      // round trip to learn that the file ends.
+      final left = size - offset;
+      return readFromHandle(
+        handle,
+        offset: offset,
+        length: left <= 0 ? 0 : (length < left ? length : left),
+      );
     } finally {
       closeHandle(handle);
     }
@@ -617,7 +624,7 @@ final class Smb2Client implements Finalizable {
   (Smb2Handle, int) openFileWithSize(String path) {
     final handle = openFile(path);
     try {
-      return (handle, _fstatSize(handle));
+      return (handle, _openSize(handle));
     } catch (_) {
       closeHandle(handle);
       rethrow;
@@ -920,13 +927,17 @@ final class Smb2Client implements Finalizable {
     return handle;
   }
 
-  int _fstatSize(Smb2Handle handle) {
+  /// The size of the file at the moment [handle] was opened, which the
+  /// reply to the CREATE carries: libsmb2 keeps it, and smb2_lseek to the
+  /// end reads it back with no request to the server. The handle's own
+  /// offset moves, which no call of this client reads: they all pass one.
+  int _openSize(Smb2Handle handle) {
     final fh = _live(handle);
-    return using((arena) {
-      final out = arena<smb2_stat_64>();
-      _check(smb2_fstat(_ctx, fh, out), 'Fstat failed', path: handle.path);
-      return out.ref.smb2_size;
-    });
+    final size = smb2_lseek(_ctx, fh, 0, _seekEnd, nullptr);
+    if (size < 0) {
+      throw _error(_ctx, 'Seek failed', rc: size, path: handle.path);
+    }
+    return size;
   }
 
   /// The native handle of an open [handle] of this client.
@@ -994,6 +1005,10 @@ const int _readlinkBufferSize = 4096;
 
 /// Read size when the server reports no MaxReadSize.
 const int _readChunkFallback = 1024 * 1024;
+
+/// The whence of smb2_lseek that seeks from the end: SEEK_END, 2 on every
+/// platform libsmb2 is built for.
+const int _seekEnd = 2;
 
 /// Write size when the server reports no MaxWriteSize.
 const int _writeChunkFallback = 1024 * 1024;

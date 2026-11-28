@@ -143,9 +143,18 @@ final class _Server {
           client.closeHandle(h);
         }
       case ReadRange(:final path, :final offset, :final length):
-        final h = client.openFile(path);
+        final (h, size) = client.openFileWithSize(path);
         try {
-          return _bytes(client.readNative(h, offset: offset, length: length));
+          // No read past the size the open gave: it would only cost a
+          // round trip to learn that the file ends.
+          final left = size - offset;
+          return _bytes(
+            client.readNative(
+              h,
+              offset: offset,
+              length: left <= 0 ? 0 : (length < left ? length : left),
+            ),
+          );
         } finally {
           client.closeHandle(h);
         }

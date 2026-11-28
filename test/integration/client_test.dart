@@ -483,9 +483,25 @@ void main() {
     });
 
     test('a read too large to allocate fails with invalidParam', () {
+      final handle = client.openFile(seedFile);
+      try {
+        expect(
+          () => client.readFromHandle(handle, length: 1 << 62),
+          failsWith(Smb2ErrorType.invalidParam),
+        );
+      } finally {
+        client.closeHandle(handle);
+      }
+    });
+
+    test('a range longer than the file reads to its end', () {
       expect(
-        () => client.readFileRange(seedFile, length: 1 << 62),
-        failsWith(Smb2ErrorType.invalidParam),
+        client.readFileRange(seedFile, offset: 10, length: 1 << 62),
+        hasLength(seedSize - 10),
+      );
+      expect(
+        client.readFileRange(seedFile, offset: seedSize + 5, length: 10),
+        isEmpty,
       );
     });
 
