@@ -5,14 +5,21 @@
 /// Streams, downloads, uploads and copies through a pool.
 part of 'pool.dart';
 
+/// The reads [Smb2Pool.streamFile] keeps queued on its worker when the
+/// pool has others: a call queued behind them on the same worker would
+/// wait for both, so a pool of one keeps one.
+const int _readAhead = 2;
+
 /// The streaming and whole-file transfers of [Smb2Pool].
 mixin _PoolTransfers on _PoolCore, _PoolCalls {
   /// Streams the file at [path] in chunks of [chunkSize] bytes, keeping
   /// one handle open for the whole read and the next chunk in flight while
   /// the listener handles the current one.
   ///
-  /// The stream waits while its listener is paused, so at most two chunks
-  /// are in memory. [onProgress] gets the bytes received so far and the
+  /// The stream waits while its listener is paused, so at most three chunks
+  /// are in memory: the one the listener has and two read ahead, or one
+  /// when the pool has a single worker, which every other call shares.
+  /// [onProgress] gets the bytes received so far and the
   /// file size after each chunk. Cancelling the subscription closes the
   /// handle, and its future completes without error; [cancelToken] also
   /// closes it, and ends the stream with a [Smb2ErrorType.cancelled]
@@ -34,7 +41,8 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
 
     Future<void> pump() async {
       Smb2PoolHandle? handle;
-      Future<Uint8List>? next;
+      // The reads sent and not yet handed to the listener, in file order.
+      final ahead = Queue<Future<Uint8List>>();
       try {
         if (chunkSize <= 0) {
           throw Smb2Exception(
@@ -59,10 +67,21 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
           cancelToken: reads,
         )..ignore();
         var received = 0;
-        if (size > 0 && !stopped) next = fetch(0);
-        while (next != null) {
-          final chunk = await next;
-          next = null;
+        var sent = 0;
+        // Keeps _readAhead reads queued on the worker, so it starts the next
+        // one as soon as it hands one back instead of waiting for this
+        // isolate to ask: a busy frame here no longer stalls the transfer.
+        final depth = workerCount > 1 ? _readAhead : 1;
+        void refill() {
+          while (ahead.length < depth && sent < size && !stopped) {
+            ahead.add(fetch(sent));
+            sent += min(chunkSize, size - sent);
+          }
+        }
+
+        refill();
+        while (ahead.isNotEmpty) {
+          final chunk = await ahead.removeFirst();
           if (stopped) return;
           if (chunk.isEmpty) {
             throw Smb2Exception(
@@ -71,8 +90,8 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
               path: path,
             );
           }
-          // One chunk waits here while the listener holds the one before:
-          // two in memory at most.
+          // A chunk waits here while the listener holds the one before, and
+          // no read is sent meanwhile: depth + 1 in memory at most.
           while (controller.isPaused && !stopped && !reads.isCancelled) {
             await Future.any([
               (resumed ??= Completer<void>()).future,
@@ -82,7 +101,9 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
           if (stopped) return;
           reads.throwIfCancelled(path: path);
           received += chunk.length;
-          if (received < size) next = fetch(received);
+          // A short chunk means the file ended early: the read queued after
+          // it comes back empty and fails the stream above.
+          refill();
           onProgress?.call(received, size);
           controller.add(chunk);
         }
@@ -94,8 +115,10 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
         if (!stopped) controller.addError(e, st);
       } finally {
         unlink();
-        // A read still in flight when the listener left: drop its result.
-        next?.ignore();
+        // Reads still in flight when the listener left: drop their results.
+        for (final read in ahead) {
+          read.ignore();
+        }
         // Left early: the close may queue behind a read stuck on the network.
         if (handle != null) _closeLater(handle);
         if (!stopped) unawaited(controller.close());
@@ -364,6 +387,12 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
     void Function(int copied, int total)? onProgress,
     Smb2CancelToken? cancelToken,
   }) async {
+    // Both checks at once, on two workers when there are: a failure of the
+    // second is observed here and still received by its `await`, after the
+    // first, so the errors keep their order.
+    final taken = overwrite
+        ? null
+        : (exists(destination, cancelToken: cancelToken)..ignore());
     final from = await stat(source, cancelToken: cancelToken);
     if (from.isDirectory) {
       throw Smb2Exception(
@@ -372,7 +401,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
         path: source,
       );
     }
-    if (!overwrite && await exists(destination, cancelToken: cancelToken)) {
+    if (taken != null && await taken) {
       throw Smb2Exception(
         'The destination exists',
         type: Smb2ErrorType.alreadyExists,
