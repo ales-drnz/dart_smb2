@@ -21,6 +21,8 @@ import 'dart:io';
 
 import 'package:ffigen/ffigen.dart';
 
+import 'libsmb2_ahead.dart';
+
 /// Calls that neither block nor touch the network, bound as leaf calls.
 /// (Not smb2_init_context: it looks up the login name through NSS.)
 const _leaf = {
@@ -85,11 +87,14 @@ Future<void> main() async {
     );
     exit(1);
   }
-  final functions = File.fromUri(scripts.resolve('verify/symbols.txt'))
-      .readAsLinesSync()
-      .map((l) => l.trim())
-      .where((l) => l.isNotEmpty && !l.startsWith('#'))
-      .toSet();
+  final functions =
+      File.fromUri(scripts.resolve('verify/symbols.txt'))
+          .readAsLinesSync()
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty && !l.startsWith('#'))
+          .toSet()
+        // Also when the checkout is the pinned release's, which predates them.
+        ..addAll(libsmb2Ahead);
 
   const headers = {
     'libsmb2.h',
