@@ -11,8 +11,5 @@
 /// released binary yet needs a run-time check that the libsmb2 loaded has
 /// it.
 ///
-/// smb2_lseek is upstream API that every binary exports already
-/// (libsmb2-scripts' verify/exports.txt): only the verified list of
-/// libsmb2-r14 does not name it, so no run-time check is needed. It leaves
-/// this set with the next release.
-const libsmb2Ahead = <String>{'smb2_lseek'};
+/// None at libsmb2-r15: smb2_lseek, bound ahead of r14, is in its list.
+const libsmb2Ahead = <String>{};
