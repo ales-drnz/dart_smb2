@@ -155,6 +155,24 @@ external int smb2_link(
   ffi.Pointer<ffi.Char> newpath,
 );
 
+/// Sync lseek()
+@ffi.Native<
+  ffi.Int64 Function(
+    ffi.Pointer<smb2_context>,
+    ffi.Pointer<smb2fh>,
+    ffi.Int64,
+    ffi.Int,
+    ffi.Pointer<ffi.Uint64>,
+  )
+>(isLeaf: true)
+external int smb2_lseek(
+  ffi.Pointer<smb2_context> smb2,
+  ffi.Pointer<smb2fh> fh,
+  int offset,
+  int whence,
+  ffi.Pointer<ffi.Uint64> current_offset,
+);
+
 /// Sync mkdir()
 @ffi.Native<
   ffi.Int Function(ffi.Pointer<smb2_context>, ffi.Pointer<ffi.Char>)

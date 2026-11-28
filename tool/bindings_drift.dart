@@ -28,8 +28,12 @@ import 'dart:io';
 /// Functions bound ahead of the pinned release: patched into
 /// libsmb2-scripts already, and in no released binary yet. The package
 /// must then check at run time whether the libsmb2 it loaded has them.
-/// None at libsmb2-r12.
-const _ahead = <String>{};
+///
+/// smb2_lseek is upstream API that every binary exports already
+/// (libsmb2-scripts' verify/exports.txt): only the verified list of
+/// libsmb2-r14 does not name it, so no run-time check is needed. It leaves
+/// this set with the next release.
+const _ahead = <String>{'smb2_lseek'};
 
 /// The problems found, empty when nothing drifted. [root] is the package
 /// root; [scripts] a libsmb2-scripts checkout, or null.

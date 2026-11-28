@@ -35,6 +35,7 @@ const _leaf = {
   'smb2_get_max_write_size',
   'smb2_get_error',
   'smb2_get_nterror',
+  'smb2_lseek',
   'nterror_to_errno',
   'nterror_to_str',
   'smb2_closedir',
