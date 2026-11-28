@@ -76,6 +76,15 @@ abstract class _PoolCore {
   /// `interactiveWorkers`).
   bool get _hasInteractive => _slots.any((s) => s.interactive);
 
+  /// How many slots serve [request]'s class: the interactive ones for an
+  /// [Interactive] request and the others for the rest, or all of them
+  /// when the pool has no interactive workers.
+  int _lanesFor(Request<Object?> request) {
+    if (!_hasInteractive) return _slots.length;
+    final interactive = request is Interactive;
+    return _slots.where((s) => s.interactive == interactive).length;
+  }
+
   /// The least busy slot that is not reconnecting (round robin among
   /// equals), preferring live workers to ones whose reconnect failed; null
   /// when every slot is reconnecting.

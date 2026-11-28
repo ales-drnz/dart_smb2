@@ -240,12 +240,12 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
   ///
   /// Lists the whole tree first, so [onProgress] gets the bytes copied so
   /// far and the total of all the files. Directories are created as needed
-  /// and merge with existing ones; files are copied one at a time as
-  /// [copy] does, and an existing file fails the copy unless [overwrite]
-  /// is set. Symbolic links are skipped, and so are the links to a
+  /// and merge with existing ones; files are copied as [copy] does, as many
+  /// at once as the pool has workers, and an existing file fails the copy
+  /// unless [overwrite] is set. Symbolic links are skipped, and so are the links to a
   /// directory that Samba shows as the directory, when [streamDirectory]
-  /// would not enter them. A failure stops the copy and leaves what was
-  /// copied before it.
+  /// would not enter them. A failure starts no further file, waits for the
+  /// ones under way, and leaves what was copied.
   Future<int> copyTree(
     String source,
     String destination, {
@@ -273,12 +273,13 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
       0,
       (sum, s) => sum + (s.stat?.isFile ?? false ? s.stat!.size : 0),
     );
-    var done = 0;
     onProgress?.call(0, total);
+    final files = <String>[];
     for (final step in steps) {
       final st = step.stat;
       if (st == null) {
-        // A directory it enters; the links the server follows are skipped.
+        // A directory it enters, before anything inside it; the links the
+        // server follows are skipped.
         if (!step.link) {
           await mkdir(
             _under(dst, step.name),
@@ -287,25 +288,38 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
           );
         }
       } else if (st.isFile) {
-        final before = done;
-        done += await copy(
-          _under(src, step.name),
-          _under(dst, step.name),
-          overwrite: overwrite,
-          chunkSize: chunkSize,
-          onProgress: onProgress == null
-              ? null
-              : (copied, _) => onProgress(before + copied, total),
-          cancelToken: cancelToken,
-        );
+        files.add(step.name);
       }
     }
+    // The files as many at once as there are workers, each through its own
+    // temporary file: the progress is the sum of what each has copied.
+    var done = 0;
+    await _each(files, (name) async {
+      var mine = 0;
+      final copied = await copy(
+        _under(src, name),
+        _under(dst, name),
+        overwrite: overwrite,
+        chunkSize: chunkSize,
+        onProgress: onProgress == null
+            ? null
+            : (copied, _) {
+                done += copied - mine;
+                mine = copied;
+                onProgress(done, total);
+              },
+        cancelToken: cancelToken,
+      );
+      done += copied - mine;
+    });
     return done;
   }
 
-  /// The entries of the directory [path] as a stream, one listing request
-  /// at a time; with [recursive], the entries of every directory below it
-  /// too, each directory followed by its contents.
+  /// The entries of the directory [path] as a stream; with [recursive], the
+  /// entries of every directory below it too, each directory followed by
+  /// its contents. A recursive walk lists the directories next in line
+  /// ahead, as many at once as the pool has workers, and still yields them
+  /// in the same order.
   ///
   /// Each entry's [Smb2DirEntry.name] is its path relative to [path]
   /// (`Album/01.flac`), with `/` separators. Links are listed but not
@@ -316,8 +330,9 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
   /// never makes a loop. A tree deeper than 256 levels fails with
   /// [Smb2ErrorType.notSupported].
   ///
-  /// The stream lists the next directory only when the listener asks for
-  /// more, so pausing or cancelling the subscription stops it.
+  /// The stream lists further only when the listener asks for more, so
+  /// pausing the subscription stops it once the listings already sent are
+  /// back, and cancelling it ends them at once.
   Stream<Smb2DirEntry> streamDirectory(
     String path, {
     bool recursive = false,
@@ -334,13 +349,17 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     }
   }
 
-  /// Walks the tree at [root], depth first, one listing at a time.
+  /// Walks the tree at [root], depth first.
   ///
   /// Yields each entry as listed, with its stat; and, without one, each
   /// directory it lists, before its contents ('' for [root]). A directory
   /// whose `..` is not the directory it was listed in ([parentId] for
   /// [root], when not 0), or whose id was listed already, is a link the
   /// server follows: it is yielded with `link` set and not entered.
+  ///
+  /// The directories next in line are listed ahead, as many at once as
+  /// there are workers, and their results taken in the same order: the
+  /// walk yields what one listing at a time would.
   Stream<({String name, Smb2Stat? stat, bool link})> _walk(
     String root, {
     required bool recursive,
@@ -348,37 +367,69 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     Smb2CancelToken? cancelToken,
   }) async* {
     final seen = <int>{};
-    // Directories still to list, with the id of the one they are in.
+    // Directories still to list, with the id of the one they are in: the
+    // last is the next.
     final pending = <(String, int)>[('', parentId)];
-    while (pending.isNotEmpty) {
-      final (rel, parent) = pending.removeLast();
-      if (rel.isNotEmpty && '/'.allMatches(rel).length >= _maxTreeDepth) {
-        throw Smb2Exception(
-          'More than $_maxTreeDepth levels: a link loop?',
-          type: Smb2ErrorType.notSupported,
-          path: _under(root, rel),
-        );
-      }
+    // The listings sent for directories of [pending], by relative path.
+    final listings = <String, Future<(int, int, List<Smb2DirEntry>)>>{};
+    // Cancelled by [cancelToken], and when the walk ends: a listing sent
+    // ahead and not wanted any more stops there.
+    final ahead = Smb2CancelToken();
+    var unlink = _noop;
+    if (cancelToken != null) {
+      if (cancelToken.isCancelled) ahead.cancel(cancelToken.reason);
+      unlink = cancelToken.register(() => ahead.cancel(cancelToken.reason));
+    }
+    // As many listings at once as there are workers to serve them.
+    final lanes = _lanesFor(ListDirectoryIds(root));
+    bool tooDeep(String rel) =>
+        rel.isNotEmpty && '/'.allMatches(rel).length >= _maxTreeDepth;
+    // A failure is observed here and received by the `await` that takes
+    // the listing, in walk order.
+    Future<(int, int, List<Smb2DirEntry>)> list(String rel) {
       final dir = _under(root, rel);
-      final (self, up, entries) = await _run<(int, int, List<Smb2DirEntry>)>(
+      return _run<(int, int, List<Smb2DirEntry>)>(
         ListDirectoryIds(dir),
         path: dir,
-        cancelToken: cancelToken,
-      );
-      if ((up != 0 && parent != 0 && up != parent) ||
-          (self != 0 && !seen.add(self))) {
-        yield (name: rel, stat: null, link: true);
-        continue;
+        cancelToken: ahead,
+      )..ignore();
+    }
+
+    try {
+      while (pending.isNotEmpty) {
+        final (rel, parent) = pending.removeLast();
+        if (tooDeep(rel)) {
+          throw Smb2Exception(
+            'More than $_maxTreeDepth levels: a link loop?',
+            type: Smb2ErrorType.notSupported,
+            path: _under(root, rel),
+          );
+        }
+        final current = listings.remove(rel) ?? list(rel);
+        for (var i = pending.length - 1; i >= 0; i--) {
+          if (listings.length + 1 >= lanes) break;
+          final next = pending[i].$1;
+          if (!tooDeep(next)) listings[next] ??= list(next);
+        }
+        final (self, up, entries) = await current;
+        if ((up != 0 && parent != 0 && up != parent) ||
+            (self != 0 && !seen.add(self))) {
+          yield (name: rel, stat: null, link: true);
+          continue;
+        }
+        yield (name: rel, stat: null, link: false);
+        final dirs = <(String, int)>[];
+        for (final e in entries) {
+          final name = rel.isEmpty ? e.name : '$rel/${e.name}';
+          yield (name: name, stat: e.stat, link: false);
+          if (recursive && e.isDirectory) dirs.add((name, self));
+        }
+        // Depth first, in listing order.
+        pending.addAll(dirs.reversed);
       }
-      yield (name: rel, stat: null, link: false);
-      final dirs = <(String, int)>[];
-      for (final e in entries) {
-        final name = rel.isEmpty ? e.name : '$rel/${e.name}';
-        yield (name: name, stat: e.stat, link: false);
-        if (recursive && e.isDirectory) dirs.add((name, self));
-      }
-      // Depth first, in listing order.
-      pending.addAll(dirs.reversed);
+    } finally {
+      unlink();
+      if (listings.isNotEmpty) ahead.cancel();
     }
   }
 }

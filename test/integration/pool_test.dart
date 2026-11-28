@@ -586,6 +586,66 @@ void main() {
   });
 
   group('trees', () {
+    test('a walk on 4 workers yields what a walk on 1 does', () async {
+      final root = scratch.path('wide');
+      for (var a = 0; a < 5; a++) {
+        for (var b = 0; b < 3; b++) {
+          await pool.mkdir('$root/d$a/e$b', recursive: true);
+          await pool.writeFile('$root/d$a/e$b/f', pattern(a + b + 1));
+        }
+        await pool.writeFile('$root/d$a/g', pattern(a + 1));
+      }
+      Future<List<String>> walk(int workers) async {
+        final p = await connectPool(workers: workers);
+        try {
+          return await p
+              .streamDirectory(root, recursive: true)
+              .map((e) => e.name)
+              .toList();
+        } finally {
+          await p.disconnect();
+        }
+      }
+
+      final one = await walk(1);
+      expect(one, hasLength(5 * (1 + 1 + 3 * 2)));
+      expect(await walk(4), one);
+    });
+
+    test('copyTree on 4 workers reports the sum of its copies', () async {
+      final root = scratch.path('wide_copy');
+      await pool.mkdir('$root/d0', recursive: true);
+      await pool.mkdir('$root/d1');
+      for (var i = 0; i < 6; i++) {
+        await pool.writeFile('$root/d${i % 2}/f$i', pattern(1000 * (i + 1)));
+      }
+      final p = await connectPool(workers: 4);
+      try {
+        final seen = <int>[];
+        var last = 0;
+        final total = await p.copyTree(
+          root,
+          scratch.path('wide_copied'),
+          onProgress: (copied, all) {
+            expect(copied, greaterThanOrEqualTo(last));
+            expect(all, 21000);
+            last = copied;
+            seen.add(copied);
+          },
+        );
+        expect(total, 21000);
+        expect(seen.last, 21000);
+        for (var i = 0; i < 6; i++) {
+          expect(
+            await p.readFile(scratch.path('wide_copied/d${i % 2}/f$i')),
+            pattern(1000 * (i + 1)),
+          );
+        }
+      } finally {
+        await p.disconnect();
+      }
+    });
+
     test(
       'mkdir -p creates the missing levels and accepts existing ones',
       () async {
