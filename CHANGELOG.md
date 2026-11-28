@@ -1,3 +1,17 @@
+## [0.6.0] - unreleased
+
+### All platforms
+**Added**
+- `Smb2Pool.connect` takes `interactiveWorkers`: that many of the workers serve only the calls of a round trip or a few (`stat`, `exists`, `listDirectory`, `mkdir`, `rename`, `deleteFile` and the like), and the others the opens, the transfers and the tree walks. A `stat` no longer waits for the chunk of a transfer sent before it. The default, 0, keeps every worker serving every call.
+
+**Changed**
+- `streamDirectory`, `copyTree` and the recursive `rmdir` list the directories next in line ahead, as many at once as there are workers, and still yield them in the same order. On a link with latency a tree walk is several times faster.
+- `copyTree` copies its files as many at once as the pool has workers.
+- With more than one worker, `streamFile` and `downloadToFile` keep two reads queued on their worker, so the next one starts as soon as one comes back: at most three chunks are in memory, where there were two. A pool of one worker keeps one read queued, as before, so the calls behind it do not wait for two.
+- `readFileRange` with a range past the end of the file returns what is left without asking the server for more; before, a too large `length` could fail with `invalidParam` when the buffer could not be allocated.
+- `readFile`, `readFileRange`, `openFileWithSize`, `streamFile`, `downloadToFile` and `copy` take the size of the file from the reply to the open: one round trip fewer for each.
+- `copy` checks the source and the destination at the same time.
+
 ## [0.5.0] - 21-11-2026
 
 ### libsmb2-r14
