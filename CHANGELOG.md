@@ -1,4 +1,10 @@
-## [0.6.0] - unreleased
+## [0.6.0] - 29-11-2026
+
+### libsmb2-r15
+**All platforms**
+- A large directory lists in far fewer round trips: each request asks for as much as the server negotiated.
+- On SMB 3.1.1, signing uses AES-GMAC when the server offers it, several times faster than AES-CMAC.
+- A request that times out half written closes the connection, instead of corrupting the next one.
 
 ### All platforms
 **Added**
@@ -11,6 +17,7 @@
 - `readFileRange` past the end of the file returns what is left, instead of failing with `invalidParam` for a large `length`.
 - Opening a file to read it no longer asks the server for its size apart: one round trip fewer.
 - `copy` checks the source and the destination at the same time.
+- The bundled libsmb2 is `libsmb2-r15`. A libsmb2 of your own, set through `hooks.user_defines`, must be a build of libsmb2-scripts at `libsmb2-r15`.
 
 ## [0.5.0] - 21-11-2026
 

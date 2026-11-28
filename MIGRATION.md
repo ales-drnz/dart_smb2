@@ -1,3 +1,23 @@
+# Migrating to 0.6.0
+
+0.6.0 adds `interactiveWorkers` to `Smb2Pool.connect` and removes no API.
+Code that builds with 0.5.0 builds with 0.6.0 unchanged. Two things
+behave differently.
+
+## libsmb2-r15
+
+The hook bundles `libsmb2-r15`. A libsmb2 of your own that
+`hooks.user_defines` points at must be a build of libsmb2-scripts at
+`libsmb2-r15`: with `libsmb2-r14`, as with any other release, connecting
+fails with an `Smb2Exception` of type `notSupported` that names the
+release it found.
+
+## readFileRange past the end
+
+`readFileRange` with a range that runs past the end of the file returns
+what is left of the file. A `length` too large to allocate used to fail
+with `invalidParam`; it now reads to the end instead.
+
 # Migrating to 0.5.0
 
 0.5.0 moves to libsmb2 7.0.0; it adds no API and removes none. Code that
