@@ -358,9 +358,10 @@ final class _Async {
     _kick();
   }
 
-  /// The connection failed under the event loop: everything in flight
-  /// fails with [e]. libsmb2 still holds the sub-reads' buffers; their
-  /// callbacks free them, with a shutdown at the latest when the worker
+  /// The connection failed under the event loop, which closed its socket:
+  /// everything in flight fails with [e]. libsmb2 still holds the
+  /// sub-reads' buffers, which no byte reaches any more; their callbacks
+  /// free the worker's own, with a shutdown at the latest when the worker
   /// disconnects. A close waiting for them answers at once: the handle
   /// stays the client's, which closes it when it disconnects.
   void _break(Smb2Exception e) {

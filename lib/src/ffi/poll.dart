@@ -101,12 +101,6 @@ int pollSocket(int fd, int events, int timeoutMs) {
   }
 }
 
-/// Two poll entries, the socket's and the wake-up descriptor's, allocated
-/// once per isolate (a pipelined worker polls many times a second) and
-/// never freed.
-final Pointer<_PollFd> _pair = calloc<_PollFd>(2);
-final Pointer<_WsaPollFd> _wsaPair = calloc<_WsaPollFd>(2);
-
 /// Waits up to [timeoutMs] milliseconds for [events] on the socket [fd] or
 /// for [wakeEvents] on [wakeFd], and returns the socket's events (0 when
 /// none, or when poll failed: EINTR included) and whether [wakeFd] is
@@ -120,25 +114,77 @@ final Pointer<_WsaPollFd> _wsaPair = calloc<_WsaPollFd>(2);
   int timeoutMs,
 ) {
   final withSocket = fd >= 0;
+  // The two entries, the wake-up descriptor's and the socket's, are made
+  // for each poll: a top-level buffer would outlive every worker isolate.
   if (_wsaPoll case final wsaPoll?) {
-    final p = _wsaPair;
-    p[0]
-      ..fd = wakeFd
-      ..events = wakeEvents
-      ..revents = 0;
-    p[1]
-      ..fd = fd
-      ..events = events
-      ..revents = 0;
-    final rc = wsaPoll(p, withSocket ? 2 : 1, timeoutMs);
-    if (rc <= 0) return (revents: 0, woke: false, failed: rc < 0);
-    return (
-      revents: withSocket ? p[1].revents & 0xFFFF : 0,
-      woke: p[0].revents != 0,
-      failed: false,
-    );
+    final p = calloc<_WsaPollFd>(2);
+    try {
+      return _wsaPollPair(
+        wsaPoll,
+        p,
+        fd,
+        events,
+        wakeFd,
+        wakeEvents,
+        withSocket,
+        timeoutMs,
+      );
+    } finally {
+      calloc.free(p);
+    }
   }
-  final p = _pair;
+  final p = calloc<_PollFd>(2);
+  try {
+    return _posixPollPair(
+      p,
+      fd,
+      events,
+      wakeFd,
+      wakeEvents,
+      withSocket,
+      timeoutMs,
+    );
+  } finally {
+    calloc.free(p);
+  }
+}
+
+({int revents, bool woke, bool failed}) _wsaPollPair(
+  _WsaPoll wsaPoll,
+  Pointer<_WsaPollFd> p,
+  int fd,
+  int events,
+  int wakeFd,
+  int wakeEvents,
+  bool withSocket,
+  int timeoutMs,
+) {
+  p[0]
+    ..fd = wakeFd
+    ..events = wakeEvents
+    ..revents = 0;
+  p[1]
+    ..fd = fd
+    ..events = events
+    ..revents = 0;
+  final rc = wsaPoll(p, withSocket ? 2 : 1, timeoutMs);
+  if (rc <= 0) return (revents: 0, woke: false, failed: rc < 0);
+  return (
+    revents: withSocket ? p[1].revents & 0xFFFF : 0,
+    woke: p[0].revents != 0,
+    failed: false,
+  );
+}
+
+({int revents, bool woke, bool failed}) _posixPollPair(
+  Pointer<_PollFd> p,
+  int fd,
+  int events,
+  int wakeFd,
+  int wakeEvents,
+  bool withSocket,
+  int timeoutMs,
+) {
   p[0]
     ..fd = wakeFd
     ..events = wakeEvents

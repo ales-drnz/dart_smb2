@@ -68,20 +68,24 @@ final class WakeChannel {
 
   /// Reads every byte waiting on [readFd], so the next poll waits again.
   static void drain(int readFd) {
-    final buf = _drainBuffer;
-    if (Platform.isWindows) {
-      while (_ws.recv(readFd, buf, _drainSize, 0) > 0) {}
-    } else {
-      while (_posix.read(readFd, buf.cast(), _drainSize) > 0) {}
+    final buf = calloc<Uint8>(_drainSize);
+    try {
+      if (Platform.isWindows) {
+        while (_ws.recv(readFd, buf, _drainSize, 0) > 0) {}
+      } else {
+        while (_posix.read(readFd, buf.cast(), _drainSize) > 0) {}
+      }
+    } finally {
+      calloc.free(buf);
     }
   }
 }
 
-/// One byte for [WakeChannel.signal], and the buffer of
-/// [WakeChannel.drain]: allocated once per isolate, never freed.
+/// One byte for [WakeChannel.signal], which the main isolate sends: made
+/// once for it, never freed. The worker's [WakeChannel.drain] makes its
+/// buffer for each drain instead, which a worker that ends does not keep.
 final Pointer<Uint8> _byte = calloc<Uint8>();
 const int _drainSize = 256;
-final Pointer<Uint8> _drainBuffer = calloc<Uint8>(_drainSize);
 
 // ─── POSIX ─────────────────────────────────────────────────────────────────
 

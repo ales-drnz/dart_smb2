@@ -249,6 +249,7 @@ final class Smb2Pipeline {
       // EINTR is worth another poll; a poll that keeps failing at once
       // would spin until the requests time out.
       if (++_pollFailures > 100) {
+        _drop(ctx);
         throw const Smb2Exception(
           'Poll failed',
           type: Smb2ErrorType.connection,
@@ -260,12 +261,21 @@ final class Smb2Pipeline {
     // With no events this only expires the requests past their timeout.
     if (smb2_service(ctx, polled.revents) < 0) {
       final e = _error(ctx, 'smb2_service failed');
+      _drop(ctx);
       throw e.isNetworkFailure
           ? e
           : Smb2Exception(e.message, type: Smb2ErrorType.connection);
     }
     return polled.woke;
   }
+
+  /// Closes the socket of a connection that failed under the event loop.
+  /// smb2_service() leaves it open after a reply it could not parse, sign
+  /// or decrypt, and the replies of the reads that just failed could still
+  /// land in buffers their callers took back. Closed, nothing arrives: the
+  /// next sync call fails at once and completes what is queued, with a
+  /// shutdown that writes no buffer.
+  void _drop(Pointer<smb2_context> ctx) => smb2_close_context(ctx);
 
   /// After the context is gone, whose destruction ran the last callbacks.
   void _close() {
