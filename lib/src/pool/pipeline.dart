@@ -155,22 +155,9 @@ final class _Async {
       return;
     }
     final n = server.faults.readLength(length);
-    final Pointer<Uint8> buf;
-    if (into != null) {
-      buf = Pointer<Uint8>.fromAddress(into);
-    } else {
-      try {
-        buf = malloc<Uint8>(n);
-        // package:ffi reports a failed allocation as an ArgumentError.
-        // ignore: avoid_catching_errors
-      } on ArgumentError {
-        throw Smb2Exception(
-          'Cannot allocate $n bytes for the read',
-          type: Smb2ErrorType.invalidParam,
-          path: h.path,
-        );
-      }
-    }
+    final buf = into != null
+        ? Pointer<Uint8>.fromAddress(into)
+        : allocateBytes(n, 'the read', h.path);
     final r = _Read(c, id, h, offset, n, buf, owned: into == null);
     _reads[c.id] = r;
     _readsOf[id] = (_readsOf[id] ?? 0) + 1;

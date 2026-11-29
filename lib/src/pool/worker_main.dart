@@ -17,6 +17,7 @@ import 'dart:math';
 
 import 'package:ffi/ffi.dart';
 
+import '../ffi/allocate.dart';
 import '../ffi/wake.dart';
 import '../smb2_client.dart';
 import '../smb2_error_type.dart';
