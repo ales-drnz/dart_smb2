@@ -65,6 +65,29 @@ external int smb2_connect_share(
   ffi.Pointer<ffi.Char> user,
 );
 
+/// Sync copychunk(). If the server returns copy-limit information together
+/// with an error status, reply is populated before the error is returned.
+@ffi.Native<
+  ffi.Int Function(
+    ffi.Pointer<smb2_context>,
+    ffi.Uint32,
+    ffi.Pointer<smb2_srv_copychunk_resume_key>,
+    ffi.Pointer<smb2fh>,
+    ffi.Pointer<smb2_srv_copychunk>,
+    ffi.Uint32,
+    ffi.Pointer<smb2_srv_copychunk_reply>,
+  )
+>()
+external int smb2_copychunk(
+  ffi.Pointer<smb2_context> smb2,
+  int ctl_code,
+  ffi.Pointer<smb2_srv_copychunk_resume_key> resume_key,
+  ffi.Pointer<smb2fh> dstfh,
+  ffi.Pointer<smb2_srv_copychunk> chunks,
+  int chunk_count,
+  ffi.Pointer<smb2_srv_copychunk_reply> reply,
+);
+
 /// Destroy an smb2 context.
 @ffi.Native<ffi.Void Function(ffi.Pointer<smb2_context>)>()
 external void smb2_destroy_context(ffi.Pointer<smb2_context> smb2);
@@ -349,6 +372,20 @@ external int smb2_rename2(
   int flags,
 );
 
+/// Sync request-resume-key()
+@ffi.Native<
+  ffi.Int Function(
+    ffi.Pointer<smb2_context>,
+    ffi.Pointer<smb2fh>,
+    ffi.Pointer<smb2_srv_copychunk_resume_key>,
+  )
+>()
+external int smb2_request_resume_key(
+  ffi.Pointer<smb2_context> smb2,
+  ffi.Pointer<smb2fh> fh,
+  ffi.Pointer<smb2_srv_copychunk_resume_key> resume_key,
+);
+
 /// Sync rmdir()
 @ffi.Native<
   ffi.Int Function(ffi.Pointer<smb2_context>, ffi.Pointer<ffi.Char>)
@@ -560,6 +597,8 @@ const int SMB2_CHANGE_NOTIFY_REPLY_SIZE = 9;
 const int SMB2_CHANGE_NOTIFY_REQUEST_SIZE = 32;
 
 const int SMB2_CHANGE_NOTIFY_WATCH_TREE = 1;
+
+const int SMB2_FSCTL_SRV_COPYCHUNK_WRITE = 1343730;
 
 const int SMB2_NOTIFY_CHANGE_FILE_ACTION_ADDED = 1;
 
@@ -795,6 +834,58 @@ enum smb2_share_info_level {
     2 => SMB2_SHARE_INFO_2,
     _ => throw ArgumentError('Unknown value for smb2_share_info_level: $value'),
   };
+}
+
+final class smb2_srv_copychunk extends ffi.Struct {
+  @ffi.Uint64()
+  external int source_offset;
+
+  @ffi.Uint64()
+  external int target_offset;
+
+  @ffi.Uint32()
+  external int length;
+
+  @ffi.Uint32()
+  external int reserved;
+
+  static ffi.Pointer<smb2_srv_copychunk> $allocate(
+    ffi.Allocator $allocator, {
+    required int source_offset,
+    required int target_offset,
+    required int length,
+    required int reserved,
+  }) => $allocator<smb2_srv_copychunk>()
+    ..ref.source_offset = source_offset
+    ..ref.target_offset = target_offset
+    ..ref.length = length
+    ..ref.reserved = reserved;
+}
+
+final class smb2_srv_copychunk_reply extends ffi.Struct {
+  @ffi.Uint32()
+  external int chunks_written;
+
+  @ffi.Uint32()
+  external int chunk_bytes_written;
+
+  @ffi.Uint32()
+  external int total_bytes_written;
+
+  static ffi.Pointer<smb2_srv_copychunk_reply> $allocate(
+    ffi.Allocator $allocator, {
+    required int chunks_written,
+    required int chunk_bytes_written,
+    required int total_bytes_written,
+  }) => $allocator<smb2_srv_copychunk_reply>()
+    ..ref.chunks_written = chunks_written
+    ..ref.chunk_bytes_written = chunk_bytes_written
+    ..ref.total_bytes_written = total_bytes_written;
+}
+
+final class smb2_srv_copychunk_resume_key extends ffi.Struct {
+  @ffi.Array.multi([24])
+  external ffi.Array<ffi.Uint8> resume_key;
 }
 
 final class smb2_stat_64 extends ffi.Struct {
