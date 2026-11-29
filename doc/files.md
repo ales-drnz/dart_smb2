@@ -95,7 +95,7 @@ await pool.copy('Album/01.flac', 'Backup/01.flac',
 await pool.copyTree('Album', 'Backup/Album', overwrite: true);
 ```
 
-SMB2 has no copy that every server offers, so the data passes through your machine: `copy` streams the file as `streamFile` reads it and writes it to a temporary file next to the destination, which takes the destination's place once complete. Without `overwrite`, an existing destination fails with `alreadyExists` before any data is read. A failure or a cancellation removes the temporary file. `copyTree` lists the whole tree first, so its progress counts the bytes of every file, then creates the directories and copies the files one at a time. Symbolic links are skipped, and so are the links Samba follows that `streamDirectory` does not enter.
+`copy` copies the file to a temporary file next to the destination, which takes the destination's place once complete. The server copies the data itself (`FSCTL_SRV_COPYCHUNK_WRITE`, 16 MiB a request, so progress and cancellation come between requests), and the data never crosses the network; a server that refuses it, because it has no server-side copy or does not allow it on the share, gets the data through your machine instead, read as `downloadToFile` reads it, and the pool does not ask it again. Without `overwrite`, an existing destination fails with `alreadyExists` before any data is copied. A failure or a cancellation removes the temporary file. `copyTree` lists the whole tree first, so its progress counts the bytes of every file, then creates the directories, a level at a time, and copies the files, as many at once as the pool has workers for transfers. Symbolic links are skipped, and so are the links Samba follows that `streamDirectory` does not enter.
 
 ## Watching a directory
 
