@@ -60,7 +60,7 @@ await for (final chunk in stream) {
 }
 ```
 
-The stream keeps one file handle open and keeps the next two chunks on their way while you handle the current one, or the next one when the pool has a single worker. It waits while its listener is paused, so at most three chunks (4 MiB each by default, see `chunkSize`) are in memory. Cancelling the subscription or the token closes the handle.
+The stream keeps one file handle open and keeps the next two chunks on their way while you handle the current one, or the next one when the pool has a single worker that is not pipelined. It waits while its listener is paused, so at most three chunks (4 MiB each by default, see `chunkSize`) are in memory. Cancelling the subscription or the token closes the handle.
 
 ### Downloading to disk
 

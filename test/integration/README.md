@@ -40,6 +40,8 @@ SMB2_USER=testuser
 SMB2_PASS=testpass
 ```
 
+`SMB2_TEST_PIPELINED=1` in the environment connects every pool of the suites with `pipelined: true`. `SMB2_CONTAINER` in `.env.test` names the Samba container the tests `docker exec` into, when it is not `dart-smb2-test`.
+
 The container binds `127.0.0.1` only. If port 445 is taken (macOS File Sharing, another SMB server), set another `SMB2_HOST_PORT` in `.env.test`: the tests connect to `127.0.0.1:<port>`.
 
 ## Teardown

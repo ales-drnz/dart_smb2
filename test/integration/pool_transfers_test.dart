@@ -173,6 +173,7 @@ void main() {
           final src = scratch.path('ssn_src'), dst = scratch.path('ssn_dst');
           final data = pattern(20 * _mib, 4);
           await pool.writeFile(src, data);
+          final spawns = Worker.debugSpawns;
           var failed = false;
           final n = await pool.copy(
             src,
@@ -187,6 +188,8 @@ void main() {
           expect(n, data.length);
           expect(sameBytes(await pool.readFile(dst), data), isTrue);
           expect(serverCopyRefused(pool), isFalse);
+          // The failure did happen: the worker was replaced.
+          expect(Worker.debugSpawns, spawns + 1);
         } finally {
           await pool.disconnect();
         }
@@ -452,7 +455,9 @@ void main() {
       try {
         final data = pattern(8 * _mib + 7, 4);
         final file = await localFile('wan', data);
+        final spawns = Worker.debugSpawns;
         var failed = false;
+        var armed = false;
         final progress = <int>[];
         final n = await pool.uploadFile(
           file.path,
@@ -465,11 +470,16 @@ void main() {
             // The worker with the write sent ahead: the write after it
             // fails as a dropped connection would.
             for (final w in poolWorkers(pool)) {
-              if (w.load > 0) w.failNext(1).ignore();
+              if (w.load > 0) {
+                armed = true;
+                w.failNext(1).ignore();
+              }
             }
           },
         );
         expect(n, data.length);
+        expect(armed, isTrue, reason: 'no write was queued on a worker');
+        expect(Worker.debugSpawns, spawns + 1);
         expect(progress, orderedEquals([...progress]..sort()));
         expect(progress.last, data.length);
         expect(

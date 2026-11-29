@@ -139,7 +139,8 @@ void main() {
       try {
         final token = Smb2CancelToken();
         final read = pool.readFromHandle(h, length: big, cancelToken: token);
-        await Future<void>.delayed(const Duration(milliseconds: 2));
+        // Cancelled once its sub-reads are out, not after a guessed delay.
+        await eventually(() async => await worker.inFlight() > 0);
         token.cancel();
         await expectLater(read, throwsType(Smb2ErrorType.cancelled));
         await eventually(() async => await worker.inFlight() == 0);
@@ -211,10 +212,12 @@ void main() {
       final (h, _) = await pool.openFileWithSize(bigFile);
       try {
         var readDone = false;
-        final read = pool
-            .readFromHandle(h, length: big)
-            .whenComplete(() => readDone = true);
-        await Future<void>.delayed(const Duration(milliseconds: 1));
+        // Four whole reads, so the stat has more than a loopback's few
+        // milliseconds to overtake them in.
+        final read = Future.wait([
+          for (var i = 0; i < 4; i++) pool.readFromHandle(h, length: big),
+        ]).whenComplete(() => readDone = true);
+        await eventually(() async => await worker.inFlight() > 0);
         await pool.stat(bigFile);
         expect(readDone, isFalse, reason: 'the stat waited for the read');
         await read;
@@ -284,7 +287,16 @@ void main() {
         if (o is Smb2Exception) {
           expect(o.isNetworkFailure, isTrue, reason: '$o');
         } else {
-          expect(o, anyOf(isA<Uint8List>(), isA<Smb2Stat>(), anything));
+          expect(
+            o,
+            anyOf(
+              isA<Uint8List>(),
+              isA<Smb2Stat>(),
+              isA<Smb2StatVfs>(),
+              isNull,
+            ),
+            reason: 'neither a result nor a network failure',
+          );
         }
       }
       // A fresh call reaches the server over a new connection.

@@ -10,6 +10,8 @@ library;
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
+// ignore: implementation_imports, the counters are package-internal
+import 'package:dart_smb2/src/pool/test_hooks.dart';
 import 'package:test/test.dart';
 
 import '_fixture.dart';
@@ -40,6 +42,23 @@ void main() {
         expect(sameBytes(got, data), isTrue);
       });
     }
+
+    test('a small file takes one request, a larger one more', () async {
+      final w = poolWorkers(pool).single;
+      final path = scratch.path('rf_count');
+      final before = await w.fileCompounds();
+      await pool.writeFile(path, pattern(5000, 3));
+      expect(await w.fileCompounds(), before + 1);
+      await pool.readFile(path);
+      expect(await w.fileCompounds(), before + 2);
+      await pool.readFileRange(path, offset: 10, length: 100);
+      expect(await w.fileCompounds(), before + 3);
+      await pool.writeFileRange(path, pattern(10, 1), offset: 4);
+      expect(await w.fileCompounds(), before + 4);
+      // Past one write, through a handle.
+      await pool.writeFile(scratch.path('rf_count_big'), pattern(20 * _mib));
+      expect(await w.fileCompounds(), before + 4);
+    });
 
     test('follows a symbolic link, which one request cannot', () async {
       final data = pattern(3000, 4);

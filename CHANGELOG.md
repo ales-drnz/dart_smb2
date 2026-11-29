@@ -9,7 +9,7 @@
 ### All platforms
 **Added**
 - `Smb2Pool.connect` takes `pipelined` (experimental): a worker keeps reads, in parts of 512 KiB, and stats in flight together on one connection.
-- On a pipelined worker a `stat`, `exists`, `statvfs` or `echo` no longer waits for a whole chunk, and streams keep two reads queued.
+- On a pipelined worker a `stat`, `exists`, `fileSize`, `statvfs` or `echo` no longer waits for a whole chunk, and streams keep two reads queued.
 
 **Changed**
 - `readFile`, `readFileRange`, `writeFile` and `writeFileRange` of a small file take one round trip instead of three, on the pool and on `Smb2Client`.
