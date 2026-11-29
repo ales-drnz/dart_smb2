@@ -164,3 +164,167 @@ final class _CopyLimits {
     return true;
   }
 }
+
+/// What libsmb2 returns when one compound cannot carry the call (E2BIG, 7 on
+/// every platform it builds for): the caller goes through a handle instead.
+const int _e2big = 7;
+
+/// STATUS_STOPPED_ON_SYMLINK: the CREATE of a compound does not follow a
+/// link, which an open through a handle does.
+const int _stoppedOnSymlink = 0x8000002D;
+
+/// Whether the last failure of [ctx] was [_stoppedOnSymlink]: libsmb2 keeps
+/// the status in a signed int.
+bool _stoppedOn(Pointer<smb2_context> ctx) =>
+    smb2_get_nterror(ctx) & 0xFFFFFFFF == _stoppedOnSymlink;
+
+/// Reads up to [length] bytes of [path] at [offset] with one request
+/// (CREATE, READ and CLOSE in a compound), into a buffer of its own, and
+/// returns its address, the bytes read (fewer only when the file ends; with
+/// 0 the address is 0 and nothing is to free) and the size of the file.
+/// Returns null, having sent nothing or only a CREATE that stopped on a
+/// link, when the call has to go through a handle: more than one read
+/// request carries, too few credits, or a link.
+@internal
+(int, int, int)? readFileOnce(
+  Smb2Client client,
+  String path, {
+  int offset = 0,
+  required int length,
+}) {
+  client._ensureConnected();
+  _checkRange(offset, length, path);
+  final ctx = client._ctx;
+  final max = smb2_get_max_read_size(ctx);
+  if (length == 0 || (max > 0 && length > max)) return null;
+  final Pointer<Uint8> buf;
+  try {
+    buf = malloc<Uint8>(length);
+    // package:ffi reports a failed allocation as an ArgumentError.
+    // ignore: avoid_catching_errors
+  } on ArgumentError {
+    throw _invalid('Cannot allocate $length bytes for the read', path);
+  }
+  try {
+    final (n, size) = using((arena) {
+      final out = arena<Uint64>();
+      final n = smb2_read_file(
+        ctx,
+        _path(path, arena),
+        offset,
+        buf,
+        length,
+        out,
+      );
+      return (n, out.value);
+    });
+    if (n == -_e2big || (n < 0 && _stoppedOn(ctx))) {
+      malloc.free(buf);
+      return null;
+    }
+    if (n < 0) throw _error(ctx, 'Read failed', rc: n, path: path);
+    if (n > length) throw _overrun('Read', n, length, path);
+    if (n == 0) {
+      malloc.free(buf);
+      return (0, 0, size);
+    }
+    return (buf.address, n, size);
+  } catch (_) {
+    malloc.free(buf);
+    rethrow;
+  }
+}
+
+/// Writes [length] bytes from the native buffer at [address] to [path] at
+/// [offset] with one request (CREATE, WRITE and CLOSE in a compound),
+/// creating the file and, with [truncate], emptying it first, as
+/// [Smb2Client.openFileWrite] does. Returns whether it did: false, having
+/// sent nothing or only a CREATE that stopped on a link, when the call has
+/// to go through a handle. The buffer stays the caller's.
+@internal
+bool writeFileOnce(
+  Smb2Client client,
+  String path,
+  int address,
+  int length, {
+  int offset = 0,
+  bool truncate = false,
+}) {
+  client._ensureConnected();
+  _checkRange(offset, length, path);
+  final ctx = client._ctx;
+  final max = smb2_get_max_write_size(ctx);
+  if (length == 0 || (max > 0 && length > max)) return false;
+  final n = using(
+    (arena) => smb2_write_file(
+      ctx,
+      _path(path, arena),
+      truncate ? SMB2_WRITE_FILE_TRUNCATE : 0,
+      offset,
+      Pointer<Uint8>.fromAddress(address),
+      length,
+      arena<Uint64>(),
+    ),
+  );
+  if (n == -_e2big || (n < 0 && _stoppedOn(ctx))) {
+    return false;
+  }
+  if (n < 0) throw _error(ctx, 'Write failed', rc: n, path: path);
+  if (n > length) throw _overrun('Write', n, length, path);
+  // A short write is written again through a handle, which repeats the same
+  // bytes at the same offsets and goes on with the rest.
+  return n == length;
+}
+
+/// The first read of a whole file: all of a small one in one request, and
+/// a larger one's first part, which the rest is read after.
+const int _firstRead = 1024 * 1024;
+
+/// Reads the whole file at [path] into a native buffer of its own, and
+/// returns its address and length (0 and 0 for an empty file): in one
+/// request when it fits in [_firstRead], else that request's bytes and the
+/// rest through a handle, as far as the file goes then.
+@internal
+(int, int) readFileNative(Smb2Client client, String path) {
+  final once = readFileOnce(client, path, length: _firstRead);
+  if (once == null) {
+    final (h, size) = client.openFileWithSize(path);
+    try {
+      return client.readNative(h, length: size);
+    } finally {
+      client.closeHandle(h);
+    }
+  }
+  final (address, n, size) = once;
+  if (n < _firstRead || size <= n) return (address, n);
+  final first = Pointer<Uint8>.fromAddress(address);
+  final Pointer<Uint8> all;
+  try {
+    all = malloc<Uint8>(size);
+    // package:ffi reports a failed allocation as an ArgumentError.
+    // ignore: avoid_catching_errors
+  } on ArgumentError {
+    malloc.free(first);
+    throw _invalid('Cannot allocate $size bytes for the read', path);
+  }
+  all.asTypedList(n).setAll(0, first.asTypedList(n));
+  malloc.free(first);
+  try {
+    final h = client.openFile(path);
+    try {
+      final rest = readNativeInto(
+        client,
+        h,
+        (all + n).address,
+        offset: n,
+        length: size - n,
+      );
+      return (all.address, n + rest);
+    } finally {
+      client.closeHandle(h);
+    }
+  } catch (_) {
+    malloc.free(all);
+    rethrow;
+  }
+}

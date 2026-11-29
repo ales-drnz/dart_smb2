@@ -170,13 +170,19 @@ final class _Server {
         client.echo();
         return null;
       case ReadFile(:final path):
-        final (h, size) = client.openFileWithSize(path);
-        try {
-          return _bytes(client.readNative(h, length: size));
-        } finally {
-          client.closeHandle(h);
-        }
+        return _bytes(readFileNative(client, path));
       case ReadRange(:final path, :final offset, :final length):
+        // One request when one read carries it; a negative length is left
+        // to readNative, which rejects it.
+        if (length > 0) {
+          final once = readFileOnce(
+            client,
+            path,
+            offset: offset,
+            length: length,
+          );
+          if (once != null) return NativeBytes(once.$1, once.$2);
+        }
         final (h, size) = client.openFileWithSize(path);
         try {
           // No read past the size the open gave: it would only cost a
@@ -196,17 +202,23 @@ final class _Server {
           client.closeHandle(h);
         }
       case WriteFile(:final path, :final length):
+        if (writeFileOnce(client, path, buffer!, length, truncate: true)) {
+          return null;
+        }
         final h = client.openFileWrite(path, truncate: true);
         try {
-          client.writeNative(h, buffer!, length);
+          client.writeNative(h, buffer, length);
         } finally {
           client.closeHandle(h);
         }
         return null;
       case WriteRange(:final path, :final length, :final offset):
+        if (writeFileOnce(client, path, buffer!, length, offset: offset)) {
+          return null;
+        }
         final h = client.openFileWrite(path);
         try {
-          client.writeNative(h, buffer!, length, offset: offset);
+          client.writeNative(h, buffer, length, offset: offset);
         } finally {
           client.closeHandle(h);
         }

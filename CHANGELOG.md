@@ -8,6 +8,7 @@
 - With a pipelined pool, `streamFile` and `downloadToFile` keep two reads queued even on a single worker: at most three chunks are in memory.
 
 **Changed**
+- `readFile`, `readFileRange`, `writeFile` and `writeFileRange` of a small file take one round trip instead of three, on the pool and on `Smb2Client`.
 - `copy` and `copyTree` have the server copy the data itself, 16 MiB a request, and copy through this machine only when it refuses.
 - `copyTree` creates each directory with a single request, several at once, and skips the existence check inside directories it just made.
 - `downloadToFile`, `uploadFile` and a client-side `copy` reuse a few native buffers instead of allocating one for every chunk.

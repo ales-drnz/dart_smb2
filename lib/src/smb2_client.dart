@@ -451,6 +451,11 @@ final class Smb2Client implements Finalizable {
   /// ends first.
   Uint8List readFileRange(String path, {int offset = 0, required int length}) {
     _checkRange(offset, length, path);
+    // One request (CREATE, READ, CLOSE) when one read carries it.
+    if (readFileOnce(this, path, offset: offset, length: length)
+        case (final address, final n, _)?) {
+      return _nativeList(address, n);
+    }
     final (handle, size) = openFileWithSize(path);
     try {
       // The size comes with the open: past it, a read would only cost a
@@ -469,11 +474,43 @@ final class Smb2Client implements Finalizable {
   /// Reads the whole file at [path] into memory. For large files prefer
   /// [readFileChunked] or the pool's streaming helpers.
   Uint8List readFile(String path) {
-    final (handle, size) = openFileWithSize(path);
+    final (address, n) = readFileNative(this, path);
+    return _nativeList(address, n);
+  }
+
+  /// The [n] bytes at [address], a buffer of the native heap, as a list
+  /// that frees it once unreachable.
+  static Uint8List _nativeList(int address, int n) => n == 0
+      ? Uint8List(0)
+      : Pointer<Uint8>.fromAddress(
+          address,
+        ).asTypedList(n, finalizer: malloc.nativeFree);
+
+  /// Writes [data] to [path] with one request (CREATE, WRITE, CLOSE) when
+  /// one write carries it, and returns whether it did.
+  bool _writeOnce(
+    String path,
+    Uint8List data, {
+    int offset = 0,
+    bool truncate = false,
+  }) {
+    _ensureConnected();
+    if (data.isEmpty) return false;
+    final max = smb2_get_max_write_size(_ctx);
+    if (max > 0 && data.length > max) return false;
+    final buf = malloc<Uint8>(data.length);
     try {
-      return readFromHandle(handle, length: size);
+      buf.asTypedList(data.length).setAll(0, data);
+      return writeFileOnce(
+        this,
+        path,
+        buf.address,
+        data.length,
+        offset: offset,
+        truncate: truncate,
+      );
     } finally {
-      closeHandle(handle);
+      malloc.free(buf);
     }
   }
 
@@ -517,6 +554,7 @@ final class Smb2Client implements Finalizable {
   /// exist. The rest of the file is left as it is.
   void writeFileRange(String path, Uint8List data, {int offset = 0}) {
     _checkRange(offset, data.length, path);
+    if (_writeOnce(path, data, offset: offset)) return;
     final handle = openFileWrite(path);
     try {
       writeToHandle(handle, data, offset: offset);
@@ -528,6 +566,7 @@ final class Smb2Client implements Finalizable {
   /// Replaces the content of [path] with [data], creating the file if it
   /// does not exist.
   void writeFile(String path, Uint8List data) {
+    if (_writeOnce(path, data, truncate: true)) return;
     final handle = openFileWrite(path, truncate: true);
     try {
       writeToHandle(handle, data);
