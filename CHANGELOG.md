@@ -15,6 +15,7 @@
 
 **Fixed**
 - A write repeated after a reconnect no longer opens the file a second time when another call on the same handle already reopened it.
+- A client dropped without `disconnect()` while it watches, or a pipelined worker that dies, closes its connection, so the server frees its files at once.
 
 ## [0.5.1] - 29-11-2026
 

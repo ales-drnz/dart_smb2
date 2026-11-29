@@ -104,6 +104,27 @@ final class Smb2Client implements Finalizable {
     ).cast(),
   );
 
+  /// Closes the connection of a client dropped without [disconnect] once
+  /// its context holds requests with Dart callbacks (a watch, a pipeline),
+  /// which smb2_destroy_context() would call after their isolate is gone.
+  /// The context's memory is lost; the server gets its files back at once.
+  static final _closeFinalizer = NativeFinalizer(
+    Native.addressOf<NativeFunction<Void Function(Pointer<smb2_context>)>>(
+      smb2_close_context,
+    ).cast(),
+  );
+
+  /// Moves the client from [_finalizer] to [_closeFinalizer]: from here on
+  /// its context holds requests whose callbacks are Dart code.
+  void _holdDartCallbacks() {
+    if (_holdsDartCallbacks) return;
+    _holdsDartCallbacks = true;
+    _finalizer.detach(this);
+    _closeFinalizer.attach(this, _ctx.cast(), detach: this);
+  }
+
+  bool _holdsDartCallbacks = false;
+
   /// Creates a client that is not connected yet.
   Smb2Client();
 
@@ -250,6 +271,8 @@ final class Smb2Client implements Finalizable {
     }
     _handles.clear();
     _finalizer.detach(this);
+    _closeFinalizer.detach(this);
+    _holdsDartCallbacks = false;
     smb2_disconnect_share(_ctx);
     // Calls the callbacks of requests still pending, a watch's included:
     // the notify callback must outlive it.
@@ -748,11 +771,10 @@ final class Smb2Client implements Finalizable {
     _notify ??= NativeCallable<_NotifyCallback>.isolateLocal(_onNotify)
       ..keepIsolateAlive = false;
     // From here on the context holds a request whose callback is Dart code.
-    // The finalizer would run smb2_destroy_context(), which calls it, when
-    // the isolate exits: a callback the VM can no longer run, and aborts
-    // on. Without it a client dropped without disconnect() keeps its
-    // connection until the process ends.
-    _finalizer.detach(this);
+    // smb2_destroy_context() would call it after the isolate exits, which
+    // the VM aborts on: a client dropped without disconnect() only has its
+    // connection closed.
+    _holdDartCallbacks();
     _watchers[watcher._id] = watcher;
     try {
       _arm(watcher);

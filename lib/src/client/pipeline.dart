@@ -42,9 +42,9 @@ final class Smb2Pipeline {
     client._ensureConnected();
     final existing = client._pipeline;
     if (existing != null) return existing;
-    // As in watch(): the finalizer would destroy the context when the
-    // isolate exits, calling back into Dart that can no longer run.
-    Smb2Client._finalizer.detach(client);
+    // As in watch(): destroying the context after the isolate exits would
+    // call back into Dart that can no longer run; it is only closed.
+    client._holdDartCallbacks();
     return client._pipeline = Smb2Pipeline._(client);
   }
 

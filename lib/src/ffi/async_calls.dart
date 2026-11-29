@@ -100,3 +100,9 @@ external int smb2_echo_async(
   Pointer<NativeFunction<Smb2CommandCb>> cb,
   Pointer<Void> cbData,
 );
+
+/// Closes the socket of [smb2] and forgets its session, without calling
+/// back the requests still queued on it: what a context with Dart callbacks
+/// can still be given when its isolate is gone.
+@Native<Void Function(Pointer<smb2_context>)>()
+external void smb2_close_context(Pointer<smb2_context> smb2);
