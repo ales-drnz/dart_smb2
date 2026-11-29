@@ -93,12 +93,12 @@ final class Worker {
   /// The bytes of reads a pipelined worker keeps in flight at most. For
   /// tests and measurements.
   @visibleForTesting
-  static int debugReadWindow = 1024 * 1024;
+  static int debugReadWindow = pipelineReadWindow;
 
   /// The largest sub-read of a pipelined worker. For tests and
   /// measurements.
   @visibleForTesting
-  static int debugSubRead = 512 * 1024;
+  static int debugSubRead = pipelineSubRead;
 
   /// Makes the next spawned workers fail to connect with this error, as the
   /// server would. For tests.

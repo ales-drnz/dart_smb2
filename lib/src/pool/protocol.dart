@@ -545,6 +545,13 @@ final class InjectHandleCount extends Request<int> implements Injection {
   const InjectHandleCount();
 }
 
+/// Test only: how many whole-file calls the worker has made in one request
+/// (smb2_read_file or smb2_write_file).
+final class InjectFileCompounds extends Request<int> implements Injection {
+  /// Counts them.
+  const InjectFileCompounds();
+}
+
 /// Test only: the worker's isolate exits, as a crash would.
 final class InjectExit extends Request<void> implements Injection {
   /// Ends the isolate.
@@ -632,10 +639,19 @@ final class Init {
     this.exitBeforeConnect = false,
     this.neverReady = false,
     this.wakeFd,
-    this.readWindow = 2 * 1024 * 1024,
-    this.subRead = 1024 * 1024,
+    this.readWindow = pipelineReadWindow,
+    this.subRead = pipelineSubRead,
   });
 }
+
+/// The bytes of reads a pipelined worker keeps in flight at most: a small
+/// call waits behind no more than this. Measured on one worker, 1 MiB keeps
+/// a stream's throughput and halves the wait of a stat on a 20 ms link,
+/// against 2 MiB.
+const int pipelineReadWindow = 1024 * 1024;
+
+/// The largest sub-read of a pipelined worker.
+const int pipelineSubRead = 512 * 1024;
 
 /// The worker's first message once connected.
 final class Ready {

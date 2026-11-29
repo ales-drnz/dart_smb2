@@ -165,6 +165,11 @@ final class _CopyLimits {
   }
 }
 
+/// The whole-file calls this isolate has made in one request, for the
+/// tests.
+@internal
+int debugFileCompounds = 0;
+
 /// What libsmb2 returns when one compound cannot carry the call (E2BIG, 7 on
 /// every platform it builds for): the caller goes through a handle instead.
 const int _e2big = 7;
@@ -173,10 +178,20 @@ const int _e2big = 7;
 /// link, which an open through a handle does.
 const int _stoppedOnSymlink = 0x8000002D;
 
-/// Whether the last failure of [ctx] was [_stoppedOnSymlink]: libsmb2 keeps
-/// the status in a signed int.
-bool _stoppedOn(Pointer<smb2_context> ctx) =>
-    smb2_get_nterror(ctx) & 0xFFFFFFFF == _stoppedOnSymlink;
+/// ENOLINK, what libsmb2 maps [_stoppedOnSymlink] to, as the platform
+/// numbers it (libsmb2's compat.h gives Windows 121, as its CRT does).
+final int _enolink = switch (Platform.operatingSystem) {
+  'macos' || 'ios' => 97,
+  'windows' => 121,
+  _ => 67,
+};
+
+/// Whether [rc], the result of a compound on [ctx], is its CREATE stopping
+/// on a link: the errno says so, and the NT status, which libsmb2 keeps in
+/// a signed int and does not clear between calls, tells it from another
+/// ENOLINK.
+bool _stoppedOn(Pointer<smb2_context> ctx, int rc) =>
+    rc == -_enolink && smb2_get_nterror(ctx) & 0xFFFFFFFF == _stoppedOnSymlink;
 
 /// Reads up to [length] bytes of [path] at [offset] with one request
 /// (CREATE, READ and CLOSE in a compound), into a buffer of its own, and
@@ -218,15 +233,25 @@ bool _stoppedOn(Pointer<smb2_context> ctx) =>
       );
       return (n, out.value);
     });
-    if (n == -_e2big || (n < 0 && _stoppedOn(ctx))) {
+    if (n == -_e2big || _stoppedOn(ctx, n)) {
       malloc.free(buf);
       return null;
     }
     if (n < 0) throw _error(ctx, 'Read failed', rc: n, path: path);
     if (n > length) throw _overrun('Read', n, length, path);
+    debugFileCompounds++;
     if (n == 0) {
       malloc.free(buf);
       return (0, 0, size);
+    }
+    // The list made of it counts only its bytes for the GC: a buffer far
+    // larger than what it holds (a 1 MiB first read of a small file) moves
+    // into one of its size.
+    if (n <= length ~/ 2) {
+      final fit = malloc<Uint8>(n);
+      fit.asTypedList(n).setAll(0, buf.asTypedList(n));
+      malloc.free(buf);
+      return (fit.address, n, size);
     }
     return (buf.address, n, size);
   } catch (_) {
@@ -266,11 +291,12 @@ bool writeFileOnce(
       arena<Uint64>(),
     ),
   );
-  if (n == -_e2big || (n < 0 && _stoppedOn(ctx))) {
+  if (n == -_e2big || _stoppedOn(ctx, n)) {
     return false;
   }
   if (n < 0) throw _error(ctx, 'Write failed', rc: n, path: path);
   if (n > length) throw _overrun('Write', n, length, path);
+  debugFileCompounds++;
   // A short write is written again through a handle, which repeats the same
   // bytes at the same offsets and goes on with the rest.
   return n == length;

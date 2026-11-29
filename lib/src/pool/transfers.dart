@@ -6,8 +6,8 @@
 part of 'pool.dart';
 
 /// The reads [Smb2Pool.streamFile] keeps queued on its worker when the
-/// pool has others: a call queued behind them on the same worker would
-/// wait for both, so a pool of one keeps one.
+/// pool has others, or is pipelined: a call queued behind them on the same
+/// sync worker would wait for both, so a sync pool of one keeps one.
 const int _readAhead = 2;
 
 /// The writes [_Sequential] keeps sent on a handle when the pool has other
@@ -23,7 +23,8 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   ///
   /// The stream waits while its listener is paused, so at most three chunks
   /// are in memory: the one the listener has and two read ahead, or one
-  /// when the pool has a single worker, which every other call shares.
+  /// when the pool has a single worker that is not pipelined, which every
+  /// other call shares.
   /// [onProgress] gets the bytes received so far and the
   /// file size after each chunk. Cancelling the subscription closes the
   /// handle, and its future completes without error; [cancelToken] also
@@ -340,7 +341,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
         buffer: () => _chunks.acquire(chunkSize),
         cancelToken: reads,
       )..ignore();
-      final depth = workerCount > 1 ? _readAhead : 1;
+      final depth = workerCount > 1 || _params.pipelined ? _readAhead : 1;
       var sent = 0;
       var received = 0;
       void refill() {

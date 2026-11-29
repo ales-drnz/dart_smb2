@@ -69,7 +69,10 @@ mixin _PoolServerCopy on _PoolCore, _PoolCalls {
       _closeLater(from);
       _closeLater(to);
       if (done == 0 && _refusesCopy(e)) {
-        _serverCopyRefused = true;
+        // Remembered for the pool only when it is the server's answer to
+        // any copy; a status about this file (a range past a file that
+        // shrank, a file deleted) falls back for this one alone.
+        if (_refusesEveryCopy(e)) _serverCopyRefused = true;
         return null;
       }
       rethrow;
@@ -87,6 +90,15 @@ mixin _PoolServerCopy on _PoolCore, _PoolCalls {
   /// INVALID_DEVICE_REQUEST), the ioctl refused for the share
   /// (ACCESS_DENIED: both files are open already) or chunks it takes in no
   /// size (INVALID_PARAMETER without limits).
+  /// Whether [e] refuses every copy on this server, not only this one:
+  /// the ioctl is not there, or the exact ACCESS_DENIED or
+  /// INVALID_PARAMETER the server answers it with, where several other
+  /// statuses map to the same types.
+  static bool _refusesEveryCopy(Smb2Exception e) =>
+      e.type == Smb2ErrorType.notSupported ||
+      e.ntStatus == 0xC0000022 ||
+      e.ntStatus == 0xC000000D;
+
   static bool _refusesCopy(Smb2Exception e) => switch (e.type) {
     Smb2ErrorType.notSupported ||
     Smb2ErrorType.accessDenied ||

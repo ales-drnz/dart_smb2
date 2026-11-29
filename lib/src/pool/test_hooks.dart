@@ -48,6 +48,9 @@ extension WorkerFaults on Worker {
   /// without one.
   Future<void> refuseCopy() => call(const InjectRefuseCopy());
 
+  /// How many whole-file calls the worker has made in one request.
+  Future<int> fileCompounds() => call(const InjectFileCompounds());
+
   /// How many files the worker holds open.
   Future<int> handleCount() => call(const InjectHandleCount());
 

@@ -367,6 +367,8 @@ final class _Server {
         return null;
       case InjectHandleCount():
         return handles.length;
+      case InjectFileCompounds():
+        return debugFileCompounds;
       case InjectShortSubReads(:final count):
         async?.shortSubReads = count;
         return null;
