@@ -8,16 +8,26 @@ library;
 
 import 'package:meta/meta.dart';
 
+import 'buffers.dart';
 import 'pool.dart';
 import 'protocol.dart';
 import 'worker.dart';
 
+export 'buffers.dart' show ChunkPool;
 export 'protocol.dart' show Echo, Stat, WriteFile;
 export 'worker.dart' show Worker;
 
 /// The workers behind [pool], in slot order.
 @internal
 List<Worker> poolWorkers(Smb2Pool pool) => pool.workersForTest;
+
+/// The buffers [pool] lends its own transfers.
+@internal
+ChunkPool poolChunks(Smb2Pool pool) => pool.chunksForTest;
+
+/// Whether [pool] has given up on server-side copies.
+@internal
+bool serverCopyRefused(Smb2Pool pool) => pool.serverCopyRefusedForTest;
 
 /// Test-only faults a worker can be told to simulate.
 @internal
@@ -33,6 +43,10 @@ extension WorkerFaults on Worker {
 
   /// The next handle read returns one byte fewer than asked.
   Future<void> shortReadNext() => call(const InjectShortRead());
+
+  /// Every server-side copy from now on is refused, as by a server
+  /// without one.
+  Future<void> refuseCopy() => call(const InjectRefuseCopy());
 
   /// How many files the worker holds open.
   Future<int> handleCount() => call(const InjectHandleCount());

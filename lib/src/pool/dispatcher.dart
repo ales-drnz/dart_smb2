@@ -17,6 +17,9 @@ abstract class _PoolCore {
   /// Stops the watches in progress, for [Smb2Pool.disconnect].
   final Set<Future<void> Function()> _watches = {};
 
+  /// The native buffers of the pool's own transfers.
+  final ChunkPool _chunks = ChunkPool();
+
   /// Closes still on their way to the server, by path: a call that would
   /// conflict with the open file waits for them (see [Mutation]).
   final Map<String, Future<void>> _pendingCloses = {};
@@ -53,6 +56,10 @@ abstract class _PoolCore {
   /// The workers, for the concurrency tests' fault injection.
   @internal
   List<Worker> get workersForTest => [for (final s in _slots) s.worker];
+
+  /// The native buffers of the pool's own transfers, for tests.
+  @internal
+  ChunkPool get chunksForTest => _chunks;
 
   /// The closes in flight for [key], and with [below] for the paths in the
   /// directory [key] too.
@@ -131,10 +138,12 @@ abstract class _PoolCore {
 
   /// Runs [request] on the least busy worker, reconnecting and repeating
   /// once after a network failure when [idempotent]. [buffer] makes the
-  /// native buffer of a write, which each attempt consumes.
+  /// native buffer of a write or a fill, a hold each attempt consumes: a
+  /// fill needs a buffer of its own each time, as a worker that died may
+  /// still be writing the last one.
   Future<T> _run<T>(
     Request<T> request, {
-    int Function()? buffer,
+    NativeChunk Function()? buffer,
     String? path,
     bool idempotent = true,
     Smb2CancelToken? cancelToken,
@@ -155,7 +164,7 @@ abstract class _PoolCore {
   Future<R> _dispatch<T, R>(
     Request<T> request,
     R Function(Slot slot, T value) result, {
-    int Function()? buffer,
+    NativeChunk Function()? buffer,
     String? path,
     bool idempotent = true,
     Smb2CancelToken? cancelToken,
@@ -185,7 +194,7 @@ abstract class _PoolCore {
         slot,
         await worker.call(
           request,
-          buffer: buffer?.call(),
+          chunk: buffer?.call(),
           cancelToken: cancelToken,
           path: path,
         ),
@@ -211,7 +220,7 @@ abstract class _PoolCore {
         slot,
         await fresh.call(
           request,
-          buffer: buffer?.call(),
+          chunk: buffer?.call(),
           cancelToken: cancelToken,
           path: path,
         ),
@@ -225,7 +234,7 @@ abstract class _PoolCore {
   Future<T> _onHandle<T>(
     Smb2PoolHandle handle,
     Request<T> Function(int id) request, {
-    int Function()? buffer,
+    NativeChunk Function()? buffer,
     Smb2CancelToken? cancelToken,
   }) async {
     final path = handle.path;
@@ -244,7 +253,7 @@ abstract class _PoolCore {
     try {
       return await worker.call(
         request(handle.id),
-        buffer: buffer?.call(),
+        chunk: buffer?.call(),
         cancelToken: cancelToken,
         path: path,
       );
@@ -252,11 +261,13 @@ abstract class _PoolCore {
       if (!e.isNetworkFailure || _closed || handle.isClosed) rethrow;
       await _orCancel(_reconnect(handle.slot, worker), cancelToken, path);
       cancelToken?.throwIfCancelled(path: path);
-      await _reopen(handle, cancelToken);
+      // Another call on the handle, a write sent ahead of this one, may
+      // have opened it again already: a second open would leak the first.
+      if (handle.isStale) await _reopen(handle, cancelToken);
       _ensureCurrent(handle);
       return handle.slot.worker.call(
         request(handle.id),
-        buffer: buffer?.call(),
+        chunk: buffer?.call(),
         cancelToken: cancelToken,
         path: path,
       );

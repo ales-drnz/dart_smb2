@@ -18,6 +18,7 @@ import '../smb2_client.dart';
 import '../smb2_error_type.dart';
 import '../smb2_exception.dart';
 import '../smb2_types.dart';
+import 'buffers.dart';
 import 'handle.dart';
 import 'protocol.dart';
 import 'watch.dart';
@@ -28,6 +29,7 @@ export 'handle.dart' show Smb2File, Smb2PoolHandle;
 part 'calls.dart';
 part 'dispatcher.dart';
 part 'paths.dart';
+part 'server_copy.dart';
 part 'transfers.dart';
 part 'trees.dart';
 part 'watch_stream.dart';
@@ -57,7 +59,7 @@ part 'watch_stream.dart';
 ///
 /// {@category Connection}
 final class Smb2Pool extends _PoolCore
-    with _PoolCalls, _PoolTransfers, _PoolTrees, _PoolWatch {
+    with _PoolCalls, _PoolServerCopy, _PoolTransfers, _PoolTrees, _PoolWatch {
   Smb2Pool._(super._slots, super._params);
 
   /// Connects [workers] worker isolates to [share] on [host], in parallel.
@@ -249,12 +251,18 @@ final class Smb2Pool extends _PoolCore
     // Wait for the reconnects so nothing outlives this call.
     await Future.wait(_reconnects.toList());
     await Future.wait(_slots.map((s) => s.worker.close()));
+    _chunks.close();
   }
 
   /// How long a slot whose reconnect the server refused waits before it
   /// tries again. Shortened by tests.
   @visibleForTesting
   static Duration debugRefusedRetry = const Duration(minutes: 5);
+
+  /// Server-side copy requests answered so far, in this isolate. For
+  /// tests.
+  @visibleForTesting
+  static int debugServerCopies = 0;
 
   /// The default chunk of [streamFile] and [downloadToFile]: 4 MiB.
   static const int defaultChunkSize = 4 * 1024 * 1024;

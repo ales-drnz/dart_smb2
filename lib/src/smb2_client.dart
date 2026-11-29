@@ -29,6 +29,7 @@ part 'client/context.dart';
 part 'client/marshal.dart';
 part 'client/native_errors.dart';
 part 'client/open_flags.dart';
+part 'client/pool_io.dart';
 part 'client/watcher.dart';
 
 /// A file opened on a [Smb2Client].

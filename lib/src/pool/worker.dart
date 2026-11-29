@@ -16,6 +16,7 @@ import 'package:meta/meta.dart';
 import '../smb2_cancel_token.dart';
 import '../smb2_error_type.dart';
 import '../smb2_exception.dart';
+import 'buffers.dart';
 import 'protocol.dart';
 import 'worker_main.dart';
 
@@ -25,10 +26,10 @@ import 'worker_main.dart';
 /// Requests run one at a time, in the order sent. Every reply comes back
 /// on one port and is matched to its request by id.
 ///
-/// The native buffer of a write belongs to this side: the worker only
-/// reads it, and it is freed here when the reply arrives, when the request
-/// is never sent, or once the isolate has exited — never while the worker
-/// may still be writing it out.
+/// The native buffer of a write, or of a read into a buffer, belongs to this
+/// side: the request holds it until the reply arrives, the request is never
+/// sent, or the isolate has exited, and only then lets it go — never while
+/// the worker may still be using it.
 final class Worker {
   final Isolate _isolate;
   final RawReceivePort _port;
@@ -40,9 +41,9 @@ final class Worker {
   /// arrival.
   final Map<int, _Abandoned> _abandoned = {};
 
-  /// Write buffers of requests the isolate never answered: freed once it
-  /// has exited.
-  final List<int> _orphans = [];
+  /// Buffers of requests the isolate never answered: released once it has
+  /// exited.
+  final List<NativeChunk> _orphans = [];
   int _nextId = 1;
   bool _dead = false;
   bool _exited = false;
@@ -226,7 +227,10 @@ final class Worker {
   ///
   /// The native [buffer] of a [Write] stays this side's: it is freed here
   /// when the reply arrives, at once when the request is not sent, and
-  /// once the isolate has exited when the worker never answers.
+  /// once the isolate has exited when the worker never answers. A [chunk]
+  /// in its place is a hold the request takes over and releases the same
+  /// way, except that a [Fills] that succeeds passes it to the caller in
+  /// its [FilledChunk].
   ///
   /// Once [close] has started, fails at once with a
   /// [Smb2ErrorType.connection] error, like a dead worker: the worker
@@ -234,42 +238,51 @@ final class Worker {
   Future<T> call<T>(
     Request<T> request, {
     int? buffer,
+    NativeChunk? chunk,
     Smb2CancelToken? cancelToken,
     String? path,
-  }) => _send(request, buffer: buffer, cancelToken: cancelToken, path: path);
+  }) {
+    assert(buffer == null || chunk == null, 'a buffer or a chunk, not both');
+    return _send(
+      request,
+      chunk: chunk ?? (buffer == null ? null : _single(buffer, request)),
+      cancelToken: cancelToken,
+      path: path,
+    );
+  }
 
   Future<T> _send<T>(
     Request<T> request, {
-    int? buffer,
+    NativeChunk? chunk,
     Smb2CancelToken? cancelToken,
     String? path,
     bool closing = false,
   }) {
     assert(
-      (request is Write) == (buffer != null),
-      'a buffer goes with a write, and only with one',
+      (request is Write || request is Fills) == (chunk != null),
+      'a buffer goes with a write or a fill, and only with one',
     );
     if (cancelToken != null && cancelToken.isCancelled) {
-      _free(buffer);
+      chunk?.release();
       return Future.error(cancelToken.cancelledException(path: path));
     }
     if (_dead || (_closing != null && !closing)) {
-      _free(buffer);
+      chunk?.release();
       return Future.error(_gone(path));
     }
     final id = _nextId++;
-    final pending = _Pending<T>(request, path, buffer);
+    final pending = _Pending<T>(request, path, chunk);
     _pending[id] = pending;
     if (cancelToken != null) {
       pending.unregister = cancelToken.register(() {
         if (_pending.remove(id) == null) return;
-        _abandoned[id] = _Abandoned(request, buffer);
+        _abandoned[id] = _Abandoned(request, chunk);
         pending.completer.completeError(
           cancelToken.cancelledException(path: path),
         );
       });
     }
-    _commands.send(Call(id, request, buffer));
+    _commands.send(Call(id, request, chunk?.address));
     return pending.completer.future;
   }
 
@@ -286,25 +299,29 @@ final class Worker {
         final pending = _pending.remove(id);
         if (pending == null) {
           final abandoned = _abandoned.remove(id);
-          _free(abandoned?.buffer);
+          abandoned?.chunk?.release();
           _dispose(abandoned?.request, value);
           return;
         }
-        _free(pending.buffer);
         pending.unregister?.call();
         if (_dead) {
+          pending.chunk?.release();
           _dispose(pending.request, value);
+        } else if (pending.request is Fills) {
+          // The hold goes to the caller with the bytes.
+          pending.complete(FilledChunk(pending.chunk!, value! as int));
         } else {
+          pending.chunk?.release();
           pending.complete(_unwrap(value));
         }
       case Failure(:final id):
         final abandoned = _abandoned.remove(id);
-        _free(abandoned?.buffer);
+        abandoned?.chunk?.release();
         if (abandoned != null && message.toException().isNetworkFailure) {
           onLost?.call();
         }
         final pending = _pending.remove(id);
-        _free(pending?.buffer);
+        pending?.chunk?.release();
         pending?.unregister?.call();
         pending?.completer.completeError(message.toException());
       case null:
@@ -313,8 +330,7 @@ final class Worker {
         _markDead(null);
         if (unexpected) onLost?.call();
         _exited = true;
-        _orphans.forEach(_free);
-        _orphans.clear();
+        _releaseOrphans();
         _port.close();
       default:
         // onError ([error, stack]): the isolate is ending; onExit follows.
@@ -355,13 +371,19 @@ final class Worker {
     _markDead(null);
   }
 
-  /// Write buffers held for requests the isolate never answered. For
-  /// tests.
+  /// Buffers held for requests the isolate has not answered. For tests.
   @visibleForTesting
   int get debugHeldBuffers =>
       _orphans.length +
-      _pending.values.where((p) => p.buffer != null).length +
-      _abandoned.values.where((a) => a.buffer != null).length;
+      _pending.values.where((p) => p.chunk != null).length +
+      _abandoned.values.where((a) => a.chunk != null).length;
+
+  void _releaseOrphans() {
+    for (final c in _orphans) {
+      c.release();
+    }
+    _orphans.clear();
+  }
 
   void _markDead(Object? cause) {
     if (_dead) return;
@@ -370,17 +392,16 @@ final class Worker {
     final pending = _pending.values.toList();
     _pending.clear();
     for (final p in pending) {
-      if (p.buffer != null) _orphans.add(p.buffer!);
+      if (p.chunk != null) _orphans.add(p.chunk!);
       p.unregister?.call();
       p.completer.completeError(_gone(p.path, cause));
     }
     for (final a in _abandoned.values) {
-      if (a.buffer != null) _orphans.add(a.buffer!);
+      if (a.chunk != null) _orphans.add(a.chunk!);
     }
     _abandoned.clear();
     if (_exited) {
-      _orphans.forEach(_free);
-      _orphans.clear();
+      _releaseOrphans();
     } else {
       // Wait for onExit to free the orphans, without keeping this isolate
       // alive for a worker that never exits.
@@ -405,6 +426,9 @@ final class Worker {
         post(CloseHandle(id));
       case (final int id, int _) when request is OpenWithSize:
         post(CloseHandle(id));
+      case (final int source, final int target, int _) when request is OpenCopy:
+        post(CloseHandle(source));
+        post(CloseHandle(target));
     }
   }
 }
@@ -425,8 +449,21 @@ Object? _unwrap(Object? value) => switch (value) {
   _ => value,
 };
 
-void _free(int? buffer) {
-  if (buffer == null) return;
+/// The `malloc` [buffer] of [request] as a chunk of one holder, the
+/// request, which frees it.
+NativeChunk _single(int buffer, Request<Object?> request) =>
+    NativeChunk.single(buffer, switch (request) {
+      Write(:final length) || Fills(:final length) => length,
+      _ => 0,
+    }, _free);
+
+/// The `malloc` buffer at [address] as a chunk of one holder, freed as
+/// [Worker] frees a write buffer once released.
+@internal
+NativeChunk singleChunk(int address, int length) =>
+    NativeChunk.single(address, length, _free);
+
+void _free(int buffer) {
   malloc.free(Pointer<Uint8>.fromAddress(buffer));
   Worker.debugBuffersFreed++;
 }
@@ -436,16 +473,16 @@ void _noop() {}
 final class _Pending<T> {
   final Request<T> request;
   final String? path;
-  final int? buffer;
+  final NativeChunk? chunk;
   final Completer<T> completer = Completer<T>();
   void Function()? unregister;
-  _Pending(this.request, this.path, this.buffer);
+  _Pending(this.request, this.path, this.chunk);
 
   void complete(Object? value) => completer.complete(value as T);
 }
 
 final class _Abandoned {
   final Request<Object?> request;
-  final int? buffer;
-  const _Abandoned(this.request, this.buffer);
+  final NativeChunk? chunk;
+  const _Abandoned(this.request, this.chunk);
 }

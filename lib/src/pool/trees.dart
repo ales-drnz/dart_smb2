@@ -249,9 +249,10 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
   ///
   /// Lists the whole tree first, so [onProgress] gets the bytes copied so
   /// far and the total of all the files. Directories are created as needed
-  /// and merge with existing ones; files are copied as [copy] does, as many
-  /// at once as the pool has workers for transfers, and an existing file
-  /// fails the copy unless [overwrite] is set. Symbolic links are skipped, and so are the links to a
+  /// and merge with existing ones; files are copied as [copy] does, on the
+  /// server when it can, as many at once as the pool has workers for
+  /// transfers, and an existing file fails the copy unless [overwrite] is
+  /// set. Symbolic links are skipped, and so are the links to a
   /// directory that Samba shows as the directory, when [streamDirectory]
   /// would not enter them. A failure starts no further file, waits for the
   /// ones under way, and leaves what was copied.
@@ -263,6 +264,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     void Function(int copied, int total)? onProgress,
     Smb2CancelToken? cancelToken,
   }) async {
+    _checkChunkSize(chunkSize, source);
     final from = await stat(source, cancelToken: cancelToken);
     if (!from.isDirectory) {
       throw Smb2Exception(
@@ -283,31 +285,55 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
       (sum, s) => sum + (s.stat?.isFile ?? false ? s.stat!.size : 0),
     );
     onProgress?.call(0, total);
-    final files = <String>[];
+    final files = <(String, int)>[];
+    // The directories it enters, by depth; the links the server follows
+    // are skipped, and so is all below them, which the walk does not enter.
+    final byDepth = <int, List<String>>{};
     for (final step in steps) {
       final st = step.stat;
       if (st == null) {
-        // A directory it enters, before anything inside it; the links the
-        // server follows are skipped.
-        if (!step.link) {
-          await mkdir(
-            _under(dst, step.name),
-            recursive: true,
-            cancelToken: cancelToken,
-          );
+        if (!step.link && step.name.isNotEmpty) {
+          byDepth
+              .putIfAbsent('/'.allMatches(step.name).length, () => [])
+              .add(step.name);
         }
       } else if (st.isFile) {
-        files.add(step.name);
+        files.add((step.name, st.size));
       }
+    }
+    // The directories this call made: nothing in them can be in the way.
+    final made = <String>{};
+    if (dst.isNotEmpty && await _makeDir(dst, cancelToken, parentsToo: true)) {
+      made.add('');
+    }
+    // Each level once the one above is there, as many at once as there are
+    // workers for them: one Mkdir each, as the walk listed the parent.
+    for (final depth in byDepth.keys.toList()..sort()) {
+      await _each(byDepth[depth]!, Mkdir(dst), (name) async {
+        if (await _makeDir(_under(dst, name), cancelToken)) made.add(name);
+      });
     }
     // The files as many at once as there are workers, each through its own
     // temporary file: the progress is the sum of what each has copied.
     var done = 0;
-    await _each(files, Open(src), (name) async {
+    await _each(files, Open(src), (file) async {
+      final (name, size) = file;
+      final to = _under(dst, name);
+      final slash = name.lastIndexOf('/');
+      final fresh = made.contains(slash < 0 ? '' : name.substring(0, slash));
+      // In a directory made here the final rename alone guards the file.
+      if (!overwrite && !fresh && await exists(to, cancelToken: cancelToken)) {
+        throw Smb2Exception(
+          'The destination exists',
+          type: Smb2ErrorType.alreadyExists,
+          path: to,
+        );
+      }
       var mine = 0;
-      final copied = await copy(
+      final copied = await _copyFile(
         _under(src, name),
-        _under(dst, name),
+        to,
+        size: size,
         overwrite: overwrite,
         chunkSize: chunkSize,
         onProgress: onProgress == null
@@ -322,6 +348,37 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
       done += copied - mine;
     });
     return done;
+  }
+
+  /// Creates the directory [path] for [copyTree] and returns whether it
+  /// did: false when one was there already, which the copy merges into.
+  /// Only [parentsToo] makes the directories above it that are missing.
+  Future<bool> _makeDir(
+    String path,
+    Smb2CancelToken? cancelToken, {
+    bool parentsToo = false,
+  }) async {
+    try {
+      await _run<void>(Mkdir(path), path: path, cancelToken: cancelToken);
+      return true;
+    } on Smb2Exception catch (e) {
+      if (e.isNotFound && parentsToo) {
+        // Not known to be new: another client may have made it meanwhile.
+        await mkdir(path, recursive: true, cancelToken: cancelToken);
+        return false;
+      }
+      // There already, or made by the repeat after a network failure.
+      if (e.type != Smb2ErrorType.alreadyExists) rethrow;
+      if (!(await stat(path, cancelToken: cancelToken)).isDirectory) {
+        // As mkdir(recursive: true) reports a file in the way.
+        throw Smb2Exception(
+          'Not a directory',
+          type: Smb2ErrorType.notADirectory,
+          path: path,
+        );
+      }
+      return false;
+    }
   }
 
   /// The entries of the directory [path] as a stream; with [recursive], the

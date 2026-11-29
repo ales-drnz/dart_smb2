@@ -10,8 +10,13 @@ part of 'pool.dart';
 /// wait for both, so a pool of one keeps one.
 const int _readAhead = 2;
 
+/// The writes [_Sequential] keeps sent on a handle when the pool has other
+/// workers: the next one waits on the worker while the server takes the
+/// one before, so the worker does not wait for this isolate between two.
+const int _writeAhead = 2;
+
 /// The streaming and whole-file transfers of [Smb2Pool].
-mixin _PoolTransfers on _PoolCore, _PoolCalls {
+mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   /// Streams the file at [path] in chunks of [chunkSize] bytes, keeping
   /// one handle open for the whole read and the next chunk in flight while
   /// the listener handles the current one.
@@ -184,15 +189,17 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
     }
     var written = 0;
     try {
-      await for (final chunk in streamFile(
+      // Each chunk in a buffer of the pool's, written to disk from there.
+      await _readChunks(
         path,
         chunkSize: chunkSize,
-        onProgress: onProgress,
         cancelToken: cancelToken,
-      )) {
-        await out.writeFrom(chunk);
-        written += chunk.length;
-      }
+        consume: (filled, received, size) async {
+          onProgress?.call(received, size);
+          await out.writeFrom(filled.bytes);
+          written += filled.length;
+        },
+      );
       await out.close();
       cancelToken?.throwIfCancelled(path: path);
       await part.rename(destination);
@@ -246,6 +253,30 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
     void Function(int sent, int total)? onProgress,
     Smb2CancelToken? cancelToken,
     bool temporary = false,
+  }) => _writeThrough(
+    path,
+    (writer) async {
+      await for (final chunk in chunks) {
+        cancelToken?.throwIfCancelled(path: path);
+        if (chunk.isNotEmpty) await writer.addBytes(chunk);
+      }
+    },
+    length: length,
+    onProgress: onProgress,
+    cancelToken: cancelToken,
+    temporary: temporary,
+  );
+
+  /// Opens [path] for writing, emptied, lets [fill] write it in order
+  /// through a [_Sequential], and returns the bytes written. On a failure
+  /// the handle is closed without waiting.
+  Future<int> _writeThrough(
+    String path,
+    Future<void> Function(_Sequential writer) fill, {
+    int? length,
+    void Function(int sent, int total)? onProgress,
+    Smb2CancelToken? cancelToken,
+    bool temporary = false,
   }) async {
     final handle = await _openWrite(
       path,
@@ -253,26 +284,115 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
       temporary: temporary,
       cancelToken: cancelToken,
     );
-    var offset = 0;
+    final writer = _Sequential(
+      this,
+      handle,
+      ahead: workerCount > 1 ? _writeAhead : 1,
+      total: length ?? -1,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
     try {
-      await for (final chunk in chunks) {
-        cancelToken?.throwIfCancelled(path: path);
-        if (chunk.isEmpty) continue;
-        await writeToHandle(
-          handle,
-          chunk,
-          offset: offset,
-          cancelToken: cancelToken,
-        );
-        offset += chunk.length;
-        onProgress?.call(offset, length ?? -1);
-      }
+      await fill(writer);
+      await writer.flush();
     } catch (_) {
+      writer.drop();
       _closeLater(handle);
       rethrow;
     }
     await closeHandle(handle);
-    return offset;
+    return writer.offset;
+  }
+
+  /// Reads [path] as [streamFile] does, with the same reads ahead, into
+  /// buffers of the pool's, and hands each chunk in file order to
+  /// [consume] with the bytes received so far and the file size. The chunk
+  /// is released once [consume] completes: to keep it longer, hold it.
+  /// Returns the bytes read.
+  ///
+  /// For the pool's own transfers: a chunk never reaches the caller of a
+  /// public call, so the buffer goes back to the pool for the next read.
+  Future<int> _readChunks(
+    String path, {
+    required int chunkSize,
+    required Future<void> Function(FilledChunk chunk, int received, int size)
+    consume,
+    Smb2CancelToken? cancelToken,
+  }) async {
+    _checkChunkSize(chunkSize, path);
+    // Ends the reads still in flight when the transfer stops early.
+    final reads = Smb2CancelToken();
+    var unlink = _noop;
+    if (cancelToken != null) {
+      if (cancelToken.isCancelled) reads.cancel(cancelToken.reason);
+      unlink = cancelToken.register(() => reads.cancel(cancelToken.reason));
+    }
+    Smb2PoolHandle? handle;
+    final ahead = Queue<Future<FilledChunk>>();
+    try {
+      final (opened, size) = await openFileWithSize(path, cancelToken: reads);
+      handle = opened;
+      // Each attempt gets a buffer of its own: a worker that died may still
+      // be filling the one before.
+      Future<FilledChunk> fetch(int offset) => _onHandle(
+        opened,
+        (id) => ReadHandleInto(id, offset, min(chunkSize, size - offset)),
+        buffer: () => _chunks.acquire(chunkSize),
+        cancelToken: reads,
+      )..ignore();
+      final depth = workerCount > 1 ? _readAhead : 1;
+      var sent = 0;
+      var received = 0;
+      void refill() {
+        while (ahead.length < depth && sent < size) {
+          ahead.add(fetch(sent));
+          sent += min(chunkSize, size - sent);
+        }
+      }
+
+      refill();
+      while (ahead.isNotEmpty) {
+        final filled = await ahead.removeFirst();
+        try {
+          if (filled.length == 0) {
+            throw Smb2Exception(
+              'The file shrank while it was read: $received of $size bytes',
+              type: Smb2ErrorType.io,
+              path: path,
+            );
+          }
+          reads.throwIfCancelled(path: path);
+          received += filled.length;
+          refill();
+          await consume(filled, received, size);
+        } finally {
+          filled.chunk.release();
+        }
+      }
+      if (received < size) {
+        throw Smb2Exception(
+          'The file shrank while it was read: $received of $size bytes',
+          type: Smb2ErrorType.io,
+          path: path,
+        );
+      }
+      handle = null;
+      await closeHandle(opened);
+      return received;
+    } finally {
+      unlink();
+      if (ahead.isNotEmpty) {
+        reads.cancel();
+        // A read that still completes hands its buffer back here; one cut
+        // short gives it back when the worker answers.
+        for (final read in ahead) {
+          unawaited(
+            read.then<void>((f) => f.chunk.release(), onError: (Object _) {}),
+          );
+        }
+      }
+      if (handle != null) _closeLater(handle);
+    }
   }
 
   /// Uploads the local file [source] to [path] and returns the bytes
@@ -316,20 +436,27 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
         stackTrace: st,
       );
     }
-    Stream<Uint8List> read() async* {
+    // Each chunk is read from disk into a buffer of the pool's and written
+    // from there, with no copy into a buffer of its own.
+    Future<void> fill(_Sequential writer) async {
       while (true) {
-        final chunk = await input.read(chunkSize);
-        if (chunk.isEmpty) return;
-        yield chunk;
+        final chunk = _chunks.acquire(chunkSize);
+        try {
+          final n = await input.readInto(chunk.view(chunkSize));
+          if (n == 0) return;
+          await writer.addChunk(chunk, n);
+        } finally {
+          chunk.release();
+        }
       }
     }
 
     try {
       return await _viaPart(
         path,
-        (part) => _streamWrite(
+        (part) => _writeThrough(
           part,
-          read(),
+          fill,
           length: size,
           onProgress: onProgress,
           cancelToken: cancelToken,
@@ -379,14 +506,18 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
   /// Copies the file [source] to [destination] on the share and returns
   /// the bytes copied.
   ///
-  /// The data passes through this machine (SMB2 has no server-side copy
-  /// that every server offers): [source] is streamed as [streamFile] reads
-  /// it and written to a temporary file next to [destination], which takes
-  /// its place once complete. Without [overwrite], an existing
-  /// [destination] fails with [Smb2ErrorType.alreadyExists], before any data
-  /// is read and again at the final rename. [onProgress] gets the bytes
-  /// written so far and the size of [source]. A failure or a cancellation
-  /// removes the temporary file and leaves [destination] as it was.
+  /// [source] is copied to a temporary file next to [destination], which
+  /// takes its place once complete. The server copies the data itself
+  /// (FSCTL_SRV_COPYCHUNK_WRITE, 16 MiB a request), so it does not cross
+  /// the network; a server that refuses that (not supported, or not
+  /// allowed on the share) gets the data through this machine instead, in
+  /// chunks of [chunkSize] as [downloadToFile] reads them, and so does
+  /// every later copy of the pool. Without [overwrite], an existing
+  /// [destination] fails with [Smb2ErrorType.alreadyExists], before any
+  /// data is copied and again at the final rename. [onProgress] gets the
+  /// bytes copied so far and the size of [source], after each request. A
+  /// failure or a cancellation removes the temporary file and leaves
+  /// [destination] as it was.
   Future<int> copy(
     String source,
     String destination, {
@@ -395,6 +526,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
     void Function(int copied, int total)? onProgress,
     Smb2CancelToken? cancelToken,
   }) async {
+    _checkChunkSize(chunkSize, source);
     // Both checks at once, on two workers when there are: a failure of the
     // second is observed here and still received by its `await`, after the
     // first, so the errors keep their order.
@@ -416,19 +548,146 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
         path: destination,
       );
     }
-    return _viaPart(
+    return _copyFile(
+      source,
       destination,
-      (part) => _streamWrite(
-        part,
-        streamFile(source, chunkSize: chunkSize, cancelToken: cancelToken),
-        length: from.size,
-        onProgress: onProgress,
-        cancelToken: cancelToken,
-        temporary: true,
-      ),
-      cancelToken,
+      size: from.size,
       overwrite: overwrite,
+      chunkSize: chunkSize,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
     );
+  }
+
+  /// [copy] of the file [source], of [size] bytes, once [destination] is
+  /// known to be free or [overwrite] set: the final rename still refuses a
+  /// [destination] that appeared meanwhile, unless [overwrite].
+  Future<int> _copyFile(
+    String source,
+    String destination, {
+    required int size,
+    required bool overwrite,
+    required int chunkSize,
+    void Function(int copied, int total)? onProgress,
+    Smb2CancelToken? cancelToken,
+  }) => _viaPart(
+    destination,
+    (part) async =>
+        await _serverCopy(
+          source,
+          part,
+          onProgress: onProgress,
+          cancelToken: cancelToken,
+        ) ??
+        await _writeThrough(
+          part,
+          // Each chunk read goes to the write in the buffer it came in.
+          (writer) => _readChunks(
+            source,
+            chunkSize: chunkSize,
+            cancelToken: cancelToken,
+            consume: (filled, _, _) =>
+                writer.addChunk(filled.chunk, filled.length),
+          ),
+          length: size,
+          onProgress: onProgress,
+          cancelToken: cancelToken,
+          temporary: true,
+        ),
+    cancelToken,
+    overwrite: overwrite,
+  );
+}
+
+void _checkChunkSize(int chunkSize, String path) {
+  if (chunkSize <= 0) {
+    throw Smb2Exception(
+      'chunkSize must be positive',
+      type: Smb2ErrorType.invalidParam,
+      path: path,
+    );
+  }
+}
+
+/// Writes through one handle at consecutive offsets, in order, keeping up
+/// to [_ahead] writes sent: with two, the next is queued on the worker
+/// while the server takes the one before. [onProgress] gets the bytes the
+/// server has taken, write by write in file order.
+///
+/// Each write is repeated after a network failure as
+/// [_PoolCore._onHandle] repeats it, at its own offset, so the writes
+/// sent ahead are repeated too and the file ends the same.
+final class _Sequential {
+  _Sequential(
+    this._pool,
+    this._handle, {
+    required int ahead,
+    required this.total,
+    this.onProgress,
+    this.cancelToken,
+  }) : _ahead = ahead;
+
+  final _PoolCore _pool;
+  final Smb2PoolHandle _handle;
+  final int _ahead;
+
+  /// The total passed to [onProgress].
+  final int total;
+  final void Function(int sent, int total)? onProgress;
+  final Smb2CancelToken? cancelToken;
+
+  /// The writes sent and not yet taken, with the offset each ends at.
+  final Queue<(Future<void>, int)> _sent = Queue();
+
+  /// Where the next write goes: the bytes sent so far.
+  int offset = 0;
+
+  /// Writes a copy of [data], made now, so the caller may reuse it.
+  Future<void> addBytes(Uint8List data) {
+    final chunk = _native(data);
+    try {
+      return addChunk(chunk, data.length);
+    } finally {
+      chunk.release();
+    }
+  }
+
+  /// Writes the first [length] bytes of [chunk], which it holds until the
+  /// write is done; completes once no more than [_ahead] - 1 writes are
+  /// left in flight.
+  Future<void> addChunk(NativeChunk chunk, int length) {
+    cancelToken?.throwIfCancelled(path: _handle.path);
+    final at = offset;
+    chunk.hold();
+    final write = _pool
+        ._onHandle<void>(
+          _handle,
+          (id) => WriteHandle(id, length, at),
+          // A hold for each attempt: the worker only reads it, so a repeat
+          // may share it with one a dead worker has not let go of.
+          buffer: () => chunk..hold(),
+          cancelToken: cancelToken,
+        )
+        .whenComplete(chunk.release);
+    offset += length;
+    // Observed now; the `await` in [_settle] still receives its failure.
+    _sent.add((write..ignore(), offset));
+    return _settle(_ahead - 1);
+  }
+
+  /// Waits until every write is taken.
+  Future<void> flush() => _settle(0);
+
+  /// Forgets the writes still in flight, after a failure.
+  void drop() => _sent.clear();
+
+  Future<void> _settle(int left) async {
+    while (_sent.length > left) {
+      final (write, end) = _sent.first;
+      await write;
+      _sent.removeFirst();
+      onProgress?.call(end, total);
+    }
   }
 }
 

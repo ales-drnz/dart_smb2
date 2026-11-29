@@ -14,6 +14,7 @@ import 'dart:typed_data';
 import '../smb2_error_type.dart';
 import '../smb2_exception.dart';
 import '../smb2_types.dart';
+import 'buffers.dart';
 
 /// What a worker can be asked to do, and the type of its answer, [T].
 ///
@@ -44,6 +45,14 @@ abstract interface class OpensHandle {}
 /// main isolate's, which makes one for each attempt.
 abstract interface class Write {
   /// Bytes in the buffer.
+  int get length;
+}
+
+/// A request that comes with a native buffer for the worker to fill
+/// ([Call.buffer]). Its answer is the bytes written, which the [Worker]
+/// hands back with the buffer as a [FilledChunk].
+abstract interface class Fills {
+  /// Bytes the buffer holds at most.
   int get length;
 }
 
@@ -360,6 +369,61 @@ final class ReadHandle extends Request<Uint8List> {
   const ReadHandle(this.id, this.offset, this.length);
 }
 
+/// Reads a range of an open file into the buffer the request carries.
+final class ReadHandleInto extends Request<FilledChunk> implements Fills {
+  /// The handle id.
+  final int id;
+
+  /// Where the range starts.
+  final int offset;
+
+  @override
+  final int length;
+
+  /// Reads [length] bytes of handle [id] from [offset] into the buffer.
+  const ReadHandleInto(this.id, this.offset, this.length);
+}
+
+/// Opens a file for reading and a temporary file for writing, emptied, to
+/// copy the first into on the server; answers both handle ids and the
+/// size of the source.
+final class OpenCopy extends Request<(int, int, int)>
+    implements OpensHandle, Mutation {
+  /// The file copied.
+  final String source;
+
+  /// The temporary file it is copied to (see `openTemporaryWrite`).
+  final String target;
+
+  /// Opens [source] and [target].
+  const OpenCopy(this.source, this.target);
+
+  @override
+  List<String> get conflicts => [target];
+
+  @override
+  bool get coversTree => false;
+}
+
+/// Copies a range of one open file to another on the server
+/// (FSCTL_SRV_COPYCHUNK_WRITE); answers the bytes copied.
+final class CopyChunks extends Request<int> {
+  /// The handle id of the source.
+  final int source;
+
+  /// The handle id of the target.
+  final int target;
+
+  /// Where the range starts, in both files.
+  final int offset;
+
+  /// Bytes to copy.
+  final int length;
+
+  /// Copies [length] bytes at [offset] of handle [source] to [target].
+  const CopyChunks(this.source, this.target, this.offset, this.length);
+}
+
 /// Writes the buffer to a range of an open file.
 final class WriteHandle extends Request<void> implements Write {
   /// The handle id.
@@ -437,6 +501,13 @@ final class InjectEmptyRead extends Request<void> implements Injection {
 final class InjectShortRead extends Request<void> implements Injection {
   /// Shortens the next handle read.
   const InjectShortRead();
+}
+
+/// Test only: every [CopyChunks] from now on fails as a server without
+/// server-side copy refuses it.
+final class InjectRefuseCopy extends Request<void> implements Injection {
+  /// Refuses the copies.
+  const InjectRefuseCopy();
 }
 
 /// Test only: answers how many files the worker holds open.
@@ -535,8 +606,8 @@ final class Call {
   /// What to do.
   final Request<Object?> request;
 
-  /// The address of the native buffer of a [Write], which the worker reads
-  /// and the main isolate frees.
+  /// The address of the native buffer of a [Write], which the worker reads,
+  /// or of a [Fills], which it writes; the main isolate frees it.
   final int? buffer;
 
   /// The request [id], [request], with its [buffer] if it writes.

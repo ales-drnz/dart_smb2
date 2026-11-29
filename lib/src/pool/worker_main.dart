@@ -68,6 +68,7 @@ final class _Server {
   bool hangNext = false;
   bool emptyReadNext = false;
   bool shortReadNext = false;
+  bool refuseCopy = false;
 
   _Server(this.client, this.replies, this.commands);
 
@@ -234,6 +235,51 @@ final class _Server {
           );
         }
         return _bytes(client.readNative(h, offset: offset, length: length));
+      case ReadHandleInto(:final id, :final offset, :final length):
+        final h = _handle(id, 'Read');
+        if (emptyReadNext) {
+          emptyReadNext = false;
+          return 0;
+        }
+        final short = shortReadNext && length > 1;
+        if (short) shortReadNext = false;
+        return readNativeInto(
+          client,
+          h,
+          buffer!,
+          offset: offset,
+          length: short ? length - 1 : length,
+        );
+      case OpenCopy(:final source, :final target):
+        final (from, size) = client.openFileWithSize(source);
+        final Smb2Handle to;
+        try {
+          to = openTemporaryWrite(client, target, truncate: true);
+        } catch (_) {
+          client.closeHandle(from);
+          rethrow;
+        }
+        return (_keep(from), _keep(to), size);
+      case CopyChunks(
+        :final source,
+        :final target,
+        :final offset,
+        :final length,
+      ):
+        if (refuseCopy) {
+          throw const Smb2Exception(
+            'Injected refusal of the server-side copy',
+            type: Smb2ErrorType.notSupported,
+            ntStatus: 0xC00000BB,
+          );
+        }
+        return copyChunks(
+          client,
+          _handle(source, 'Copy'),
+          _handle(target, 'Copy'),
+          offset: offset,
+          length: length,
+        );
       case WriteHandle(:final id, :final length, :final offset):
         client.writeNative(
           _handle(id, 'Write'),
@@ -267,6 +313,9 @@ final class _Server {
         return null;
       case InjectShortRead():
         shortReadNext = true;
+        return null;
+      case InjectRefuseCopy():
+        refuseCopy = true;
         return null;
       case InjectHandleCount():
         return handles.length;

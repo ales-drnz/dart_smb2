@@ -321,8 +321,8 @@ mixin _PoolCalls on _PoolCore {
 /// A copy of [data] in a `malloc` buffer for a write request. The copy is
 /// made in the calling isolate, at memory speed (about 9 ms for 64 MiB);
 /// [Worker] frees the buffer once the request is done or never sent.
-int _native(Uint8List data) {
+NativeChunk _native(Uint8List data) {
   final buf = malloc<Uint8>(max(data.length, 1));
   buf.asTypedList(data.length).setAll(0, data);
-  return buf.address;
+  return singleChunk(buf.address, data.length);
 }
