@@ -1,7 +1,7 @@
-# Migrating to 0.6.0
+# Migrating to 0.5.1
 
-0.6.0 adds `interactiveWorkers` to `Smb2Pool.connect` and removes no API.
-Code that builds with 0.5.0 builds with 0.6.0 unchanged. Two things
+0.5.1 adds `interactiveWorkers` to `Smb2Pool.connect` and removes no API.
+Code that builds with 0.5.0 builds with 0.5.1 unchanged. Two things
 behave differently.
 
 ## libsmb2-r15
