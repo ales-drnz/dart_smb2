@@ -63,9 +63,6 @@ final class _Async {
   /// requests in flight have failed with it, and new async ones do.
   Smb2Exception? _broken;
 
-  /// Test only: the next sub-reads ask for half their bytes.
-  int shortSubReads = 0;
-
   late final int _size = () {
     final max = pipeline.maxReadSize;
     return max > 0 ? min(subRead, max) : subRead;
@@ -153,16 +150,11 @@ final class _Async {
   void _startRead(Call c, int id, int offset, int length, {int? into}) {
     final h = server._handle(id, 'Read');
     if (_broken case final e?) throw e;
-    if (server.emptyReadNext) {
-      server.emptyReadNext = false;
+    if (server.faults.emptyRead()) {
       server._reply(c, into == null ? const NativeBytes(0, 0) : 0);
       return;
     }
-    var n = length;
-    if (server.shortReadNext && n > 1) {
-      server.shortReadNext = false;
-      n--;
-    }
+    final n = server.faults.readLength(length);
     final Pointer<Uint8> buf;
     if (into != null) {
       buf = Pointer<Uint8>.fromAddress(into);
@@ -221,16 +213,11 @@ final class _Async {
   void _sendRead(_Read r, int start, int n) {
     r.inFlight++;
     _inFlight += n;
-    var ask = n;
-    if (shortSubReads > 0 && n > 1) {
-      shortSubReads--;
-      ask = n ~/ 2;
-    }
     try {
       pipeline.read(
         r.handle,
         r.buf + start,
-        ask,
+        server.faults.subReadLength(n),
         r.offset + start,
         (got, e) => _landed(r, start, n, got, e),
       );
