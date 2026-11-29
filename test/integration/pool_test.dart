@@ -155,7 +155,7 @@ void main() {
         expect(await p.readFile(scratch.path('sealed')), pattern(4096));
         final status = await Process.run('docker', [
           'exec',
-          'dart-smb2-test',
+          containerName,
           'smbstatus',
           '-b',
         ]);

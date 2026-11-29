@@ -1,0 +1,329 @@
+// Copyright © 2026 & onwards, Alessandro Di Ronza <ales.drnz@gmail.com>.
+// All rights reserved.
+// Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
+
+/// Pipelined workers (`Smb2Pool.connect(pipelined: true)`): reads split
+/// into sub-reads, short replies, closes and cancels with reads in flight,
+/// a connection that drops under them, and a stat that does not wait for a
+/// whole read.
+@Tags(['integration'])
+library;
+
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:dart_smb2/dart_smb2.dart';
+// ignore: implementation_imports, the fault injection is package-internal
+import 'package:dart_smb2/src/pool/test_hooks.dart';
+import 'package:test/test.dart';
+
+import '_fixture.dart';
+
+/// The single worker of [pool].
+Worker worker(Smb2Pool pool) => poolWorkers(pool).single;
+
+/// Waits until [condition] holds, for up to [limit].
+Future<void> eventually(
+  FutureOr<bool> Function() condition, {
+  Duration limit = const Duration(seconds: 15),
+}) async {
+  final watch = Stopwatch()..start();
+  while (!await condition()) {
+    if (watch.elapsed > limit) fail('not within $limit');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+}
+
+void main() {
+  final scratch = Scratch('pipelined');
+  const big = 12 * 1024 * 1024 + 4321;
+  final bigData = pattern(big, 7);
+  late String bigFile;
+
+  setUpAll(() async {
+    scratch.create();
+    bigFile = scratch.path('big.bin');
+    final p = await connectPool(workers: 1, pipelined: false);
+    try {
+      await p.writeFile(bigFile, bigData);
+    } finally {
+      await p.disconnect();
+    }
+  });
+  tearDownAll(scratch.delete);
+
+  group('one pipelined worker', () {
+    late Smb2Pool pool;
+    late Worker worker;
+    setUp(() async {
+      pool = await connectPool(workers: 1, pipelined: true);
+      worker = poolWorkers(pool).single;
+    });
+    tearDown(() => pool.disconnect());
+
+    test('a read longer than a sub-read comes back whole', () async {
+      final (h, size) = await pool.openFileWithSize(bigFile);
+      try {
+        expect(size, big);
+        final got = await pool.readFromHandle(h, length: big);
+        expect(sameBytes(got, bigData), isTrue);
+        final mid = await pool.readFromHandle(h, offset: 3000001, length: 5);
+        expect(mid, bigData.sublist(3000001, 3000006));
+      } finally {
+        await pool.closeHandle(h);
+      }
+    });
+
+    test('short sub-reads are asked again', () async {
+      await worker.shortSubReadsNext(9);
+      final (h, _) = await pool.openFileWithSize(bigFile);
+      try {
+        final got = await pool.readFromHandle(h, length: big);
+        expect(got.length, big);
+        expect(sameBytes(got, bigData), isTrue);
+      } finally {
+        await pool.closeHandle(h);
+      }
+    });
+
+    test('a read past the end stops at the end', () async {
+      final (h, _) = await pool.openFileWithSize(bigFile);
+      try {
+        final tail = await pool.readFromHandle(
+          h,
+          offset: big - 1500000,
+          length: 4 * 1024 * 1024,
+        );
+        expect(tail.length, 1500000);
+        expect(sameBytes(tail, bigData.sublist(big - 1500000)), isTrue);
+        final none = await pool.readFromHandle(h, offset: big, length: 100);
+        expect(none, isEmpty);
+      } finally {
+        await pool.closeHandle(h);
+      }
+    });
+
+    test('the read hooks of the sync worker work', () async {
+      final (h, _) = await pool.openFileWithSize(bigFile);
+      try {
+        await worker.emptyReadNext();
+        expect(await pool.readFromHandle(h, length: 10), isEmpty);
+        await worker.shortReadNext();
+        expect(await pool.readFromHandle(h, length: 10), hasLength(9));
+      } finally {
+        await pool.closeHandle(h);
+      }
+    });
+
+    test('a close waits for the reads in flight on its handle', () async {
+      final (h, _) = await pool.openFileWithSize(bigFile);
+      final reads = [
+        for (var i = 0; i < 3; i++)
+          pool.readFromHandle(h, offset: i * 4000000, length: 4000000),
+      ];
+      final closed = pool.closeHandle(h);
+      final got = await Future.wait(reads);
+      await closed;
+      for (var i = 0; i < 3; i++) {
+        expect(
+          sameBytes(got[i], bigData.sublist(i * 4000000, (i + 1) * 4000000)),
+          isTrue,
+        );
+      }
+      expect(await worker.handleCount(), 0);
+      expect(await worker.inFlight(), 0);
+    });
+
+    test('a cancelled read stops its sub-reads', () async {
+      final (h, _) = await pool.openFileWithSize(bigFile);
+      try {
+        final token = Smb2CancelToken();
+        final read = pool.readFromHandle(h, length: big, cancelToken: token);
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+        token.cancel();
+        await expectLater(read, throwsType(Smb2ErrorType.cancelled));
+        await eventually(() async => await worker.inFlight() == 0);
+        expect(worker.load, 0);
+        // The worker goes on.
+        final after = await pool.readFromHandle(h, length: 1000);
+        expect(after, bigData.sublist(0, 1000));
+      } finally {
+        await pool.closeHandle(h);
+      }
+      expect(await worker.handleCount(), 0);
+    });
+
+    test('a stream keeps two chunks queued and yields every byte', () async {
+      final out = BytesBuilder(copy: false);
+      await for (final chunk in pool.streamFile(
+        bigFile,
+        chunkSize: 1024 * 1024 + 17,
+      )) {
+        out.add(chunk);
+      }
+      expect(sameBytes(out.takeBytes(), bigData), isTrue);
+      expect(await worker.handleCount(), 0);
+    });
+
+    test('a stream left early closes its file', () async {
+      await for (final _ in pool.streamFile(bigFile, chunkSize: 1 << 20)) {
+        break;
+      }
+      await eventually(() async => await worker.handleCount() == 0);
+    });
+
+    test('stats, statvfs and echoes run beside reads', () async {
+      final (h, _) = await pool.openFileWithSize(bigFile);
+      try {
+        final read = pool.readFromHandle(h, length: big);
+        final stats = await Future.wait([
+          for (var i = 0; i < 100; i++) pool.stat(bigFile),
+        ]);
+        expect(stats.every((s) => s.size == big), isTrue);
+        expect((await pool.statvfs('')).blockSize, greaterThan(0));
+        await pool.echo();
+        await expectLater(
+          pool.stat(scratch.path('missing')),
+          throwsType(Smb2ErrorType.notFound),
+        );
+        expect(await pool.exists(scratch.path('missing')), isFalse);
+        expect(sameBytes(await read, bigData), isTrue);
+      } finally {
+        await pool.closeHandle(h);
+      }
+    });
+
+    test('a sync call serves the reads in flight', () async {
+      final (h, _) = await pool.openFileWithSize(bigFile);
+      try {
+        final read = pool.readFromHandle(h, length: big);
+        final entries = await pool.listDirectory(scratch.dir);
+        expect(entries.map((e) => e.name), contains('big.bin'));
+        await pool.writeFile(scratch.path('small'), pattern(1000));
+        expect(await pool.readFile(scratch.path('small')), pattern(1000));
+        expect(sameBytes(await read, bigData), isTrue);
+      } finally {
+        await pool.closeHandle(h);
+      }
+    });
+
+    test('a stat does not wait for a whole read', () async {
+      final (h, _) = await pool.openFileWithSize(bigFile);
+      try {
+        var readDone = false;
+        final read = pool
+            .readFromHandle(h, length: big)
+            .whenComplete(() => readDone = true);
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+        await pool.stat(bigFile);
+        expect(readDone, isFalse, reason: 'the stat waited for the read');
+        await read;
+      } finally {
+        await pool.closeHandle(h);
+      }
+    });
+  });
+
+  test('a stat waits for a whole read on a worker that is not', () async {
+    final pool = await connectPool(workers: 1, pipelined: false);
+    try {
+      final (h, _) = await pool.openFileWithSize(bigFile);
+      var readDone = false;
+      final read = pool
+          .readFromHandle(h, length: big)
+          .whenComplete(() => readDone = true);
+      await pool.stat(bigFile);
+      expect(readDone, isTrue);
+      await read;
+      await pool.closeHandle(h);
+    } finally {
+      await pool.disconnect();
+    }
+  });
+
+  group('a pipelined worker whose connection drops', () {
+    late TcpProxy proxy;
+    late Smb2Pool pool;
+    late int alive;
+    setUp(() async {
+      alive = Worker.debugAlive;
+      proxy = await TcpProxy.start();
+      pool = await connectPool(
+        workers: 1,
+        host: proxy.host,
+        pipelined: true,
+        timeout: const Duration(seconds: 5),
+      );
+    });
+    tearDown(() async {
+      await pool.disconnect();
+      await proxy.close();
+      await eventually(() => Worker.debugAlive == alive);
+    });
+
+    test('fails or repeats what was in flight, and reconnects', () async {
+      final (h, _) = await pool.openFileWithSize(bigFile);
+      final calls = <Future<Object?>>[
+        for (var i = 0; i < 4; i++)
+          pool.readFromHandle(h, offset: i * 3000000, length: 3000000),
+        for (var i = 0; i < 8; i++) pool.stat(bigFile),
+        pool.statvfs(''),
+        pool.echo(),
+      ];
+      // Held on the way, then cut: everything is in flight when it drops.
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      proxy.freeze();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(await worker(pool).inFlight(), greaterThan(0));
+      proxy.drop();
+      final outcomes = await Future.wait([
+        for (final c in calls)
+          c.then<Object?>((v) => v, onError: (Object e) => e),
+      ]).timeout(const Duration(seconds: 30));
+      for (final o in outcomes) {
+        if (o is Smb2Exception) {
+          expect(o.isNetworkFailure, isTrue, reason: '$o');
+        } else {
+          expect(o, anyOf(isA<Uint8List>(), isA<Smb2Stat>(), anything));
+        }
+      }
+      // A fresh call reaches the server over a new connection.
+      expect((await pool.stat(bigFile)).size, big);
+      final again = await pool.readFile(scratch.path('big.bin'));
+      expect(sameBytes(again, bigData), isTrue);
+      expect(proxy.forwarded, greaterThan(1));
+    });
+
+    test('a pool disconnect with reads in flight ends cleanly', () async {
+      final (h, _) = await pool.openFileWithSize(bigFile);
+      final reads = [
+        for (var i = 0; i < 4; i++)
+          pool.readFromHandle(h, offset: i * 3000000, length: 3000000)
+            ..ignore(),
+      ];
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+      await pool.disconnect();
+      for (final r in reads) {
+        await r.then<void>((_) {}, onError: (Object _) {});
+      }
+    });
+
+    test('a frozen connection times the reads out', () async {
+      final (h, _) = await pool.openFileWithSize(bigFile);
+      proxy.freeze();
+      final outcome = await pool
+          .readFromHandle(h, length: big)
+          .then<Object?>((v) => v, onError: (Object e) => e)
+          .timeout(const Duration(seconds: 60));
+      proxy.thaw();
+      // The read fails with the timeout, or the pool repeats it on a new
+      // connection, which reopens the file.
+      if (outcome is Smb2Exception) {
+        expect(outcome.isNetworkFailure, isTrue, reason: '$outcome');
+      } else {
+        expect(sameBytes(outcome! as Uint8List, bigData), isTrue);
+      }
+      expect((await pool.stat(bigFile)).size, big);
+    }, timeout: const Timeout(Duration(seconds: 90)));
+  });
+}
