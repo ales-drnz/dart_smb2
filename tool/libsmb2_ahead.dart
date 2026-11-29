@@ -11,5 +11,7 @@
 /// released binary yet needs a run-time check that the libsmb2 loaded has
 /// it.
 ///
-/// None at libsmb2-r15: smb2_lseek, bound ahead of r14, is in its list.
-const libsmb2Ahead = <String>{};
+/// At libsmb2-r15: the server-side copy, which every r15 binary exports
+/// (it is upstream's, in verify/exports.txt) but symbols.txt does not list
+/// yet.
+const libsmb2Ahead = <String>{'smb2_request_resume_key', 'smb2_copychunk'};

@@ -73,6 +73,9 @@ const _structs = {
   'smb2_share_enum_reply',
   'smb2_share_info_1',
   'smb2_file_notify_change_information',
+  'smb2_srv_copychunk_resume_key',
+  'smb2_srv_copychunk',
+  'smb2_srv_copychunk_reply',
 };
 
 Future<void> main() async {
@@ -176,6 +179,7 @@ Future<void> main() async {
               node.originalName.startsWith('SMB2_NOTIFY_CHANGE_FILE_ACTION_') ||
               node.originalName.startsWith('SMB2_SYMLINK_') ||
               node.originalName == 'SMB2_RENAME_REPLACE_IF_EXISTS' ||
+              node.originalName == 'SMB2_FSCTL_SRV_COPYCHUNK_WRITE' ||
               node.originalName == 'SMB2_OPEN_SHARE_DELETE') {
             node.isIncluded = true;
           }

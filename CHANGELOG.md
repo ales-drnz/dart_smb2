@@ -1,3 +1,15 @@
+## [0.5.2] - unreleased
+
+### All platforms
+**Changed**
+- `copy` and `copyTree` have the server copy the data itself, 16 MiB a request, and copy through this machine only when it refuses.
+- `copyTree` creates each directory with a single request, several at once, and skips the existence check inside directories it just made.
+- `downloadToFile`, `uploadFile` and a client-side `copy` reuse a few native buffers instead of allocating one for every chunk.
+- With more than one worker, `uploadFile` and `streamWrite` keep the next chunk queued on the worker while the server takes the current one.
+
+**Fixed**
+- A write repeated after a reconnect no longer opens the file a second time when another call on the same handle already reopened it.
+
 ## [0.5.1] - 29-11-2026
 
 ### libsmb2-r15
