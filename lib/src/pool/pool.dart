@@ -99,6 +99,15 @@ final class Smb2Pool extends _PoolCore
   /// When every worker of one kind is down, its calls go to the other kind
   /// until it is back. It must be less than [workers]; the default, 0, lets
   /// every worker serve every call.
+  ///
+  /// With [pipelined] (experimental) each worker keeps several requests in
+  /// flight on its connection: the reads of [readFromHandle], [streamFile]
+  /// and [downloadToFile], split into requests of up to 1 MiB with at most
+  /// 2 MiB on the way, and [stat], [exists], [fileSize], [statvfs] and
+  /// [echo], which go out at once instead of waiting for a whole chunk. The
+  /// other calls are still served in turn, and serve the ones in flight
+  /// while they wait. A stream then keeps its next chunk queued even on a
+  /// pool of one worker.
   static Future<Smb2Pool> connect({
     required String host,
     required String share,
@@ -111,6 +120,7 @@ final class Smb2Pool extends _PoolCore
     bool seal = false,
     bool signing = false,
     Smb2Version version = Smb2Version.any,
+    bool pipelined = false,
   }) async {
     if (workers < 1) {
       throw const Smb2Exception(
@@ -134,6 +144,7 @@ final class Smb2Pool extends _PoolCore
       seal: seal,
       signing: signing,
       version: version,
+      pipelined: pipelined,
     );
     final spawned = await Future.wait(
       List.generate(workers, (_) => _spawnResult(params)),

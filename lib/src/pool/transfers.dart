@@ -71,7 +71,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls {
         // Keeps _readAhead reads queued on the worker, so it starts the next
         // one as soon as it hands one back instead of waiting for this
         // isolate to ask: a busy frame here no longer stalls the transfer.
-        final depth = workerCount > 1 ? _readAhead : 1;
+        final depth = workerCount > 1 || _params.pipelined ? _readAhead : 1;
         void refill() {
           while (ahead.length < depth && sent < size && !stopped) {
             ahead.add(fetch(sent));
