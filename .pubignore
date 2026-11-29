@@ -32,6 +32,9 @@ dart_test.yaml
 # diagram generator
 /tool/
 
+# The benchmarks, their relay and their scripts
+/benchmark/
+
 # On-device integration tests: a Flutter app of their own
 /test_app/
 
