@@ -801,11 +801,12 @@ void main() {
   });
 
   group('copies', () {
-    test('copy streams a file and reports its progress', () async {
+    test('copy copies a file on the server and reports its progress', () async {
       final src = scratch.path('cp_src'), dst = scratch.path('cp_dst');
       final data = pattern(3 * 1024 * 1024 + 17, 5);
       await pool.writeFile(src, data);
       final progress = <(int, int)>[];
+      final copies = Smb2Pool.debugServerCopies;
       final n = await pool.copy(
         src,
         dst,
@@ -814,8 +815,9 @@ void main() {
       );
       expect(n, data.length);
       expect(await pool.readFile(dst), data);
-      expect(progress.length, 4);
-      expect(progress.last, (data.length, data.length));
+      // One request of the server's for the whole file: no chunks here.
+      expect(Smb2Pool.debugServerCopies - copies, 1);
+      expect(progress, [(data.length, data.length)]);
       await expectLater(
         pool.copy(src, dst),
         throwsType(Smb2ErrorType.alreadyExists),
