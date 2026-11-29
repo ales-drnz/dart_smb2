@@ -100,3 +100,58 @@ int pollSocket(int fd, int events, int timeoutMs) {
     calloc.free(pfd);
   }
 }
+
+/// Two poll entries, the socket's and the wake-up descriptor's, allocated
+/// once per isolate (a pipelined worker polls many times a second) and
+/// never freed.
+final Pointer<_PollFd> _pair = calloc<_PollFd>(2);
+final Pointer<_WsaPollFd> _wsaPair = calloc<_WsaPollFd>(2);
+
+/// Waits up to [timeoutMs] milliseconds for [events] on the socket [fd] or
+/// for [wakeEvents] on [wakeFd], and returns the socket's events (0 when
+/// none, or when poll failed: EINTR included) and whether [wakeFd] is
+/// readable. A negative [fd], a context with no socket, is left out: only
+/// [wakeFd] is waited for then. `failed` is true when poll itself failed.
+({int revents, bool woke, bool failed}) pollSocketAndWake(
+  int fd,
+  int events,
+  int wakeFd,
+  int wakeEvents,
+  int timeoutMs,
+) {
+  final withSocket = fd >= 0;
+  if (_wsaPoll case final wsaPoll?) {
+    final p = _wsaPair;
+    p[0]
+      ..fd = wakeFd
+      ..events = wakeEvents
+      ..revents = 0;
+    p[1]
+      ..fd = fd
+      ..events = events
+      ..revents = 0;
+    final rc = wsaPoll(p, withSocket ? 2 : 1, timeoutMs);
+    if (rc <= 0) return (revents: 0, woke: false, failed: rc < 0);
+    return (
+      revents: withSocket ? p[1].revents & 0xFFFF : 0,
+      woke: p[0].revents != 0,
+      failed: false,
+    );
+  }
+  final p = _pair;
+  p[0]
+    ..fd = wakeFd
+    ..events = wakeEvents
+    ..revents = 0;
+  p[1]
+    ..fd = fd
+    ..events = events
+    ..revents = 0;
+  final rc = _posixPoll!(p, withSocket ? 2 : 1, timeoutMs);
+  if (rc <= 0) return (revents: 0, woke: false, failed: rc < 0);
+  return (
+    revents: withSocket ? p[1].revents & 0xFFFF : 0,
+    woke: p[0].revents != 0,
+    failed: false,
+  );
+}
