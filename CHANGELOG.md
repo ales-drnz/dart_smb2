@@ -1,3 +1,12 @@
+## [0.5.2] - unreleased
+
+### All platforms
+**Added**
+- `Smb2Pool.connect` takes `pipelined` (experimental): each worker keeps its reads and stats in flight together on one connection.
+- On a pipelined worker a read goes out as requests of up to 1 MiB, with at most 2 MiB on the way, so a `stat` overtakes the chunk.
+- On a pipelined worker `stat`, `exists`, `statvfs` and `echo` go out at once; the other calls still run in turn and serve those in flight.
+- With a pipelined pool, `streamFile` and `downloadToFile` keep two reads queued even on a single worker: at most three chunks are in memory.
+
 ## [0.5.1] - 29-11-2026
 
 ### libsmb2-r15
