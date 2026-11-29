@@ -32,7 +32,7 @@ import 'package:crypto/crypto.dart';
 import 'package:hooks/hooks.dart';
 import 'package:meta/meta.dart';
 
-const _release = 'libsmb2-r15';
+const _release = 'libsmb2-r16';
 
 /// The Android API level the release's libraries are built for.
 const _androidMinApi = 24;
@@ -44,23 +44,23 @@ const _baseUrl =
 /// not published yet: the hook then needs hooks.user_defines.dart_smb2.libsmb2.
 const _sha256 = <String, String>{
   'libsmb2_android-arm64-v8a.so':
-      'e24d5607c25231bc117eaed6c0e640c39cd4f2dc389fd858f80911bc55dfc3b5',
+      '248df06855167256c7888858c1eac552830222638e4c466e30000ebe4df6845a',
   'libsmb2_android-armeabi-v7a.so':
-      '1a17ffc674fc4e09e251634653534b509d5c99be0c2f2f8954127e851e73c86a',
+      'd0d750099d25cae550295a19f4f41e04cf6769f371e9c9fdb9bdb0b5b9422d0f',
   'libsmb2_android-x86_64.so':
-      '7c1f9d2f951abd4a24840548f7371652bf4995224daff0d408185ba6cb2059be',
+      '5e5206b64236a36e154b73f8319b26d6b3c334d00d4f455f40f4621b8f38fc82',
   'libsmb2_ios.xcframework.zip':
-      '0a9ae4fbc66d951e1d9fd1636b3a807aaeb8149c87c59f03dedeb9f5b197cd8b',
+      '1f6ca724cd0a3c87b5df1d4d82e2fd36d4b45be9c07e8ce8907597f135e6ade6',
   'libsmb2_linux-aarch64.so':
-      '1a1aa553ccabdf5ad49b2f3583b6cf0b26112f033eb6328ede9e9ba08b5cc526',
+      'ec109e0d956db89a64654c1f7fef09be6f52dbe84a330303b6a97c6748195145',
   'libsmb2_linux-x86_64.so':
-      'c2a3345e9cff4db4eeaeec651b0136d62f452692fbdd3073ddb1ef37a05e1a63',
+      'd79cd72fb24d536ec99515029dcaaae41fd95c65dd9ed858869247a08f8888ea',
   'libsmb2_macos.xcframework.zip':
-      '58380c7f7d50463a7ca264813f5363f3fe50fe3e8ed4ae153422eda796be63a9',
+      '95925f6e3887e48af1ca5b8a9694278450080133feace68cd7633ef50f45dc36',
   'libsmb2_windows-arm64.dll':
-      'c0b44ca2c0bbc8bda1b800aa83dfa0221be995883b2cee322e5eb2bdc452279d',
+      '521dbd0a09baea264613ef2abef7c13a6d89dc1264cd0656ae2a9f070e49574e',
   'libsmb2_windows-x86_64.dll':
-      'd90d39b60549561ff7414d6f0cb4d56e3744cb5b05c30ef99799e79f975c4ca3',
+      'b627e5a39c1c7e1f5ebbfe1ac55a61e0d672416006cc8af71308e1ebea41506f',
 };
 
 void main(List<String> args) async {
