@@ -1,11 +1,15 @@
 ## [0.5.2] - unreleased
 
+### libsmb2-r16
+**All platforms**
+- A small file is read or written in one round trip, its open, read or write and close sent together.
+- A listing sends its first two queries with the open of the directory: a small directory takes two round trips instead of four.
+- On SMB 3.1.1, a request sealed with AES-GCM is encrypted straight from its buffers, without being copied first.
+
 ### All platforms
 **Added**
-- `Smb2Pool.connect` takes `pipelined` (experimental): each worker keeps its reads and stats in flight together on one connection.
-- On a pipelined worker a read goes out as requests of up to 512 KiB, with at most 1 MiB on the way, so a `stat` overtakes the chunk.
-- On a pipelined worker `stat`, `exists`, `statvfs` and `echo` go out at once; the other calls still run in turn and serve those in flight.
-- With a pipelined pool, `streamFile` and `downloadToFile` keep two reads queued even on a single worker: at most three chunks are in memory.
+- `Smb2Pool.connect` takes `pipelined` (experimental): a worker keeps reads, in parts of 512 KiB, and stats in flight together on one connection.
+- On a pipelined worker a `stat`, `exists`, `statvfs` or `echo` no longer waits for a whole chunk, and streams keep two reads queued.
 
 **Changed**
 - `readFile`, `readFileRange`, `writeFile` and `writeFileRange` of a small file take one round trip instead of three, on the pool and on `Smb2Client`.
@@ -13,6 +17,7 @@
 - `copyTree` creates each directory with a single request, several at once, and skips the existence check inside directories it just made.
 - `downloadToFile`, `uploadFile` and a client-side `copy` reuse a few native buffers instead of allocating one for every chunk.
 - With more than one worker, `uploadFile` and `streamWrite` keep the next chunk queued on the worker while the server takes the current one.
+- The bundled libsmb2 is `libsmb2-r16`. A libsmb2 of your own, set through `hooks.user_defines`, must be a build of libsmb2-scripts at `libsmb2-r16`.
 
 **Fixed**
 - A write repeated after a reconnect no longer opens the file a second time when another call on the same handle already reopened it.

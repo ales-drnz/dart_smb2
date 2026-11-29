@@ -1,3 +1,16 @@
+# Migrating to 0.5.2
+
+0.5.2 adds `pipelined` to `Smb2Pool.connect` and removes no API. Code
+that builds with 0.5.1 builds with 0.5.2 unchanged.
+
+## libsmb2-r16
+
+The hook bundles `libsmb2-r16`. A libsmb2 of your own that
+`hooks.user_defines` points at must be a build of libsmb2-scripts at
+`libsmb2-r16`: with `libsmb2-r15`, as with any other release, connecting
+fails with an `Smb2Exception` of type `notSupported` that names the
+release it found.
+
 # Migrating to 0.5.1
 
 0.5.1 adds `interactiveWorkers` to `Smb2Pool.connect` and removes no API.
