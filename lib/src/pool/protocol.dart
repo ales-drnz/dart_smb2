@@ -475,6 +475,35 @@ final class Close extends Request<void> {
   const Close();
 }
 
+/// Stops the sub-reads of the [ReadHandle] sent as [id] that a pipelined
+/// worker has not sent yet: its caller gave up. Sent without a reply; the
+/// read answers once its sub-reads in flight are back.
+final class AbortRead extends Request<void> {
+  /// The [Call.id] of the read.
+  final int id;
+
+  /// Aborts the read sent as [id].
+  const AbortRead(this.id);
+}
+
+/// Test only: the next [count] sub-reads of a pipelined worker ask libsmb2
+/// for half of their bytes, so their replies come back short, as libsmb2's
+/// own cut to the credits it holds would make them.
+final class InjectShortSubReads extends Request<void> implements Injection {
+  /// How many sub-reads are cut.
+  final int count;
+
+  /// Cuts the next [count] sub-reads.
+  const InjectShortSubReads(this.count);
+}
+
+/// Test only: answers the async requests a pipelined worker has in flight
+/// (0 for a worker that is not pipelined).
+final class InjectInFlight extends Request<int> implements Injection {
+  /// Counts the requests in flight.
+  const InjectInFlight();
+}
+
 /// Test only: the next requests fail with a connection error.
 final class InjectFailures extends Request<void> implements Injection {
   /// How many requests fail.
@@ -552,6 +581,10 @@ final class ConnectParams {
   /// Dialect to negotiate.
   final Smb2Version version;
 
+  /// Whether the workers keep several requests in flight on their
+  /// connection (`Smb2Pool.connect`'s `pipelined`).
+  final bool pipelined;
+
   /// The settings of one pool.
   const ConnectParams({
     required this.host,
@@ -563,6 +596,7 @@ final class ConnectParams {
     this.seal = false,
     this.signing = false,
     this.version = Smb2Version.any,
+    this.pipelined = false,
   });
 }
 
@@ -580,12 +614,26 @@ final class Init {
   /// Test only: the worker never answers.
   final bool neverReady;
 
+  /// The read end of the wake-up channel of a pipelined worker, which the
+  /// main isolate signals after each request; null when not pipelined.
+  final int? wakeFd;
+
+  /// The bytes of reads a pipelined worker keeps in flight at most.
+  final int readWindow;
+
+  /// The size of the sub-reads a pipelined worker splits a read into, at
+  /// most: the server's MaxReadSize caps it.
+  final int subRead;
+
   /// The argument of a worker for [params].
   const Init(
     this.replies,
     this.params, {
     this.exitBeforeConnect = false,
     this.neverReady = false,
+    this.wakeFd,
+    this.readWindow = 2 * 1024 * 1024,
+    this.subRead = 1024 * 1024,
   });
 }
 

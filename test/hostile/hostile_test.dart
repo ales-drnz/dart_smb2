@@ -206,6 +206,49 @@ void main() {
     });
   });
 
+  // The same cases through a pipelined worker, whose reads, stats and
+  // echoes are libsmb2's async calls.
+  group('a pipelined worker survives a hostile server', () {
+    for (final (caseName, op) in const [
+      ('none', 'pecho'),
+      ('none', 'pread'),
+      ('read_datalen_gt_asked_all_sent', 'pread'),
+      ('read_datalen_asked_plus1', 'pread'),
+      ('read_datalen_1m_for_100', 'pread'),
+      ('read_datalen_ffffffff', 'pread'),
+      ('read_datalen_gt_sent_consistent', 'pread'),
+      ('read_header_only', 'pread'),
+      ('read_datalen_gt_sent_stall', 'pread'),
+      ('qinfo_all_info_name_length_ffffffff', 'pstat'),
+      ('echo_header_only', 'pecho'),
+      ('nb_len_00ffffff_close_echo', 'pecho'),
+      ('unsolicited_oplock_break_flood', 'pecho'),
+    ]) {
+      test('$caseName ($op)', () async {
+        final r = await run(caseName, op);
+        printOnFailure(
+          'outcome=${r.outcome} exit=${r.exitCode} '
+          'error=${r.error} result=${r.result}',
+        );
+        expect(r.outcome, anyOf('clean-error', 'accepted'));
+      });
+    }
+
+    // The reply breaks the connection, as in the sync worker; the pool
+    // reconnects and repeats the read, so it may well succeed, but never
+    // with bytes past what was asked.
+    test('READ reporting more than asked never overruns', () async {
+      final r = await run('read_datalen_gt_asked_all_sent', 'pread');
+      printOnFailure('${r.outcome} ${r.error} ${r.result}');
+      if (r.outcome == 'accepted') {
+        expect(r.result, [1, 0, 100, 0, 4096, 0]);
+      } else {
+        expect(r.outcome, 'clean-error');
+        expect(r.error?['type'], anyOf('connection', 'io', 'timeout'));
+      }
+    });
+  });
+
   // What libsmb2-r12 did with these, and r13 no longer does.
   group('libsmb2-r13', () {
     // The acknowledgement of a break had no callback, and the reply to it

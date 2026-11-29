@@ -72,12 +72,32 @@ Smb2Client connectClient() => Smb2Client()
     password: server.password,
   );
 
-/// A connected pool, to the server or to [host] (a [TcpProxy]'s).
+/// Whether the pools of [connectPool] are pipelined by default: set
+/// `SMB2_TEST_PIPELINED=1` to run the suites against pipelined workers.
+final bool pipelinedRun = Platform.environment['SMB2_TEST_PIPELINED'] == '1';
+
+/// The name of the Samba container, for `docker exec`: `dart-smb2-test`,
+/// or `SMB2_CONTAINER` from `.env.test` for a container of another name.
+final String containerName = () {
+  var file = File('test/integration/.env.test');
+  if (!file.existsSync()) file = File('test/integration/.env.test.example');
+  for (final line in file.readAsLinesSync()) {
+    final t = line.trim();
+    if (t.startsWith('SMB2_CONTAINER=')) {
+      return t.substring('SMB2_CONTAINER='.length).trim();
+    }
+  }
+  return 'dart-smb2-test';
+}();
+
+/// A connected pool, to the server or to [host] (a [TcpProxy]'s),
+/// pipelined when [pipelined] is set or, by default, in a [pipelinedRun].
 Future<Smb2Pool> connectPool({
   int workers = 2,
   int interactiveWorkers = 0,
   Duration? timeout,
   String? host,
+  bool? pipelined,
 }) => Smb2Pool.connect(
   host: host ?? server.host,
   share: server.share,
@@ -86,6 +106,7 @@ Future<Smb2Pool> connectPool({
   workers: workers,
   interactiveWorkers: interactiveWorkers,
   timeout: timeout ?? const Duration(seconds: 30),
+  pipelined: pipelined ?? pipelinedRun,
 );
 
 /// The next events of [events] until [done] holds for what arrived.
@@ -111,7 +132,7 @@ String hostPath(String sharePath) =>
 Future<int> sessionsOf(String user) async {
   final status = await Process.run('docker', [
     'exec',
-    'dart-smb2-test',
+    containerName,
     'smbstatus',
     '-b',
   ]);

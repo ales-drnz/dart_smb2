@@ -51,6 +51,13 @@ extension WorkerFaults on Worker {
   /// How many files the worker holds open.
   Future<int> handleCount() => call(const InjectHandleCount());
 
+  /// The next [count] sub-reads of a pipelined worker come back short.
+  Future<void> shortSubReadsNext(int count) => call(InjectShortSubReads(count));
+
+  /// The async requests a pipelined worker has in flight on its
+  /// connection, this one excluded (it is sync).
+  Future<int> inFlight() => call(const InjectInFlight());
+
   /// The worker's isolate exits, as a crash would: the pool is not told.
   void crash() => post(const InjectExit());
 }

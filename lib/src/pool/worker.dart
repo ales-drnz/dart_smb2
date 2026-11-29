@@ -13,6 +13,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
 
+import '../ffi/wake.dart';
 import '../smb2_cancel_token.dart';
 import '../smb2_error_type.dart';
 import '../smb2_exception.dart';
@@ -35,6 +36,10 @@ final class Worker {
   final RawReceivePort _port;
   final SendPort _commands;
 
+  /// The wake-up channel of a pipelined worker, signalled after each
+  /// request; closed once the isolate has exited.
+  WakeChannel? _wake;
+
   final Map<int, _Pending<Object?>> _pending = {};
 
   /// Requests whose caller gave up (cancelled): their replies are freed on
@@ -49,7 +54,7 @@ final class Worker {
   bool _exited = false;
   Completer<void>? _closing;
 
-  Worker._(this._isolate, this._port, this._commands);
+  Worker._(this._isolate, this._port, this._commands, this._wake);
 
   /// Workers spawning or alive, in this isolate. For tests that check
   /// nothing outlives a pool.
@@ -84,6 +89,16 @@ final class Worker {
   /// Spawns started so far, in this isolate. For tests.
   @visibleForTesting
   static int debugSpawns = 0;
+
+  /// The bytes of reads a pipelined worker keeps in flight at most. For
+  /// tests and measurements.
+  @visibleForTesting
+  static int debugReadWindow = 1024 * 1024;
+
+  /// The largest sub-read of a pipelined worker. For tests and
+  /// measurements.
+  @visibleForTesting
+  static int debugSubRead = 512 * 1024;
 
   /// Makes the next spawned workers fail to connect with this error, as the
   /// server would. For tests.
@@ -134,6 +149,18 @@ final class Worker {
     Smb2CancelToken? abort,
   ) async {
     final first = Completer<Object?>();
+    WakeChannel? wake;
+    if (params.pipelined) {
+      try {
+        wake = WakeChannel.open();
+      } catch (e) {
+        throw Smb2Exception(
+          'Cannot make the wake-up channel of a pipelined worker: $e',
+          type: Smb2ErrorType.state,
+          cause: e,
+        );
+      }
+    }
     final port = RawReceivePort((Object? m) {
       if (!first.isCompleted) first.complete(m);
     }, 'dart_smb2 worker replies');
@@ -146,6 +173,9 @@ final class Worker {
           params,
           exitBeforeConnect: debugExitBeforeConnect,
           neverReady: debugNeverReady,
+          wakeFd: wake?.readFd,
+          readWindow: debugReadWindow,
+          subRead: debugSubRead,
         ),
         onExit: port.sendPort,
         onError: port.sendPort,
@@ -153,6 +183,7 @@ final class Worker {
       );
     } catch (e) {
       port.close();
+      wake?.close();
       throw Smb2Exception(
         'Cannot spawn a worker isolate: $e',
         type: Smb2ErrorType.state,
@@ -187,13 +218,15 @@ final class Worker {
     }
 
     if (reply is Ready) {
-      final worker = Worker._(isolate, port, reply.commands);
+      final worker = Worker._(isolate, port, reply.commands, wake);
       port.handler = worker._receive;
       return worker;
     }
 
     isolate.kill(priority: Isolate.immediate);
     port.close();
+    // A worker polls the channel only once it is Ready.
+    wake?.close();
     throw switch (reply) {
       _aborted => const Smb2Exception(
         'The pool closed while the worker was connecting',
@@ -277,12 +310,18 @@ final class Worker {
       pending.unregister = cancelToken.register(() {
         if (_pending.remove(id) == null) return;
         _abandoned[id] = _Abandoned(request, chunk);
+        // A pipelined worker stops the sub-reads it has not sent.
+        if (_wake != null &&
+            (request is ReadHandle || request is ReadHandleInto)) {
+          post(AbortRead(id));
+        }
         pending.completer.completeError(
           cancelToken.cancelledException(path: path),
         );
       });
     }
     _commands.send(Call(id, request, chunk?.address));
+    _wake?.signal();
     return pending.completer.future;
   }
 
@@ -291,6 +330,7 @@ final class Worker {
   void post(Request<Object?> request) {
     if (_dead) return;
     _commands.send(Call(0, request));
+    _wake?.signal();
   }
 
   void _receive(Object? message) {
@@ -332,6 +372,8 @@ final class Worker {
         _exited = true;
         _releaseOrphans();
         _port.close();
+        _wake?.close();
+        _wake = null;
       default:
         // onError ([error, stack]): the isolate is ending; onExit follows.
         final unexpected = !_dead && _closing == null;

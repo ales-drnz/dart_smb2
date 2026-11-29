@@ -10,6 +10,9 @@
 ///
 /// Prints one line of JSON: `{"result": ...}` or `{"error": {type,
 /// message, ntStatus, errno}}`, then `done`.
+///
+/// The ops `pread`, `pstat` and `pecho` go through a pool of one pipelined
+/// worker, which reads and stats with libsmb2's async calls.
 library;
 
 import 'dart:convert';
@@ -18,7 +21,7 @@ import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
 
-void main(List<String> args) {
+Future<void> main(List<String> args) async {
   final host = '127.0.0.1:${args[0]}';
   final op = args[1];
   final version = args.length > 2
@@ -28,7 +31,9 @@ void main(List<String> args) {
   Object? result;
   Map<String, Object?>? error;
   try {
-    if (op == 'shares') {
+    if (op.startsWith('p')) {
+      result = await _pipelined(host, op, timeout);
+    } else if (op == 'shares') {
       final shares = Smb2Client.listShares(
         host: host,
         user: 'testuser',
@@ -111,4 +116,48 @@ void main(List<String> args) {
     jsonEncode(error == null ? {'result': result} : {'error': error}),
   );
   stdout.writeln('done');
+}
+
+/// [op] through a pool of one pipelined worker.
+Future<Object?> _pipelined(String host, String op, Duration timeout) async {
+  final pool = await Smb2Pool.connect(
+    host: host,
+    share: 'public',
+    user: 'testuser',
+    password: 'testpass',
+    timeout: timeout,
+    workers: 1,
+    pipelined: true,
+  );
+  try {
+    switch (op) {
+      case 'pecho':
+        await pool.echo();
+        return 'ok';
+      case 'pstat':
+        final s = await pool.stat('dir/file.bin');
+        return [s.size, s.modified.millisecondsSinceEpoch];
+      case 'pread':
+        final h = await pool.openFile('dir/file.bin');
+        final sizes = <int>[];
+        try {
+          for (final n in [1, 100, 4096]) {
+            final data = await pool.readFromHandle(h, length: n);
+            sizes.add(data.length);
+            var x = 0;
+            for (final b in data) {
+              x ^= b;
+            }
+            sizes.add(x & 0);
+          }
+        } finally {
+          await pool.closeHandle(h);
+        }
+        return sizes;
+      default:
+        throw ArgumentError(op);
+    }
+  } finally {
+    await pool.disconnect();
+  }
 }

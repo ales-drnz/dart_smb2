@@ -1,6 +1,12 @@
 ## [0.5.2] - unreleased
 
 ### All platforms
+**Added**
+- `Smb2Pool.connect` takes `pipelined` (experimental): each worker keeps its reads and stats in flight together on one connection.
+- On a pipelined worker a read goes out as requests of up to 512 KiB, with at most 1 MiB on the way, so a `stat` overtakes the chunk.
+- On a pipelined worker `stat`, `exists`, `statvfs` and `echo` go out at once; the other calls still run in turn and serve those in flight.
+- With a pipelined pool, `streamFile` and `downloadToFile` keep two reads queued even on a single worker: at most three chunks are in memory.
+
 **Changed**
 - `copy` and `copyTree` have the server copy the data itself, 16 MiB a request, and copy through this machine only when it refuses.
 - `copyTree` creates each directory with a single request, several at once, and skips the existence check inside directories it just made.

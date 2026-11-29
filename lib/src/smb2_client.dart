@@ -18,6 +18,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
 
+import 'ffi/async_calls.dart';
 import 'ffi/libsmb2.g.dart';
 import 'ffi/poll.dart';
 import 'libsmb2_release.dart';
@@ -29,6 +30,7 @@ part 'client/context.dart';
 part 'client/marshal.dart';
 part 'client/native_errors.dart';
 part 'client/open_flags.dart';
+part 'client/pipeline.dart';
 part 'client/pool_io.dart';
 part 'client/watcher.dart';
 
@@ -89,6 +91,10 @@ final class Smb2Client implements Finalizable {
   final Map<int, Smb2Watcher> _watchers = {};
   NativeCallable<_NotifyCallback>? _notify;
   int _nextWatcher = 1;
+
+  /// The async calls of a pipelined worker, made by [Smb2Pipeline.of] and
+  /// closed by [disconnect], after the context.
+  Smb2Pipeline? _pipeline;
 
   /// Frees the context of a client dropped without [disconnect]. No logoff
   /// is sent, so the server keeps the session until it times out.
@@ -251,6 +257,8 @@ final class Smb2Client implements Finalizable {
     _ctx = nullptr;
     _notify?.close();
     _notify = null;
+    _pipeline?._close();
+    _pipeline = null;
   }
 
   /// Sends a keepalive echo. Returns when the connection is healthy;

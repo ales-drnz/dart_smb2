@@ -3,17 +3,27 @@
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
 /// The worker isolate: owns one [Smb2Client] and serves the [Call]s of
-/// its [Worker] proxy in order.
+/// its [Worker] proxy in order — or, pipelined, keeps its reads and stats
+/// in flight together (pipeline.dart).
 ///
 /// @docImport 'worker.dart';
 library;
 
+import 'dart:async';
+import 'dart:collection';
+import 'dart:ffi';
 import 'dart:isolate';
+import 'dart:math';
 
+import 'package:ffi/ffi.dart';
+
+import '../ffi/wake.dart';
 import '../smb2_client.dart';
 import '../smb2_error_type.dart';
 import '../smb2_exception.dart';
 import 'protocol.dart';
+
+part 'pipeline.dart';
 
 /// Entry point of a worker isolate. Connects, then answers [Ready] — or a
 /// [Failure] with id -1 when the connection (or loading libsmb2) fails.
@@ -52,6 +62,15 @@ void workerMain(Init init) {
 
   final commands = ReceivePort();
   final server = _Server(client, replies, commands);
+  if (init.wakeFd case final wakeFd?) {
+    server.async = _Async(
+      server,
+      Smb2Pipeline.of(client),
+      wakeFd,
+      window: init.readWindow,
+      subRead: init.subRead,
+    );
+  }
   replies.send(Ready(commands.sendPort));
   commands.listen((Object? message) => server.handle(message! as Call));
 }
@@ -70,11 +89,15 @@ final class _Server {
   bool shortReadNext = false;
   bool refuseCopy = false;
 
+  /// The async side of a pipelined worker; null when it serves every call
+  /// in turn.
+  _Async? async;
+
   _Server(this.client, this.replies, this.commands);
 
   void handle(Call c) {
     final r = c.request;
-    if (r is! Injection) {
+    if (r is! Injection && r is! AbortRead) {
       if (hangNext) {
         hangNext = false;
         return;
@@ -91,15 +114,24 @@ final class _Server {
         return;
       }
     }
+    final async = this.async;
     try {
+      if (async != null && async.serve(c)) return;
       final value = _run(r, c.buffer);
       if (c.id != 0) replies.send(Reply(c.id, value));
     } on Smb2Exception catch (e) {
       _fail(c, e);
     } catch (e) {
       _fail(c, Smb2Exception('Unexpected worker error: $e', cause: e));
+    } finally {
+      // A sync call served the async requests too: send what they freed.
+      async?.settle();
     }
     if (r is Close) commands.close();
+  }
+
+  void _reply(Call c, Object? value) {
+    if (c.id != 0) replies.send(Reply(c.id, value));
   }
 
   void _fail(Call c, Smb2Exception e) {
@@ -299,8 +331,12 @@ final class _Server {
         if (h != null) client.closeHandle(h);
         return null;
       case Close():
+        // A handle must not close under a read in flight.
+        async?.drain();
         handles.clear();
         client.disconnect();
+        return null;
+      case AbortRead():
         return null;
       case InjectFailures(:final count):
         failNext = count;
@@ -319,6 +355,11 @@ final class _Server {
         return null;
       case InjectHandleCount():
         return handles.length;
+      case InjectShortSubReads(:final count):
+        async?.shortSubReads = count;
+        return null;
+      case InjectInFlight():
+        return async?.pipeline.pending ?? 0;
       case InjectExit():
         Isolate.exit();
     }
