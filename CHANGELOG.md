@@ -5,6 +5,7 @@
 - A small file is read or written in one round trip, its open, read or write and close sent together.
 - A listing sends its first two queries with the open of the directory: a small directory takes two round trips instead of four.
 - On SMB 3.1.1, a request sealed with AES-GCM is encrypted straight from its buffers, without being copied first.
+- The UTF-16 names of a reply, as in the NTLM challenge of a logon, are read without an unaligned load, which can crash 32-bit ARM.
 
 ### All platforms
 **Added**
