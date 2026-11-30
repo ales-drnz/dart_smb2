@@ -90,11 +90,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           final chunk = await ahead.removeFirst();
           if (stopped) return;
           if (chunk.isEmpty) {
-            throw Smb2Exception(
-              'The file shrank while it was read: $received of $size bytes',
-              type: Smb2ErrorType.io,
-              path: path,
-            );
+            throw _shrank(received, size, path);
           }
           // A chunk waits here while the listener holds the one before, and
           // no read is sent meanwhile: depth + 1 in memory at most.
@@ -115,11 +111,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           controller.add(chunk);
         }
         if (received < size) {
-          throw Smb2Exception(
-            'The file shrank while it was read: $received of $size bytes',
-            type: Smb2ErrorType.io,
-            path: path,
-          );
+          throw _shrank(received, size, path);
         }
         // Read to the end: the stream is done once the file is closed, so
         // the listener can delete or rename it next.
@@ -356,11 +348,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
         final filled = await ahead.removeFirst();
         try {
           if (filled.length == 0) {
-            throw Smb2Exception(
-              'The file shrank while it was read: $received of $size bytes',
-              type: Smb2ErrorType.io,
-              path: path,
-            );
+            throw _shrank(received, size, path);
           }
           reads.throwIfCancelled(path: path);
           received += filled.length;
@@ -371,11 +359,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
         }
       }
       if (received < size) {
-        throw Smb2Exception(
-          'The file shrank while it was read: $received of $size bytes',
-          type: Smb2ErrorType.io,
-          path: path,
-        );
+        throw _shrank(received, size, path);
       }
       handle = null;
       await closeHandle(opened);
@@ -691,6 +675,14 @@ final class _Sequential {
     }
   }
 }
+
+/// A read of [path] that ended at [received] of the [size] bytes its open
+/// gave: the file was cut meanwhile.
+Smb2Exception _shrank(int received, int size, String path) => Smb2Exception(
+  'The file shrank while it was read: $received of $size bytes',
+  type: Smb2ErrorType.io,
+  path: path,
+);
 
 /// The random end of a temporary file's name: 16 hex digits, so two
 /// transfers to the same path do not meet (the remote one is opened without

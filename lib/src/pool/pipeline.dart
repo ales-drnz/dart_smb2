@@ -63,9 +63,6 @@ final class _Async {
   /// requests in flight have failed with it, and new async ones do.
   Smb2Exception? _broken;
 
-  /// Test only: the next sub-reads ask for half their bytes.
-  int shortSubReads = 0;
-
   late final int _size = () {
     final max = pipeline.maxReadSize;
     return max > 0 ? min(subRead, max) : subRead;
@@ -153,32 +150,14 @@ final class _Async {
   void _startRead(Call c, int id, int offset, int length, {int? into}) {
     final h = server._handle(id, 'Read');
     if (_broken case final e?) throw e;
-    if (server.emptyReadNext) {
-      server.emptyReadNext = false;
+    if (server.faults.emptyRead()) {
       server._reply(c, into == null ? const NativeBytes(0, 0) : 0);
       return;
     }
-    var n = length;
-    if (server.shortReadNext && n > 1) {
-      server.shortReadNext = false;
-      n--;
-    }
-    final Pointer<Uint8> buf;
-    if (into != null) {
-      buf = Pointer<Uint8>.fromAddress(into);
-    } else {
-      try {
-        buf = malloc<Uint8>(n);
-        // package:ffi reports a failed allocation as an ArgumentError.
-        // ignore: avoid_catching_errors
-      } on ArgumentError {
-        throw Smb2Exception(
-          'Cannot allocate $n bytes for the read',
-          type: Smb2ErrorType.invalidParam,
-          path: h.path,
-        );
-      }
-    }
+    final n = server.faults.readLength(length);
+    final buf = into != null
+        ? Pointer<Uint8>.fromAddress(into)
+        : allocateBytes(n, 'the read', h.path);
     final r = _Read(c, id, h, offset, n, buf, owned: into == null);
     _reads[c.id] = r;
     _readsOf[id] = (_readsOf[id] ?? 0) + 1;
@@ -221,16 +200,11 @@ final class _Async {
   void _sendRead(_Read r, int start, int n) {
     r.inFlight++;
     _inFlight += n;
-    var ask = n;
-    if (shortSubReads > 0 && n > 1) {
-      shortSubReads--;
-      ask = n ~/ 2;
-    }
     try {
       pipeline.read(
         r.handle,
         r.buf + start,
-        ask,
+        server.faults.subReadLength(n),
         r.offset + start,
         (got, e) => _landed(r, start, n, got, e),
       );

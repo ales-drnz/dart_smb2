@@ -13,8 +13,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
 
-import '../smb2_error_type.dart';
-import '../smb2_exception.dart';
+import '../ffi/allocate.dart';
 
 /// A `malloc` buffer shared by whoever may still touch it: the caller, and
 /// each request sent with it until the worker can no longer use it.
@@ -134,17 +133,7 @@ final class ChunkPool {
       }
     }
     final size = max(capacity, 1);
-    final Pointer<Uint8> buf;
-    try {
-      buf = malloc<Uint8>(size);
-      // package:ffi reports a failed allocation as an ArgumentError.
-      // ignore: avoid_catching_errors
-    } on ArgumentError {
-      throw Smb2Exception(
-        'Cannot allocate $size bytes for a transfer',
-        type: Smb2ErrorType.invalidParam,
-      );
-    }
+    final buf = allocateBytes(size, 'a transfer');
     debugAllocated++;
     return NativeChunk._(buf.address, size, this, _freeAddress);
   }

@@ -18,6 +18,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
 
+import 'ffi/allocate.dart';
 import 'ffi/async_calls.dart';
 import 'ffi/libsmb2.g.dart';
 import 'ffi/poll.dart';
@@ -908,14 +909,7 @@ final class Smb2Client implements Finalizable {
     final fh = _live(handle);
     _checkRange(offset, length, handle.path);
     if (length == 0) return (0, 0);
-    final Pointer<Uint8> buf;
-    try {
-      buf = malloc<Uint8>(length);
-      // package:ffi reports a failed allocation as an ArgumentError.
-      // ignore: avoid_catching_errors
-    } on ArgumentError {
-      throw _invalid('Cannot allocate $length bytes for the read', handle.path);
-    }
+    final buf = allocateBytes(length, 'the read', handle.path);
     try {
       // The count is a uint32 and the result an int: ask for at most one
       // MaxReadSize per call, which libsmb2 would cap the request at anyway.

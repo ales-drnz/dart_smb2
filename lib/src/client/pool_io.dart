@@ -212,14 +212,7 @@ bool _stoppedOn(Pointer<smb2_context> ctx, int rc) =>
   final ctx = client._ctx;
   final max = smb2_get_max_read_size(ctx);
   if (length == 0 || (max > 0 && length > max)) return null;
-  final Pointer<Uint8> buf;
-  try {
-    buf = malloc<Uint8>(length);
-    // package:ffi reports a failed allocation as an ArgumentError.
-    // ignore: avoid_catching_errors
-  } on ArgumentError {
-    throw _invalid('Cannot allocate $length bytes for the read', path);
-  }
+  final buf = allocateBytes(length, 'the read', path);
   try {
     final (n, size) = using((arena) {
       final out = arena<Uint64>();
@@ -326,12 +319,10 @@ const int _firstRead = 1024 * 1024;
   final first = Pointer<Uint8>.fromAddress(address);
   final Pointer<Uint8> all;
   try {
-    all = malloc<Uint8>(size);
-    // package:ffi reports a failed allocation as an ArgumentError.
-    // ignore: avoid_catching_errors
-  } on ArgumentError {
+    all = allocateBytes(size, 'the read', path);
+  } on Smb2Exception {
     malloc.free(first);
-    throw _invalid('Cannot allocate $size bytes for the read', path);
+    rethrow;
   }
   all.asTypedList(n).setAll(0, first.asTypedList(n));
   malloc.free(first);

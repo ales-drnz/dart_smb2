@@ -17,6 +17,7 @@ import 'dart:math';
 
 import 'package:ffi/ffi.dart';
 
+import '../ffi/allocate.dart';
 import '../ffi/wake.dart';
 import '../smb2_client.dart';
 import '../smb2_error_type.dart';
@@ -24,6 +25,7 @@ import '../smb2_exception.dart';
 import 'protocol.dart';
 
 part 'pipeline.dart';
+part 'worker_faults.dart';
 
 /// Entry point of a worker isolate. Connects, then answers [Ready] — or a
 /// [Failure] with id -1 when the connection (or loading libsmb2) fails.
@@ -82,12 +84,8 @@ final class _Server {
   final Map<int, Smb2Handle> handles = {};
   int nextHandle = 1;
 
-  // Test-only fault injection (the Injection requests).
-  int failNext = 0;
-  bool hangNext = false;
-  bool emptyReadNext = false;
-  bool shortReadNext = false;
-  bool refuseCopy = false;
+  /// The faults the tests ask for, with the [Injection] requests.
+  late final _Faults faults = _Faults(this);
 
   /// The async side of a pipelined worker; null when it serves every call
   /// in turn.
@@ -97,23 +95,7 @@ final class _Server {
 
   void handle(Call c) {
     final r = c.request;
-    if (r is! Injection && r is! AbortRead) {
-      if (hangNext) {
-        hangNext = false;
-        return;
-      }
-      if (failNext > 0) {
-        failNext--;
-        _fail(
-          c,
-          const Smb2Exception(
-            'Injected connection failure',
-            type: Smb2ErrorType.connection,
-          ),
-        );
-        return;
-      }
-    }
+    if (faults.intercept(c)) return;
     final async = this.async;
     try {
       if (async != null && async.serve(c)) return;
@@ -153,8 +135,43 @@ final class _Server {
   }
 
   /// Serves [r], with the native [buffer] of a write, which stays the main
-  /// isolate's: it frees it on the reply.
-  Object? _run(Request<Object?> r, int? buffer) {
+  /// isolate's: it frees it on the reply. Sends each family of requests to
+  /// its own handler.
+  Object? _run(Request<Object?> r, int? buffer) => switch (r) {
+    ListDirectory() ||
+    ListDirectoryIds() ||
+    Stat() ||
+    StatVfs() ||
+    Readlink() ||
+    Mkdir() ||
+    Rmdir() ||
+    DeleteFile() ||
+    Rename() ||
+    Link() ||
+    Symlink() ||
+    Truncate() ||
+    SetFileTimes() => _paths(r),
+    Open() ||
+    OpenWithSize() ||
+    OpenWrite() ||
+    ReadHandle() ||
+    ReadHandleInto() ||
+    WriteHandle() ||
+    FsyncHandle() ||
+    FtruncateHandle() ||
+    CloseHandle() => _handles(r, buffer),
+    ReadFile() ||
+    ReadRange() ||
+    WriteFile() ||
+    WriteRange() => _files(r, buffer),
+    OpenCopy() || CopyChunks() => _copy(r),
+    Echo() || Close() || AbortRead() => _control(r),
+    final Injection i => faults.serve(i),
+  };
+
+  /// The calls on a path: the metadata, and the changes made without a
+  /// handle.
+  Object? _paths(Request<Object?> r) {
     switch (r) {
       case ListDirectory(:final path):
         return client.listDirectory(path);
@@ -166,95 +183,35 @@ final class _Server {
         return client.statvfs(path);
       case Readlink(:final path):
         return client.readlink(path);
-      case Echo():
-        client.echo();
-        return null;
-      case ReadFile(:final path):
-        return _bytes(readFileNative(client, path));
-      case ReadRange(:final path, :final offset, :final length):
-        // One request when one read carries it; a negative length is left
-        // to readNative, which rejects it.
-        if (length > 0) {
-          final once = readFileOnce(
-            client,
-            path,
-            offset: offset,
-            length: length,
-          );
-          if (once != null) return NativeBytes(once.$1, once.$2);
-        }
-        final (h, size) = client.openFileWithSize(path);
-        try {
-          // No read past the size the open gave: it would only cost a
-          // round trip to learn that the file ends.
-          final left = size - offset;
-          return _bytes(
-            client.readNative(
-              h,
-              offset: offset,
-              // A negative length is left to readNative, which rejects it.
-              length: length < 0 || length < left
-                  ? length
-                  : (left <= 0 ? 0 : left),
-            ),
-          );
-        } finally {
-          client.closeHandle(h);
-        }
-      case WriteFile(:final path, :final length):
-        if (writeFileOnce(client, path, buffer!, length, truncate: true)) {
-          return null;
-        }
-        final h = client.openFileWrite(path, truncate: true);
-        try {
-          client.writeNative(h, buffer, length);
-        } finally {
-          client.closeHandle(h);
-        }
-        return null;
-      case WriteRange(:final path, :final length, :final offset):
-        if (writeFileOnce(client, path, buffer!, length, offset: offset)) {
-          return null;
-        }
-        final h = client.openFileWrite(path);
-        try {
-          client.writeNative(h, buffer, length, offset: offset);
-        } finally {
-          client.closeHandle(h);
-        }
-        return null;
       case Mkdir(:final path):
         client.mkdir(path);
-        return null;
       case Rmdir(:final path):
         client.rmdir(path);
-        return null;
       case DeleteFile(:final path):
         client.deleteFile(path);
-        return null;
       case Rename(:final oldPath, :final newPath, :final overwrite):
         client.rename(oldPath, newPath, overwrite: overwrite);
-        return null;
       case Link(:final existingPath, :final newPath):
         client.link(existingPath, newPath);
-        return null;
       case Symlink(:final target, :final linkPath, :final directory):
         client.symlink(target, linkPath, directory: directory);
-        return null;
       case Truncate(:final path, :final length):
         client.truncate(path, length);
-        return null;
       case SetFileTimes(:final path, :final modifiedUs, :final accessedUs):
         client.setFileTimes(
           path,
-          modified: modifiedUs == null
-              ? null
-              : DateTime.fromMicrosecondsSinceEpoch(modifiedUs, isUtc: true),
-          accessed: accessedUs == null
-              ? null
-              : DateTime.fromMicrosecondsSinceEpoch(accessedUs, isUtc: true),
+          modified: _time(modifiedUs),
+          accessed: _time(accessedUs),
         );
-        return null;
+      default:
+        throw _misrouted(r);
+    }
+    return null;
+  }
+
+  /// The calls on a handle the worker keeps.
+  Object? _handles(Request<Object?> r, int? buffer) {
+    switch (r) {
       case Open(:final path):
         return _keep(client.openFile(path));
       case OpenWithSize(:final path):
@@ -268,32 +225,115 @@ final class _Server {
         );
       case ReadHandle(:final id, :final offset, :final length):
         final h = _handle(id, 'Read');
-        if (emptyReadNext) {
-          emptyReadNext = false;
-          return const NativeBytes(0, 0);
-        }
-        if (shortReadNext && length > 1) {
-          shortReadNext = false;
-          return _bytes(
-            client.readNative(h, offset: offset, length: length - 1),
-          );
-        }
-        return _bytes(client.readNative(h, offset: offset, length: length));
+        if (faults.emptyRead()) return const NativeBytes(0, 0);
+        return _bytes(
+          client.readNative(
+            h,
+            offset: offset,
+            length: faults.readLength(length),
+          ),
+        );
       case ReadHandleInto(:final id, :final offset, :final length):
         final h = _handle(id, 'Read');
-        if (emptyReadNext) {
-          emptyReadNext = false;
-          return 0;
-        }
-        final short = shortReadNext && length > 1;
-        if (short) shortReadNext = false;
+        if (faults.emptyRead()) return 0;
         return readNativeInto(
           client,
           h,
           buffer!,
           offset: offset,
-          length: short ? length - 1 : length,
+          length: faults.readLength(length),
         );
+      case WriteHandle(:final id, :final length, :final offset):
+        client.writeNative(
+          _handle(id, 'Write'),
+          buffer!,
+          length,
+          offset: offset,
+        );
+      case FsyncHandle(:final id):
+        client.fsyncHandle(_handle(id, 'Fsync'));
+      case FtruncateHandle(:final id, :final length):
+        client.ftruncateHandle(_handle(id, 'Ftruncate'), length);
+      case CloseHandle(:final id):
+        final h = handles.remove(id);
+        if (h != null) client.closeHandle(h);
+      default:
+        throw _misrouted(r);
+    }
+    return null;
+  }
+
+  /// The whole-file calls: one request when one carries the file, else an
+  /// open, the transfer and a close.
+  Object? _files(Request<Object?> r, int? buffer) {
+    switch (r) {
+      case ReadFile(:final path):
+        return _bytes(readFileNative(client, path));
+      case ReadRange(:final path, :final offset, :final length):
+        return _readRange(path, offset, length);
+      case WriteFile(:final path, :final length):
+        _write(path, buffer!, length, truncate: true);
+      case WriteRange(:final path, :final length, :final offset):
+        _write(path, buffer!, length, offset: offset);
+      default:
+        throw _misrouted(r);
+    }
+    return null;
+  }
+
+  NativeBytes _readRange(String path, int offset, int length) {
+    // One request when one read carries it; a negative length is left to
+    // readNative, which rejects it.
+    if (length > 0) {
+      final once = readFileOnce(client, path, offset: offset, length: length);
+      if (once != null) return NativeBytes(once.$1, once.$2);
+    }
+    final (h, size) = client.openFileWithSize(path);
+    try {
+      // No read past the size the open gave: it would only cost a round
+      // trip to learn that the file ends.
+      final left = size - offset;
+      return _bytes(
+        client.readNative(
+          h,
+          offset: offset,
+          // A negative length is left to readNative, which rejects it.
+          length: length < 0 || length < left ? length : (left <= 0 ? 0 : left),
+        ),
+      );
+    } finally {
+      client.closeHandle(h);
+    }
+  }
+
+  /// A [WriteFile] (with [truncate]) or a [WriteRange] (at [offset]).
+  void _write(
+    String path,
+    int buffer,
+    int length, {
+    bool truncate = false,
+    int offset = 0,
+  }) {
+    final once = writeFileOnce(
+      client,
+      path,
+      buffer,
+      length,
+      offset: offset,
+      truncate: truncate,
+    );
+    if (once) return;
+    final h = client.openFileWrite(path, truncate: truncate);
+    try {
+      client.writeNative(h, buffer, length, offset: offset);
+    } finally {
+      client.closeHandle(h);
+    }
+  }
+
+  /// The server-side copy: the two handles, then the chunks.
+  Object? _copy(Request<Object?> r) {
+    switch (r) {
       case OpenCopy(:final source, :final target):
         final (from, size) = client.openFileWithSize(source);
         final Smb2Handle to;
@@ -310,13 +350,7 @@ final class _Server {
         :final offset,
         :final length,
       ):
-        if (refuseCopy) {
-          throw const Smb2Exception(
-            'Injected refusal of the server-side copy',
-            type: Smb2ErrorType.notSupported,
-            ntStatus: 0xC00000BB,
-          );
-        }
+        faults.checkCopy();
         return copyChunks(
           client,
           _handle(source, 'Copy'),
@@ -324,60 +358,36 @@ final class _Server {
           offset: offset,
           length: length,
         );
-      case WriteHandle(:final id, :final length, :final offset):
-        client.writeNative(
-          _handle(id, 'Write'),
-          buffer!,
-          length,
-          offset: offset,
-        );
-        return null;
-      case FsyncHandle(:final id):
-        client.fsyncHandle(_handle(id, 'Fsync'));
-        return null;
-      case FtruncateHandle(:final id, :final length):
-        client.ftruncateHandle(_handle(id, 'Ftruncate'), length);
-        return null;
-      case CloseHandle(:final id):
-        final h = handles.remove(id);
-        if (h != null) client.closeHandle(h);
-        return null;
+      default:
+        throw _misrouted(r);
+    }
+  }
+
+  /// The connection itself.
+  Object? _control(Request<Object?> r) {
+    switch (r) {
+      case Echo():
+        client.echo();
       case Close():
         // A handle must not close under a read in flight.
         async?.drain();
         handles.clear();
         client.disconnect();
-        return null;
       case AbortRead():
-        return null;
-      case InjectFailures(:final count):
-        failNext = count;
-        return null;
-      case InjectHang():
-        hangNext = true;
-        return null;
-      case InjectEmptyRead():
-        emptyReadNext = true;
-        return null;
-      case InjectShortRead():
-        shortReadNext = true;
-        return null;
-      case InjectRefuseCopy():
-        refuseCopy = true;
-        return null;
-      case InjectHandleCount():
-        return handles.length;
-      case InjectFileCompounds():
-        return debugFileCompounds;
-      case InjectShortSubReads(:final count):
-        async?.shortSubReads = count;
-        return null;
-      case InjectInFlight():
-        return async?.pipeline.pending ?? 0;
-      case InjectExit():
-        Isolate.exit();
+        // Only a pipelined worker has reads to abort.
+        break;
+      default:
+        throw _misrouted(r);
     }
+    return null;
   }
 }
+
+/// A request [_Server._run] sent to the wrong family's handler: a bug.
+StateError _misrouted(Request<Object?> r) =>
+    StateError('${r.runtimeType} sent to the wrong handler');
+
+DateTime? _time(int? us) =>
+    us == null ? null : DateTime.fromMicrosecondsSinceEpoch(us, isUtc: true);
 
 NativeBytes _bytes((int, int) read) => NativeBytes(read.$1, read.$2);

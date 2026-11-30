@@ -227,29 +227,34 @@ final class Worker {
     port.close();
     // A worker polls the channel only once it is Ready.
     wake?.close();
-    throw switch (reply) {
-      _aborted => const Smb2Exception(
-        'The pool closed while the worker was connecting',
-        type: Smb2ErrorType.state,
-      ),
-      Failure() => reply.toException(),
-      _timedOut => Smb2Exception(
-        'The worker did not connect within $limit',
-        type: Smb2ErrorType.timeout,
-      ),
-      // onError delivers [error, stack]; onExit delivers null after it.
-      List<Object?>(:final first) => Smb2Exception(
-        'The worker isolate failed while connecting: $first',
-        type: Smb2ErrorType.connection,
-        cause: first,
-      ),
-      _ => Smb2Exception(
-        'The worker isolate exited while connecting',
-        type: Smb2ErrorType.connection,
-        cause: reply,
-      ),
-    };
+    throw _notReady(reply, limit);
   }
+
+  /// Why a worker that answered [reply] to its connect, instead of [Ready],
+  /// is not one: [limit] is the wait [_spawn] gave it.
+  static Smb2Exception _notReady(Object? reply, Duration? limit) =>
+      switch (reply) {
+        _aborted => const Smb2Exception(
+          'The pool closed while the worker was connecting',
+          type: Smb2ErrorType.state,
+        ),
+        Failure() => reply.toException(),
+        _timedOut => Smb2Exception(
+          'The worker did not connect within $limit',
+          type: Smb2ErrorType.timeout,
+        ),
+        // onError delivers [error, stack]; onExit delivers null after it.
+        List<Object?>(:final first) => Smb2Exception(
+          'The worker isolate failed while connecting: $first',
+          type: Smb2ErrorType.connection,
+          cause: first,
+        ),
+        _ => Smb2Exception(
+          'The worker isolate exited while connecting',
+          type: Smb2ErrorType.connection,
+          cause: reply,
+        ),
+      };
 
   /// Sends [request] and returns its result. Byte results arrive as
   /// [Uint8List]s over the worker's native buffers, without a copy.
