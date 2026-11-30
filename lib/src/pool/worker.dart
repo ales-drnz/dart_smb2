@@ -406,15 +406,25 @@ final class Worker {
         // Dead, stuck or failing: kill it below either way.
       }
     }
-    _isolate.kill(priority: Isolate.immediate);
+    _isolate.kill(priority: _killPriority);
     _markDead(null);
     closing.complete();
   }
 
+  /// How a worker is killed. A pipelined one between two events: an
+  /// immediate kill lands in whatever Dart code runs, a callback that
+  /// libsmb2 calls from inside smb2_service() included, and the next
+  /// callback of that call aborts the VM as the isolate unwinds. Between
+  /// events nothing of libsmb2 is on its stack; one stuck in a call is
+  /// stopped no later than an immediate kill would be, which waits for
+  /// the call to return too.
+  int get _killPriority =>
+      _wake != null ? Isolate.beforeNextEvent : Isolate.immediate;
+
   /// Ends the isolate without the logoff, as a crash would. For tests.
   @visibleForTesting
   void killForTest() {
-    _isolate.kill(priority: Isolate.immediate);
+    _isolate.kill(priority: _killPriority);
     _markDead(null);
   }
 

@@ -98,17 +98,19 @@ final class _Server {
     if (faults.intercept(c)) return;
     final async = this.async;
     try {
-      if (async != null && async.serve(c)) return;
-      final value = _run(r, c.buffer);
-      if (c.id != 0) replies.send(Reply(c.id, value));
+      if (async == null || !async.serve(c)) {
+        final value = _run(r, c.buffer);
+        if (c.id != 0) replies.send(Reply(c.id, value));
+      }
     } on Smb2Exception catch (e) {
       _fail(c, e);
     } catch (e) {
       _fail(c, Smb2Exception('Unexpected worker error: $e', cause: e));
-    } finally {
-      // A sync call served the async requests too: send what they freed.
-      async?.settle();
     }
+    // A sync call served the async requests too: send what they freed. Not
+    // in a finally: an isolate being killed unwinds through it, and settle
+    // calls into libsmb2, whose callbacks the VM refuses to run then.
+    async?.settle();
     if (r is Close) commands.close();
   }
 
