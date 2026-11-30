@@ -112,18 +112,29 @@ final class _Collector extends RecursiveAstVisitor<void> {
   /// dot; empty at the top level.
   String _owner(AstNode node) {
     for (AstNode? p = node.parent; p != null; p = p.parent) {
-      final name = switch (p) {
-        ClassDeclaration() => p.namePart.typeName.lexeme,
-        MixinDeclaration() => p.name.lexeme,
-        EnumDeclaration() => p.namePart.typeName.lexeme,
-        ExtensionDeclaration() => p.name?.lexeme ?? '<extension>',
-        ExtensionTypeDeclaration() => p.namePart.typeName.lexeme,
-        _ => null,
-      };
-      if (name != null) return '$name.';
+      if (p is ClassDeclaration ||
+          p is MixinDeclaration ||
+          p is EnumDeclaration ||
+          p is ExtensionDeclaration ||
+          p is ExtensionTypeDeclaration) {
+        return '${_declarationName(p)}.';
+      }
     }
     return '';
   }
+
+  /// The name a declaration's source gives it after its keyword: the
+  /// analyzer versions this tool runs with (12 to 14, as the SDKs the
+  /// package supports resolve them) name the node's parts differently.
+  static String _declarationName(AstNode declaration) {
+    final m = _keywordAndName.firstMatch(declaration.toSource());
+    final name = m?.group(1);
+    return name == null || name == 'on' ? '<extension>' : name;
+  }
+
+  static final _keywordAndName = RegExp(
+    r'\b(?:extension\s+type|class|mixin|enum|extension)\s+(\w+)',
+  );
 
   @override
   void visitFunctionDeclaration(FunctionDeclaration node) {
