@@ -86,24 +86,8 @@ mixin _PoolWatch on _PoolCore {
 
     controller = StreamController<Smb2ChangeEvent>(
       onListen: () async {
-        if (_closed) {
-          finish(
-            Smb2Exception(
-              'The pool is closed',
-              type: Smb2ErrorType.state,
-              path: path,
-            ),
-          );
-          return;
-        }
-        if (filter <= 0 || filter > Smb2ChangeFilter.all) {
-          finish(
-            Smb2Exception(
-              'filter must be a mask of Smb2ChangeFilter bits',
-              type: Smb2ErrorType.invalidParam,
-              path: path,
-            ),
-          );
+        if (_watchRefusal(path, filter) case final refusal?) {
+          finish(refusal);
           return;
         }
         if (cancelToken != null) {
@@ -171,5 +155,24 @@ mixin _PoolWatch on _PoolCore {
       onCancel: stop,
     );
     return controller.stream;
+  }
+
+  /// Why a watch of [path] with [filter] cannot start; null when it can.
+  Smb2Exception? _watchRefusal(String path, int filter) {
+    if (_closed) {
+      return Smb2Exception(
+        'The pool is closed',
+        type: Smb2ErrorType.state,
+        path: path,
+      );
+    }
+    if (filter <= 0 || filter > Smb2ChangeFilter.all) {
+      return Smb2Exception(
+        'filter must be a mask of Smb2ChangeFilter bits',
+        type: Smb2ErrorType.invalidParam,
+        path: path,
+      );
+    }
+    return null;
   }
 }
