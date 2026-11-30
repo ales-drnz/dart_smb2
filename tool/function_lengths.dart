@@ -5,8 +5,11 @@
 /// Fails when a function or method in `lib/` is longer than a limit.
 ///
 /// ```sh
-/// dart run tool/function_lengths.dart [--max N] [--all]
+/// dart tool/function_lengths.dart [--max N] [--all]
 /// ```
+///
+/// Run as a script, not with `dart run`, which builds the package's hooks
+/// first and so needs its libsmb2.
 ///
 /// Counts the lines of every function, method, getter, setter, operator
 /// and constructor in `lib/` (generated `*.g.dart` files left out), from
@@ -75,9 +78,7 @@ void main(List<String> args) {
 }
 
 Never _usage() {
-  stderr.writeln(
-    'Usage: dart run tool/function_lengths.dart [--max N] [--all]',
-  );
+  stderr.writeln('Usage: dart tool/function_lengths.dart [--max N] [--all]');
   exit(64);
 }
 
