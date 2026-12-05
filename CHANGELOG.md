@@ -7,6 +7,7 @@
 - On SMB 3.1.1 the last reply of a logon must be signed unless the session is guest or anonymous, so the negotiation is authenticated.
 - AES-128-GCM is offered ahead of AES-256-GCM, for servers that take the client's first choice: as safe here, and cheaper.
 - Creating a connection fails instead of using a weak generator when the system has no random source ready.
+- A small file read in one round trip keeps its replies under the server's `MaxTransactSize`, past which ksmbd drops the close.
 
 **Windows**
 - The random numbers of a logon and of sealing come from the system's `BCryptGenRandom`, now in upstream itself.
@@ -17,6 +18,7 @@
 
 **Fixed**
 - A watch that the server refuses or ends with an error reports its NT status and the matching type, instead of `unknown`.
+- `readFile` and `readFileRange` of more than about 1 MiB work on ksmbd, which dropped the reply of the close and failed them.
 
 ## [0.5.2] - 30-11-2026
 

@@ -32,7 +32,20 @@ void main() {
   });
 
   group('readFile', () {
-    for (final size in [0, 1, 4096, _mib - 1, _mib, _mib + 1, 5 * _mib + 7]) {
+    // 960 KiB is the first request of readFile.
+    const first = _mib - 64 * 1024;
+    for (final size in [
+      0,
+      1,
+      4096,
+      first - 1,
+      first,
+      first + 1,
+      _mib - 1,
+      _mib,
+      _mib + 1,
+      5 * _mib + 7,
+    ]) {
       test('reads a file of $size bytes whole', () async {
         final path = scratch.path('rf_$size');
         final data = pattern(size, size % 251);

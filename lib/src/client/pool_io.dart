@@ -296,8 +296,10 @@ bool writeFileOnce(
 }
 
 /// The first read of a whole file: all of a small one in one request, and
-/// a larger one's first part, which the rest is read after.
-const int _firstRead = 1024 * 1024;
+/// a larger one's first part, which the rest is read after. Under 1 MiB by
+/// 64 KiB: libsmb2 refuses a compound read whose replies would not fit in
+/// a MaxTransactSize of 1 MiB with room to spare, which ksmbd negotiates.
+const int _firstRead = 1024 * 1024 - 64 * 1024;
 
 /// Reads the whole file at [path] into a native buffer of its own, and
 /// returns its address and length (0 and 0 for an empty file): in one
