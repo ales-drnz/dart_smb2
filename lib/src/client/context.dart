@@ -43,7 +43,12 @@ Pointer<smb2_context> _newContext({
   if (_libsmb2Refusal case final refusal?) throw refusal;
   final ctx = smb2_init_context();
   if (ctx == nullptr) {
-    throw const Smb2Exception('Cannot create an SMB2 context');
+    // Out of memory, or no random source for the client challenge and the
+    // nonces: libsmb2 fails rather than fall back to a weak one.
+    throw const Smb2Exception(
+      'Cannot create an SMB2 context: out of memory, or the system random '
+      'source is not available',
+    );
   }
   using((arena) {
     final hasUser = user != null && user.isNotEmpty;

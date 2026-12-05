@@ -99,6 +99,13 @@ Future<void> main(List<String> args) async {
           result = 'ok';
         case 'readfile':
           result = client.readFile('dir/file.bin').length;
+        case 'watch':
+          final w = client.watch('dir');
+          try {
+            result = w.next(timeout: const Duration(seconds: 2)).length;
+          } finally {
+            w.close();
+          }
         default:
           throw ArgumentError(op);
       }

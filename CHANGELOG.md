@@ -1,3 +1,23 @@
+## [0.5.3] - unreleased
+
+### libsmb2-r17
+**All platforms**
+- Built from upstream master of 05-12-2026, which now carries the listing length, the half-written timeout and the UTF-16 reads.
+- A reply inside a compound that no request waits for any more no longer drops the replies chained after it.
+- On SMB 3.1.1 the last reply of a logon must be signed unless the session is guest or anonymous, so the negotiation is authenticated.
+- AES-128-GCM is offered ahead of AES-256-GCM, for servers that take the client's first choice: as safe here, and cheaper.
+- Creating a connection fails instead of using a weak generator when the system has no random source ready.
+
+**Windows**
+- The random numbers of a logon and of sealing come from the system's `BCryptGenRandom`, now in upstream itself.
+
+### All platforms
+**Changed**
+- The bundled libsmb2 is `libsmb2-r17`. A libsmb2 of your own, set through `hooks.user_defines`, must be a build of libsmb2-scripts at `libsmb2-r17`.
+
+**Fixed**
+- A watch that the server refuses or ends with an error reports its NT status and the matching type, instead of `unknown`.
+
 ## [0.5.2] - 30-11-2026
 
 ### libsmb2-r16

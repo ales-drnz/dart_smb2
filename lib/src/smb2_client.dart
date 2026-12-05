@@ -851,8 +851,8 @@ final class Smb2Client implements Finalizable {
 
   /// libsmb2's callback for a CHANGE_NOTIFY reply. Runs inside
   /// smb2_service() or a sync call, on this isolate's thread. [status] is
-  /// 0, or the NT status of a failed reply (positive for the informational
-  /// NOTIFY_ENUM_DIR and NOTIFY_CLEANUP).
+  /// 0, a negative errno for a failed reply (its NT status is on [ctx]),
+  /// or the informational NOTIFY_ENUM_DIR and NOTIFY_CLEANUP as they are.
   void _onNotify(
     Pointer<smb2_context> ctx,
     int status,

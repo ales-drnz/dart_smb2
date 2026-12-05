@@ -184,6 +184,18 @@ void main() {
     }
   });
 
+  group('a CHANGE_NOTIFY the server refuses', () {
+    // libsmb2 passes the failed reply as a negative errno and records its
+    // NT status on the context: the exception carries that status.
+    test('is notSupported, with its NT status', () async {
+      final r = await run('none', 'watch');
+      printOnFailure('${r.outcome} ${r.error}');
+      expect(r.outcome, 'clean-error');
+      expect(r.error?['type'], 'notSupported');
+      expect(r.error?['ntStatus'], 0xC00000BB);
+    });
+  });
+
   group('_overrun and the read/write accounting', () {
     // READ returning more than asked: the native patch_read_write_eof.py
     // layer (smb2_process_read_fixed) rejects "Read returned N bytes, M

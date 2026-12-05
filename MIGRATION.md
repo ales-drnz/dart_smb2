@@ -1,3 +1,24 @@
+# Migrating to 0.5.3
+
+0.5.3 removes no API. Code that builds with 0.5.2 builds with 0.5.3
+unchanged. Two things behave differently.
+
+## libsmb2-r17
+
+The hook bundles `libsmb2-r17`. A libsmb2 of your own that
+`hooks.user_defines` points at must be a build of libsmb2-scripts at
+`libsmb2-r17`: with `libsmb2-r16`, as with any other release, connecting
+fails with an `Smb2Exception` of type `notSupported` that names the
+release it found.
+
+## Logons on SMB 3.1.1
+
+On SMB 3.1.1 the last reply of a logon must be signed, unless the server
+says the session is guest or anonymous: that signature is what proves
+nobody altered the negotiation. Samba and Windows sign it, as the
+protocol requires. A server that does not now fails `connect` with an
+`Smb2Exception` of type `accessDenied`.
+
 # Migrating to 0.5.2
 
 0.5.2 adds `pipelined` to `Smb2Pool.connect` and removes no API. Code
