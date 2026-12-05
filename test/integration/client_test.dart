@@ -91,7 +91,11 @@ void main() {
       );
       final share = shares.singleWhere((s) => s.name == server.share);
       expect(share.isDisk, isTrue);
-      expect(shares.where((s) => s.name == r'IPC$').single.isHidden, isTrue);
+      // Share names are case-insensitive: ksmbd lists this one as "ipc$".
+      expect(
+        shares.where((s) => s.name.toUpperCase() == r'IPC$').single.isHidden,
+        isTrue,
+      );
     });
 
     test('listShares signs, seals and pins the version when asked', () {

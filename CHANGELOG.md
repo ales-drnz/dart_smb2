@@ -8,6 +8,10 @@
 - AES-128-GCM is offered ahead of AES-256-GCM, for servers that take the client's first choice: as safe here, and cheaper.
 - Creating a connection fails instead of using a weak generator when the system has no random source ready.
 - A small file read in one round trip keeps its replies under the server's `MaxTransactSize`, past which ksmbd drops the close.
+- `ECHO` goes outside the session, unsigned and in the clear, as Samba and the Linux client send it, so ksmbd before Linux 7.2 answers it.
+- The signature ksmbd puts over the wrong bytes on a read or share-connect error is checked over those bytes, so its status gets through.
+- Deleting a file sets its delete disposition, as Windows does, so `deleteFile` on a directory fails on ksmbd as on other servers.
+- A directory open for a listing or a watch shares delete, as on Windows, so ksmbd allows renames inside a watched directory.
 
 **Windows**
 - The random numbers of a logon and of sealing come from the system's `BCryptGenRandom`, now in upstream itself.
@@ -19,6 +23,7 @@
 **Fixed**
 - A watch that the server refuses or ends with an error reports its NT status and the matching type, instead of `unknown`.
 - `readFile` and `readFileRange` of more than about 1 MiB work on ksmbd, which dropped the reply of the close and failed them.
+- On ksmbd, `echo` now works up to Linux 7.2 too, and on a signed session a missing share, or a read past the end, reports its status instead of a connection failure.
 
 ## [0.5.2] - 30-11-2026
 
