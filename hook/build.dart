@@ -44,23 +44,23 @@ const _baseUrl =
 /// not published yet: the hook then needs hooks.user_defines.dart_smb2.libsmb2.
 const _sha256 = <String, String>{
   'libsmb2_android-arm64-v8a.so':
-      '7e35d950d84cbe72163d11dd13066db580077ccc82cfdb47430249aa09aa5944',
+      'e4bb187cf453055ad77b91e02524ed5a858226582556302bd7ba0f84cf6bfb93',
   'libsmb2_android-armeabi-v7a.so':
-      '579ca5fb9d9dbfa2663d93f6cd76bd2e51603f156cade2eb3ce4f7504fab5df8',
+      '094f196910e65be2f3970ec6594e4f8bebc327f97784a3c8cf40b244266ad808',
   'libsmb2_android-x86_64.so':
-      '36535f94f7ddf95c6e480bfd9a212aa8cceae9fafbdbd31d51c06a118b0897a6',
+      'ee3f3469d4cd803deabb644b97cbbf5c6763b50dc4f60d08ebc0108be06a5578',
   'libsmb2_ios.xcframework.zip':
-      'da1f375389318cb8c666028a3e74557df65377203aeef7909549fe2ea7631a6a',
+      'cad706e227ac2f7cd6343ccb2628eddfde8d2c896abb5edbfbb1610381a3a773',
   'libsmb2_linux-aarch64.so':
-      'd24fb4fc31e7ea9a5d98180465b393c122edb4dfc73a090c63814edcbdd88006',
+      '6b0db032b6d8f831317b878dbfd6384fa93134b28c80c7611f62d46126ed88a2',
   'libsmb2_linux-x86_64.so':
-      '58899ad4731ac1ea0654f4ac8d0f330887f99e9eb2a9411c466eb06c94209553',
+      'e6b79e38f85425c1fbe047d598814d8c02249ff40f67890e803f6ec1e99aa285',
   'libsmb2_macos.xcframework.zip':
-      'abcbd90123148f88a63bccb4538d1a189750f42673a12ea786b974a8dd742ce0',
+      'dbbb7b2e2dcd7d36a7c3c9b452ea809393b24862dc5aa6e88f5bf33a77865219',
   'libsmb2_windows-arm64.dll':
-      '356ea3dd5db4c11ea2dca5933822bfe3382bd70f099c74788311a393b46cdd3f',
+      'ad381074f956f6eac0e52e8953abab2afd54107ae744380e7d3b765e9e83eaa2',
   'libsmb2_windows-x86_64.dll':
-      '705f34cda1a84ef364a8caaaa10ae975135203c592972e7191262917e46284ab',
+      'e8e4e7e9068201bcee4b86bbc0f3f93dbefd9506ec0bc42ca2d859b015c0f8f0',
 };
 
 void main(List<String> args) async {
