@@ -3,7 +3,7 @@
 #### SMB2/3 client for Dart and Flutter.
 
 [![](https://img.shields.io/pub/v/dart_smb2.svg?style=for-the-badge&logo=dart&logoColor=white)](https://pub.dev/packages/dart_smb2)
-[![](https://img.shields.io/badge/libsmb2-r17-orange.svg?style=for-the-badge)](https://github.com/ales-drnz/libsmb2-scripts)
+[![](https://img.shields.io/badge/libsmb2-r18-orange.svg?style=for-the-badge)](https://github.com/ales-drnz/libsmb2-scripts)
 [![](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg?style=for-the-badge)](LICENSE)
 [![](https://img.shields.io/github/stars/ales-drnz/dart_smb2?style=for-the-badge&logo=github&logoColor=white)](https://github.com/ales-drnz/dart_smb2)
 [![](https://img.shields.io/discord/1485588004029333516?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/g2Qf4Mq9MP)
@@ -60,7 +60,7 @@
 
 ```yaml
 dependencies:
-  dart_smb2: ^0.5.3
+  dart_smb2: ^0.6.0
 ```
 
 The build downloads the libsmb2 binary for each target and checks its SHA-256, so the first build needs network access.
@@ -72,8 +72,8 @@ The build downloads the libsmb2 binary for each target and checks its SHA-256, s
 | macOS | 10.15 | arm64, x86_64 | 1.3, 2.3 MB |
 | Windows | 10 | arm64, x86_64 | 1.7, 2.9 MB |
 | Linux | glibc 2.31 (Ubuntu 20.04, Debian 11) | aarch64, x86_64 | 2.6, 3.5 MB |
-| HarmonyOS | API 12 (HarmonyOS 5.0), OpenHarmony | arm64-v8a, x86_64 | 2.1, 3.0 MB |
-| Tizen | 6.0 (TVs from 2021) | armv7l, emulator x86_64 | 1.4, 3.4 MB |
+| HarmonyOS | API 12 (HarmonyOS 5.0), OpenHarmony | arm64-v8a, x86_64 | 2.0, 3.0 MB |
+| Tizen | 6.0 (TVs from 2021) | armv7l, emulator x86_64 | 1.3, 3.3 MB |
 | tvOS | 13.0 | arm64, simulator arm64 and x86_64 | 1.3, 2.3 MB |
 
 Each library carries OpenSSL's libcrypto, linked in for SMB3 encryption with AES-GCM: that is most of its size.

@@ -1,3 +1,16 @@
+# Migrating to 0.6.0
+
+0.6.0 adds HarmonyOS, Tizen and tvOS and removes no API. Code that
+builds with 0.5.3 builds with 0.6.0 unchanged.
+
+## libsmb2-r18
+
+The hook bundles `libsmb2-r18`. A libsmb2 of your own that
+`hooks.user_defines` points at must be a build of libsmb2-scripts at
+`libsmb2-r18`: with `libsmb2-r17`, as with any other release, connecting
+fails with an `Smb2Exception` of type `notSupported` that names the
+release it found.
+
 # Migrating to 0.5.3
 
 0.5.3 removes no API. Code that builds with 0.5.2 builds with 0.5.3
