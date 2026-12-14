@@ -98,6 +98,11 @@ jobs:
       - run: dart analyze --fatal-infos
       - name: Function lengths
         run: dart tool/function_lengths.dart
+      # What an app on Flutter-OH 3.41 resolves: hooks 2.0.2, code_assets
+      # 1.2.1, meta 1.17.0.
+      - name: Oldest hooks and code_assets
+        if: matrix.sdk == 'stable'
+        run: bash tool/check_dependency_floor.sh
       - name: Format
         if: matrix.sdk == 'stable'
         run: dart format --output=none --set-exit-if-changed lib test example hook tool test_app/lib test_app/integration_test test_app/test_driver
