@@ -197,7 +197,8 @@ external int smb2_get_max_write_size(ffi.Pointer<smb2_context> smb2);
 external int smb2_get_nterror(ffi.Pointer<smb2_context> smb2);
 
 /// Create an SMB2 context. Function returns NULL : Failed to create a
-/// context. *smb2 : A pointer to an smb2 context.
+/// context; errno indicates the cause, including EAGAIN if the random source
+/// is still seeding. *smb2 : A pointer to an smb2 context.
 @ffi.Native<ffi.Pointer<smb2_context> Function()>()
 external ffi.Pointer<smb2_context> smb2_init_context();
 
