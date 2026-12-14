@@ -1,9 +1,9 @@
 {
   "release": "r18",
   "libsmb2": {
-    "commit": "e839cf013fdb4ddd592cb6f911ed088029bd66bb",
-    "version": "7.0.0+git20261205.e839cf0",
-    "tarballSha256": "12f223321c92a42dccf27b2b5a3f5c8da9ac47501f8865990e71f5ecc3b8bda8"
+    "commit": "6923153c5ee8feb054649b1dbd02d5d70c24e33b",
+    "version": "7.0.0+git20261214.6923153",
+    "tarballSha256": "4850545d208e72f2d53df5b53ecb12ce1cdeedc17570535435bda3124619b5d3"
   },
   "openssl": {
     "version": "3.5.9",
@@ -11,16 +11,14 @@
   },
   "source": {
     "repository": "https://github.com/ales-drnz/libsmb2-scripts",
-    "commit": "64497a53b21b6c11928e0221f14bd0529cc00405"
+    "commit": "db0bb1c8ed11aeedcf503d0e9ab34e4b5efd99e7"
   },
   "license": "LGPL-2.1-or-later",
   "licenseNotes": "libsmb2 is LGPL-2.1-or-later; the OpenSSL libcrypto linked statically into every binary is Apache-2.0 (LICENSE-OpenSSL.txt).",
   "patches": {
     "shared": [
-      "patch_alloc_align.py",
       "patch_cancel_message_id.py",
       "patch_cipher_order.py",
-      "patch_compound_skip_element.py",
       "patch_directory_share_delete.py",
       "patch_echo_sessionless.py",
       "patch_file_compound.py",
@@ -107,20 +105,20 @@
     "smb2_copychunk"
   ],
   "assets": {
-    "libsmb2_android-arm64-v8a.so": "4ee9a7f5ac93bdf9b49367c5008cbc883e27711159fb32dbe9d84f2b4ad10ea6",
-    "libsmb2_android-armeabi-v7a.so": "93aea25ff64d6f08672c977c6ede83467aced620f22f9011d13337d3fb7dc816",
-    "libsmb2_android-x86_64.so": "e78fc42f89ab58b71b5334f028cd0707c6a656d435772aa815a46c5261dee5fb",
-    "libsmb2_ios.xcframework.zip": "12f55efe0612313700102c2ab4d0f23d738caae535645993616707c1fac12995",
-    "libsmb2_linux-aarch64.so": "117d3f4b286731cf1cccf516ca849fdbb9f8eec786e8fc172a429dc42617f07b",
-    "libsmb2_linux-x86_64.so": "6aa020f6baddee60dbbf06ecc955444d818c0f2bfcb7a5858b008922d90fbf52",
-    "libsmb2_macos.xcframework.zip": "0c294ba9eae6324f04505101bafa2b6d223f0a548a2fd8473c1a7652b3e15c44",
-    "libsmb2_ohos-arm64-v8a.so": "1fd65acd60d5f56eb23d971ee301fb896c9b332652023ccc50124f1a818161ea",
-    "libsmb2_ohos-x86_64.so": "346212fce3c6aa1953751cafd4dc445e0973b4e6db4af76a5c3117d41a632541",
-    "libsmb2_tizen-armv7l.so": "4fd33e0e2aaa8394f05e828e90000e0a24d9ca6da17a25e398a7dc2bce2945d3",
-    "libsmb2_tizen-x86_64.so": "841dcfbd3457b02d1bc052957b6e4a8e171e931be3dc9a58fc41947a337283ca",
-    "libsmb2_tvos.xcframework.zip": "136678a7d1c5e2ee28acbf792bf8620f7933ac51eb8537e239538f6c648e4448",
-    "libsmb2_windows-arm64.dll": "c3595eaa3f318ff90770305d91eeb455794e316522c2ce219b2fcb2a9900fbfb",
-    "libsmb2_windows-x86_64.dll": "16bcf3dd3ab64250ef1abd207ef432db6225afcaac017f1ecea1f8f0b1cf51dd"
+    "libsmb2_android-arm64-v8a.so": "12326e278ce1c2bdb363da4c39251f41482c6148842cb19434c799ff0363b7f5",
+    "libsmb2_android-armeabi-v7a.so": "d26a9390a34b085c9a96fe9d0f5ad2fdbb7b546065a2f6d9a733521f15c2c3aa",
+    "libsmb2_android-x86_64.so": "ad619c9588de922d206549d8534e14f76948b68c0bc3c3472bc329917475c0f7",
+    "libsmb2_ios.xcframework.zip": "0092677a52c252311df4301747c526969ed8abed7192f42c6e30ad651301d9f2",
+    "libsmb2_linux-aarch64.so": "c486151f8abb46a648ea10eba149a1ca0bb02a9eda01af248011c344d76256c9",
+    "libsmb2_linux-x86_64.so": "c6c3b290e94407739924dae5ff53042a81caec0bfd046c294ae8e1060b2968e1",
+    "libsmb2_macos.xcframework.zip": "fec5aae687e12f73301034b39870bdfe29996facfac2990b3e2cb63d1d9be8a4",
+    "libsmb2_ohos-arm64-v8a.so": "c717c2498135733935793c3829d3061c4305095287c85216e0fdae7d89dd29b8",
+    "libsmb2_ohos-x86_64.so": "dd8ff82aa7d2d1c0e1a30ecef8bb94b98ab28781fa3ccb4fa18d5cc9cafc34ed",
+    "libsmb2_tizen-armv7l.so": "9b619fe0ec256f342da55c75717d9917366a3ab86eb3faa714c99862f7bf2465",
+    "libsmb2_tizen-x86_64.so": "477c49daf2d2f36fd3b844e1e5286dbe2633479fe19796d0ddfab1e480d599b3",
+    "libsmb2_tvos.xcframework.zip": "7173787fc4d1da2e9dff37445acbcd1457affad83f43d31788c1e56d8b02ede4",
+    "libsmb2_windows-arm64.dll": "703317a3c8c2ef6a9b5ce2cd70259246c6d48774380af4e6772e7919a67073b0",
+    "libsmb2_windows-x86_64.dll": "b1e689d4d0abf6ad0074621118a12504f1f948d047280b55546e4a30174097ba"
   },
   "licenses": {
     "COPYING": "fd87b0d474243809ec4b41c6c8e4a6563c143e5c1e1f4039adc54c0151babf76",
