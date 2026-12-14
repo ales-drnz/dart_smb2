@@ -11,7 +11,7 @@ import 'package:test/test.dart';
 
 const notFound = 0xC0000034; // OBJECT_NAME_NOT_FOUND, ENOENT
 const collision = 0xC0000035; // OBJECT_NAME_COLLISION, EEXIST
-const isDir = 0xC00000BA; // FILE_IS_A_DIRECTORY, EPERM
+const isDir = 0xC00000BA; // FILE_IS_A_DIRECTORY, EISDIR
 
 int errnoOf(int status) => switch (status) {
   notFound => 2,

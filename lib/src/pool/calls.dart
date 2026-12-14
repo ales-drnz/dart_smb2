@@ -42,8 +42,9 @@ mixin _PoolCalls on _PoolCore {
   Future<String> readlink(String path, {Smb2CancelToken? cancelToken}) =>
       _run(Readlink(path), path: path, cancelToken: cancelToken);
 
-  /// Sends a keepalive echo on one worker. Completes when its connection is
-  /// healthy, reconnecting it first when it is not.
+  /// Sends a keepalive echo on one worker. Completes when the server
+  /// answers on its connection, reconnecting it first when it is lost. The
+  /// echo checks the connection, not the logon.
   Future<void> echo({Smb2CancelToken? cancelToken}) =>
       _run<void>(const Echo(), cancelToken: cancelToken);
 

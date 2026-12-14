@@ -285,8 +285,10 @@ final class Smb2Client implements Finalizable {
     _pipeline = null;
   }
 
-  /// Sends a keepalive echo. Returns when the connection is healthy;
-  /// throws [Smb2Exception] when it is lost.
+  /// Sends a keepalive echo. Returns when the server answers on the
+  /// connection; throws [Smb2Exception] when it is lost. The echo goes
+  /// outside the session, as Samba's and Windows' do, so it checks the
+  /// connection, not the logon.
   void echo() {
     _ensureConnected();
     _check(smb2_echo(_ctx), 'Echo failed');
@@ -779,8 +781,9 @@ final class Smb2Client implements Finalizable {
   /// sends a [Smb2ChangeAction.overflow] event instead.
   ///
   /// The other calls of the client go on while it watches, and collect the
-  /// notifications that arrive meanwhile. The directory stays open: it
-  /// cannot be renamed or removed until the watcher is closed. Once a client
+  /// notifications that arrive meanwhile. The directory stays open, sharing
+  /// delete: renamed, it stays watched; removed, [Smb2Watcher.next] fails
+  /// with [Smb2ErrorType.notFound]. Once a client
   /// has watched, only [disconnect] frees its connection: neither the
   /// garbage collector nor the end of its isolate does, so call it before
   /// the isolate exits.

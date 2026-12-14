@@ -1,7 +1,7 @@
 # Migrating to 0.5.3
 
 0.5.3 removes no API. Code that builds with 0.5.2 builds with 0.5.3
-unchanged. Two things behave differently.
+unchanged. Four things behave differently.
 
 ## libsmb2-r17
 
@@ -18,6 +18,23 @@ says the session is guest or anonymous: that signature is what proves
 nobody altered the negotiation. Samba and Windows sign it, as the
 protocol requires. A server that does not now fails `connect` with an
 `Smb2Exception` of type `accessDenied`.
+
+## Watch errors
+
+A watch that fails reports the server's NT status and the matching
+type, where it reported `unknown` with a status libsmb2 made up. A
+watch the server refuses fails with `notSupported`; a handle or session
+the server dropped, or a connection that ends, is `connection`, and the
+watch of `Smb2Pool` reconnects after it instead of ending its stream.
+Code that matched `unknown` for these needs the new types.
+
+## A watched directory
+
+A watch, like a listing, now opens its directory sharing delete. Another
+client can rename or delete the watched directory, where with 0.5.2 both
+failed with `inUse`. A renamed directory stays watched; a deleted one
+ends the watch with `notFound`. Deleting a directory with `deleteFile` reports errno `EISDIR`,
+not `EPERM`; its type is still `isADirectory`.
 
 # Migrating to 0.5.2
 

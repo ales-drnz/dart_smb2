@@ -4,13 +4,15 @@
 **All platforms**
 - Built from upstream master of 05-12-2026, which now carries the listing length, the half-written timeout and the UTF-16 reads.
 - A reply inside a compound that no request waits for any more no longer drops the replies chained after it.
+- A long chain of such replies ends the connection cleanly, instead of freeing a buffer twice.
 - On SMB 3.1.1 the last reply of a logon must be signed unless the session is guest or anonymous, so the negotiation is authenticated.
 - AES-128-GCM is offered ahead of AES-256-GCM, for servers that take the client's first choice: as safe here, and cheaper.
 - Creating a connection fails instead of using a weak generator when the system has no random source ready.
 - A small file read in one round trip keeps its replies under the server's `MaxTransactSize`, past which ksmbd drops the close.
-- `ECHO` goes outside the session, unsigned and in the clear, as Samba and the Linux client send it, so ksmbd before Linux 7.2 answers it.
+- `ECHO` goes outside the session, unsigned and in the clear, as Samba and the Linux client send it, so ksmbd before Linux 7.3 answers it.
 - The signature ksmbd puts over the wrong bytes on a read or share-connect error is checked over those bytes, so its status gets through.
 - Deleting a file sets its delete disposition, as Windows does, so `deleteFile` on a directory fails on ksmbd as on other servers.
+- On ksmbd, which opens a symbolic link only for delete on close, deleting one retries that way and removes the link.
 - A directory open for a listing or a watch shares delete, as on Windows, so ksmbd allows renames inside a watched directory.
 
 **Windows**
@@ -23,7 +25,9 @@
 **Fixed**
 - A watch that the server refuses or ends with an error reports its NT status and the matching type, instead of `unknown`.
 - `readFile` and `readFileRange` of more than about 1 MiB work on ksmbd, which dropped the reply of the close and failed them.
-- On ksmbd, `echo` now works up to Linux 7.2 too, and on a signed session a missing share, or a read past the end, reports its status instead of a connection failure.
+- On ksmbd before Linux 7.3, `echo` no longer fails the connection with a reply it took as unsigned or unencrypted.
+- On ksmbd with signing, a missing share or a read past the end reports its status, instead of failing the connection.
+- Another client can rename or delete a watched directory, instead of failing with `inUse`; a deleted one ends the watch with `notFound`.
 
 ## [0.5.2] - 30-11-2026
 

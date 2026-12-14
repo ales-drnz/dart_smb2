@@ -123,10 +123,11 @@ final class Smb2Watcher {
 }
 
 /// The exception for a CHANGE_NOTIFY that failed with [status]: a negative
-/// errno, with the NT status of the reply recorded on [ctx], or an NT
-/// status libsmb2 passes on as it is (NOTIFY_CLEANUP).
+/// errno, with the NT status of the reply recorded on [ctx] (a lost
+/// connection when libsmb2 ended the request itself), or an NT status
+/// libsmb2 passes on as it is (NOTIFY_CLEANUP).
 Smb2Exception _notifyError(Pointer<smb2_context> ctx, int status, String path) {
-  if (status < 0) return _error(ctx, 'Watch failed', rc: status, path: path);
+  if (status < 0) return _replyError(ctx, 'Watch failed', status, path);
   final nt = status & 0xFFFFFFFF;
   final errno = nterror_to_errno(nt);
   final type = Smb2ErrorType.fromNtStatus(nt);

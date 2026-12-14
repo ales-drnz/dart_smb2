@@ -238,7 +238,7 @@ bool _stoppedOn(Pointer<smb2_context> ctx, int rc) =>
       return (0, 0, size);
     }
     // The list made of it counts only its bytes for the GC: a buffer far
-    // larger than what it holds (a 1 MiB first read of a small file) moves
+    // larger than what it holds (a first read of almost 1 MiB for a small file) moves
     // into one of its size.
     if (n <= length ~/ 2) {
       final fit = malloc<Uint8>(n);
