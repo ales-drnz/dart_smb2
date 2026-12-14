@@ -31,9 +31,10 @@ mixin _PoolWatch on _PoolCore {
   /// this takes up to about 15 seconds; the isolate is never killed in a
   /// native call.
   ///
-  /// The directory can still be renamed, and stays watched, or removed,
-  /// which ends the stream with [Smb2ErrorType.notFound]. The changes the pool's own calls make
-  /// are reported like anyone else's.
+  /// The directory can still be renamed, and stays watched with its events
+  /// under the old path, or removed, which ends the stream with
+  /// [Smb2ErrorType.notFound]. The changes the pool's own calls make are
+  /// reported like anyone else's.
   ///
   /// ```dart
   /// final sub = pool.watch('Inbox').listen((e) {

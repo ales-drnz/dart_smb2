@@ -24,10 +24,10 @@ The workers connect in parallel. When one of them cannot, the others are closed 
 
 | Argument | Default | Description |
 | :--- | :--- | :--- |
-| `user`, `password`, `domain` | none | NTLM credentials. No user, or a null password, means an anonymous logon; `password: ''` logs on to an account without a password |
+| `user`, `password`, `domain` | none | NTLM credentials. A null password, or no user and an empty password, means an anonymous logon, the one a share for guests takes; `password: ''` with a user logs on to an account without a password |
 | `workers` | 4 | Isolates, each with its own connection |
 | `timeout` | 30 s | Bounds every request, the connection included |
-| `seal` | `false` | Require SMB3 encryption: AES-256-GCM or AES-128-GCM on SMB 3.1.1, AES-128-CCM on 3.0 |
+| `seal` | `false` | Require SMB3 encryption: AES-128-GCM or AES-256-GCM on SMB 3.1.1, AES-128-CCM on 3.0 |
 | `signing` | `false` | Require signed messages |
 | `version` | `Smb2Version.any` | The dialect to negotiate, from `v202` to `v311` |
 
@@ -45,7 +45,7 @@ final secure = await Smb2Pool.connect(
 
 ## Encryption and signing
 
-libsmb2 signs and encrypts through OpenSSL's libcrypto, which the bundled library carries. With `seal: true` on SMB 3.1.1 it offers AES-256-GCM, AES-128-GCM and AES-128-CCM, in that order, and the server picks one (Windows Server 2025 picks AES-256-GCM, Samba AES-128-GCM by default); SMB 3.0 and 3.0.2 always use AES-128-CCM. The order is libsmb2's: it has no setting for it, so neither has dart_smb2. Signing uses AES-CMAC on SMB 3, HMAC-SHA256 on SMB 2.
+libsmb2 signs and encrypts through OpenSSL's libcrypto, which the bundled library carries. With `seal: true` on SMB 3.1.1 it offers AES-128-GCM, AES-256-GCM and AES-128-CCM, in that order. Windows and Samba pick by their own order, AES-128-GCM by default; ksmbd takes the client's first. SMB 3.0 and 3.0.2 always use AES-128-CCM. There is no setting for the order. Signing uses AES-CMAC on SMB 3, HMAC-SHA256 on SMB 2.
 
 ### Windows 11 24H2 and Windows Server 2025
 
@@ -57,7 +57,7 @@ From Windows 11 24H2 and Windows Server 2025 on, a Windows machine that shares f
 
 ### Guest access
 
-A share that allows guests is reached without a user. A logon with a user and a password that the server turns into a guest one, as Samba's `map to guest = Bad User` does for an unknown user, fails with `accessDenied`, as on Windows: nothing signs the reply that says guest, so one on the path could forge it and turn signing and encryption off.
+A share that allows guests is reached without a user. A logon with a user and a password that the server turns into a guest one, as Samba's `map to guest = Bad User` does for an unknown user, fails with `accessDenied`, as current Windows refuses it: nothing signs the reply that says guest, so one on the path could forge it and turn signing and encryption off.
 
 ## Listing the shares of a server
 

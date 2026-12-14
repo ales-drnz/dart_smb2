@@ -224,10 +224,10 @@ final class Smb2Client implements Finalizable {
   /// itself. [timeout] bounds every request, this one included; a request
   /// that runs out of it fails with [Smb2ErrorType.timeout].
   ///
-  /// Without a [user], or with a null [password], the logon is anonymous
-  /// and the user name is not sent: that is how a share that allows guests
-  /// is reached. For an account whose password is empty, pass
-  /// `password: ''` with its [user]. A logon with a password that the
+  /// With a null [password], or without a [user] and with an empty password,
+  /// the logon is anonymous and the user name is not sent: that is how a share
+  /// that allows guests is reached. For an account whose password is empty,
+  /// pass `password: ''` with its [user]. A logon with a password that the
   /// server makes guest fails with [Smb2ErrorType.accessDenied].
   ///
   /// Throws [Smb2Exception] on failure.
@@ -287,10 +287,10 @@ final class Smb2Client implements Finalizable {
     _pipeline = null;
   }
 
-  /// Sends a keepalive echo. Returns when the server answers on the
-  /// connection; throws [Smb2Exception] when it is lost. The echo goes
-  /// outside the session, as Samba's and Windows' do, so it checks the
-  /// connection, not the logon.
+  /// Sends a keepalive echo. Returns when the server answers on the connection;
+  /// throws [Smb2Exception] when it is lost. The echo goes outside the session,
+  /// as Samba and the Linux client send it, so it checks the connection, not
+  /// the logon.
   void echo() {
     _ensureConnected();
     _check(smb2_echo(_ctx), 'Echo failed');
@@ -784,11 +784,11 @@ final class Smb2Client implements Finalizable {
   ///
   /// The other calls of the client go on while it watches, and collect the
   /// notifications that arrive meanwhile. The directory stays open, sharing
-  /// delete: renamed, it stays watched; removed, [Smb2Watcher.next] fails
-  /// with [Smb2ErrorType.notFound]. Once a client
-  /// has watched, only [disconnect] frees its connection: neither the
-  /// garbage collector nor the end of its isolate does, so call it before
-  /// the isolate exits.
+  /// delete: renamed, it stays watched, with its events under the old path;
+  /// removed, [Smb2Watcher.next] fails with [Smb2ErrorType.notFound]. Once a
+  /// client has watched, only [disconnect] frees its connection: neither the
+  /// garbage collector nor the end of its isolate does, so call it before the
+  /// isolate exits.
   ///
   /// Fails with [Smb2ErrorType.notADirectory] for a file, and with
   /// [Smb2ErrorType.notFound] for a path that does not exist.

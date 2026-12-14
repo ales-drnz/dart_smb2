@@ -1,7 +1,7 @@
 # Migrating to 0.5.3
 
 0.5.3 removes no API. Code that builds with 0.5.2 builds with 0.5.3
-unchanged. Five things behave differently.
+unchanged. Six things behave differently.
 
 ## libsmb2-r17
 
@@ -24,7 +24,7 @@ protocol requires. A server that does not now fails `connect` with an
 A logon with a user and a password that the server turns into a guest
 one, as Samba's `map to guest = Bad User` does for an unknown user, now
 fails `connect` with an `Smb2Exception` of type `accessDenied`, as
-Windows refuses it. Nothing signs the reply that says guest, so one on
+current Windows refuses it. Nothing signs the reply that says guest, so one on
 the path could forge it and turn signing and encryption off. To reach a
 share that allows guests, connect without a user:
 
@@ -45,9 +45,13 @@ Code that matched `unknown` for these needs the new types.
 
 A watch, like a listing, now opens its directory sharing delete. Another
 client can rename or delete the watched directory, where with 0.5.2 both
-failed with `inUse`. A renamed directory stays watched; a deleted one
-ends the watch with `notFound`. Deleting a directory with `deleteFile` reports errno `EISDIR`,
-not `EPERM`; its type is still `isADirectory`.
+failed with `inUse`. A renamed directory stays watched, and its events
+keep the old path; a deleted one ends the watch with `notFound`.
+
+## deleteFile on a directory
+
+`deleteFile` on a directory fails with errno `EISDIR`, not `EPERM`, and
+its type is still `isADirectory`.
 
 # Migrating to 0.5.2
 

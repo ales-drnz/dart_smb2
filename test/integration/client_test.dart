@@ -699,6 +699,56 @@ void main() {
   });
 
   group('watch', () {
+    test('a watched directory renamed stays watched under its old path', () {
+      // The watch opens it sharing delete.
+      final dir = scratch.path('cw_moved');
+      final moved = scratch.path('cw_moved2');
+      client.mkdir(dir);
+      final w = client.watch(dir);
+      final other = connectClient();
+      try {
+        other
+          ..rename(dir, moved)
+          ..writeFile('$moved/a', pattern(3));
+        final got = <Smb2ChangeEvent>[];
+        final clock = Stopwatch()..start();
+        while (!got.any((e) => e.action == Smb2ChangeAction.added) &&
+            clock.elapsed < const Duration(seconds: 10)) {
+          got.addAll(w.next(timeout: const Duration(seconds: 1)));
+        }
+        expect(
+          got,
+          contains(Smb2ChangeEvent(Smb2ChangeAction.added, '$dir/a')),
+        );
+      } finally {
+        w.close();
+        other
+          ..deleteFile('$moved/a')
+          ..rmdir(moved)
+          ..disconnect();
+      }
+    });
+
+    test('a watched directory deleted ends the watch with notFound', () {
+      final dir = scratch.path('cw_gone');
+      client.mkdir(dir);
+      final w = client.watch(dir);
+      final other = connectClient();
+      try {
+        other.rmdir(dir);
+        expect(() {
+          final clock = Stopwatch()..start();
+          while (clock.elapsed < const Duration(seconds: 10)) {
+            w.next(timeout: const Duration(seconds: 1));
+          }
+        }, throwsType(Smb2ErrorType.notFound));
+        expect(other.exists(dir), isFalse);
+      } finally {
+        w.close();
+        other.disconnect();
+      }
+    });
+
     test('reports creates, renames and deletes in order', () {
       final dir = scratch.path('cw');
       client.mkdir(dir);
@@ -825,7 +875,7 @@ void main() {
       // it, and abort the VM.
       final left = ReceivePort();
       // The share root: their connections stay until the process ends,
-      // and a watched directory cannot be removed.
+      // and the root is never removed.
       await Isolate.spawn(_watchAndLeave, '', onExit: left.sendPort);
       await left.first;
       final ready = ReceivePort();
