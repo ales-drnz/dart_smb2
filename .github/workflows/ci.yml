@@ -448,11 +448,11 @@ jobs:
         include:
           - target: simulator
             command: flutter-tvos build tvos --simulator --debug
-            app: build/tvos/Debug-appletvsimulator/Runner.app
+            app: -appletvsimulator/Runner.app
             platform: TVOSSIMULATOR
           - target: device
             command: flutter-tvos build tvos --release --no-codesign
-            app: build/tvos/Release-appletvos/Runner.app
+            app: -appletvos/Runner.app
             platform: TVOS
     env:
       # v3.50.2-tvos.1.13.2: Flutter 3.50.2, which installs code assets.
@@ -465,6 +465,9 @@ jobs:
           git -C "$RUNNER_TEMP/flutter-tvos" checkout -q "$FLUTTER_TVOS_REF"
           echo "$RUNNER_TEMP/flutter-tvos/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/flutter-tvos/bin/flutter-tvos" precache
+          # flutter-tvos runs build hooks only with Dart data assets on, off
+          # by default; the setting is the user's, so its own Flutter sets it.
+          "$RUNNER_TEMP/flutter-tvos/flutter/bin/flutter" config --enable-dart-data-assets
           "$RUNNER_TEMP/flutter-tvos/bin/flutter-tvos" doctor -v
       - name: Create the app
         run: |
@@ -498,8 +501,10 @@ jobs:
         working-directory: ${{ runner.temp }}/app
         run: |
           ${{ matrix.command }}
-          lib="${{ matrix.app }}/Frameworks/libdart_smb2.framework/libdart_smb2"
-          test -f "$lib" || { find build -name 'libdart_smb2*'; exit 1; }
+          find build -name '*.app' -maxdepth 4
+          lib="$(find build -path '*${{ matrix.app }}/Frameworks/libdart_smb2.framework/libdart_smb2' | head -1)"
+          test -n "$lib" || { find build -name 'libdart_smb2*'; exit 1; }
+          echo "$lib"
           lipo -info "$lib"
           platform="$(xcrun vtool -show-build "$lib" | awk '/platform/ {print $2; exit}')"
           echo "platform $platform"
@@ -542,8 +547,10 @@ jobs:
           chmod a+x install.bin
           ./install.bin --accept-license "$HOME/tizen-studio"
           rm install.bin
+          # The rootstraps: Tizen 6.0's for the TVs (arm), 10.0's for the
+          # emulator (x64), which needs API 8.0 or later.
           "$HOME/tizen-studio/package-manager/package-manager-cli.bin" install --accept-license \
-            NativeToolchain-Gcc-9.2,TIZEN-10.0-NativeAppDevelopment-CLI
+            NativeToolchain-Gcc-9.2,IOT-Headed-6.0-NativeAppDevelopment-CLI,TIZEN-10.0-NativeAppDevelopment-CLI
           echo "$HOME/tizen-studio/tools" >> "$GITHUB_PATH"
           echo "$HOME/tizen-studio/tools/ide/bin" >> "$GITHUB_PATH"
       - name: Certificate profile

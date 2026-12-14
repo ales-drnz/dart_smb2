@@ -84,7 +84,7 @@ HarmonyOS, Tizen and tvOS are built with forks of Flutter, whose builds run the 
 
 - **HarmonyOS** and OpenHarmony: [Flutter-OH](https://gitcode.com/CPF-Flutter/flutter_flutter) 3.41.9 or later. The hook knows the build from the OpenHarmony SDK's compiler.
 - **Tizen**: [flutter-tizen](https://github.com/flutter-tizen/flutter-tizen). An arm build is for the TVs; the x64 build for the TV emulator needs the user define `tizen: true`.
-- **tvOS**: [flutter-tvos](https://fluttertv.dev) on Flutter 3.50 or later. The hook bundles the Apple TV slice; set `tvos_simulator: true` for the simulator.
+- **tvOS**: [flutter-tvos](https://fluttertv.dev) on Flutter 3.50 or later, which runs build hooks only after `flutter config --enable-dart-data-assets`. The hook bundles the Apple TV slice; set `tvos_simulator: true` for the simulator.
 
 ```yaml
 hooks:

@@ -11,7 +11,7 @@
 - A new xcframework for the Apple TV and its simulator, from tvOS 13.0, built as the iOS one with the tvOS SDKs.
 
 **All platforms**
-- The libsmb2 commit, its patches and OpenSSL 3.5.9 are those of `libsmb2-r17`: only the three new platforms change.
+- Built from upstream master of 14-12-2026, which now carries the aligned allocations and the compound skip that `libsmb2-r17` patched in.
 
 ### HarmonyOS
 **Added**
@@ -23,7 +23,8 @@
 
 ### tvOS
 **Added**
-- Apple TV through flutter-tvos on Flutter 3.50 or later; the user define `tvos_simulator: true` bundles the simulator's slice instead.
+- Apple TV through flutter-tvos on Flutter 3.50 or later, once `flutter config --enable-dart-data-assets` lets it run build hooks.
+- On tvOS the user define `tvos_simulator: true` bundles the simulator's slice instead of the Apple TV one.
 
 ### All platforms
 **Changed**
