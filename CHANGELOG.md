@@ -6,6 +6,7 @@
 - A reply inside a compound that no request waits for any more no longer drops the replies chained after it.
 - A long chain of such replies ends the connection cleanly, instead of freeing a buffer twice.
 - On SMB 3.1.1 the last reply of a logon must be signed unless the session is guest or anonymous, so the negotiation is authenticated.
+- A logon with a password that the server turns into guest fails, as on Windows, since a forged guest reply would turn signing off.
 - AES-128-GCM is offered ahead of AES-256-GCM, for servers that take the client's first choice: as safe here, and cheaper.
 - Creating a connection fails instead of using a weak generator when the system has no random source ready.
 - A small file read in one round trip keeps its replies under the server's `MaxTransactSize`, past which ksmbd drops the close.
@@ -20,6 +21,7 @@
 
 ### All platforms
 **Changed**
+- A share that allows guests is reached without a user: a user the server maps to guest now fails with `accessDenied`.
 - The bundled libsmb2 is `libsmb2-r17`. A libsmb2 of your own, set through `hooks.user_defines`, must be a build of libsmb2-scripts at `libsmb2-r17`.
 
 **Fixed**

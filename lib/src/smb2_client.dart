@@ -225,8 +225,10 @@ final class Smb2Client implements Finalizable {
   /// that runs out of it fails with [Smb2ErrorType.timeout].
   ///
   /// Without a [user], or with a null [password], the logon is anonymous
-  /// and the user name is not sent. For an account whose password is
-  /// empty, pass `password: ''` with its [user].
+  /// and the user name is not sent: that is how a share that allows guests
+  /// is reached. For an account whose password is empty, pass
+  /// `password: ''` with its [user]. A logon with a password that the
+  /// server makes guest fails with [Smb2ErrorType.accessDenied].
   ///
   /// Throws [Smb2Exception] on failure.
   void connect({

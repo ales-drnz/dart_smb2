@@ -167,24 +167,19 @@ void main() {
       );
     });
 
-    test('a user the server maps to guest reaches a share that allows '
-        'guests, on SMB 3.1.1 too', () {
-      // Samba's default maps an unknown user to guest. A guest session has
-      // no key, and libsmb2-r12 signed its TREE_CONNECT on SMB 3.1.1 all
-      // the same: the server refused the share with ACCESS_DENIED.
+    test('an anonymous logon reaches a share that allows guests, on SMB '
+        '3.1.1 too', () {
+      // A guest session has no key, and libsmb2-r12 signed its
+      // TREE_CONNECT on SMB 3.1.1 all the same: the server refused the
+      // share with ACCESS_DENIED.
       for (final version in const [
+        Smb2Version.v210,
         Smb2Version.v302,
         Smb2Version.v311,
         Smb2Version.any,
       ]) {
         final c = Smb2Client()
-          ..connect(
-            host: server.host,
-            share: guestShare,
-            user: 'no-such-user',
-            password: 'x',
-            version: version,
-          );
+          ..connect(host: server.host, share: guestShare, version: version);
         listsAndDisconnects(c);
       }
       // Signing needs a key the guest session does not have.
@@ -192,12 +187,32 @@ void main() {
         () => Smb2Client().connect(
           host: server.host,
           share: guestShare,
-          user: 'no-such-user',
-          password: 'x',
           signing: true,
         ),
         throwsType(Smb2ErrorType.accessDenied),
       );
+    });
+
+    test('a user the server maps to guest fails with accessDenied', () {
+      // Samba's default maps an unknown user to guest. Nothing signs the
+      // reply that says so, so after a password it is refused, as on
+      // Windows: one on the path could forge it to turn signing off.
+      for (final version in const [Smb2Version.v210, Smb2Version.v311]) {
+        expect(
+          () => Smb2Client().connect(
+            host: server.host,
+            share: guestShare,
+            user: 'no-such-user',
+            password: 'x',
+            version: version,
+          ),
+          throwsA(
+            isA<Smb2Exception>()
+                .having((e) => e.type, 'type', Smb2ErrorType.accessDenied)
+                .having((e) => e.message, 'message', contains('guest')),
+          ),
+        );
+      }
     });
 
     test('a user with a null password logs on anonymously', () {
@@ -467,8 +482,8 @@ void main() {
     });
 
     test('an unknown user fails with auth, or accessDenied as a guest', () {
-      // Samba's default maps unknown users to guest, which this share
-      // refuses at the tree connect.
+      // Samba's default maps unknown users to guest, which the logon
+      // refuses after a password.
       expect(
         () => Smb2Client().connect(
           host: server.host,

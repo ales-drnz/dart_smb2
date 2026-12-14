@@ -53,7 +53,11 @@ From Windows 11 24H2 and Windows Server 2025 on, a Windows machine that shares f
 
 - libsmb2 signs whenever the server asks for it, so these shares work without `signing: true`; set it to refuse servers that do not sign;
 - a signed session needs a real logon: without a user (anonymous) or as guest there is no key to sign with, and the connection fails with `auth` or `accessDenied`. Pass an account of that machine, or a Microsoft account's email and password;
-- the same versions also stop Windows itself, as a client, from logging on to other servers as guest ("insecure guest logons"). That rule is Windows' own: dart_smb2 can still reach a NAS share that allows guests, unless the NAS requires signing too.
+- the same versions also stop Windows itself, as a client, from logging on to other servers as guest ("insecure guest logons"). dart_smb2 still reaches a NAS share that allows guests, with an anonymous logon (no user), unless the NAS requires signing too.
+
+### Guest access
+
+A share that allows guests is reached without a user. A logon with a user and a password that the server turns into a guest one, as Samba's `map to guest = Bad User` does for an unknown user, fails with `accessDenied`, as on Windows: nothing signs the reply that says guest, so one on the path could forge it and turn signing and encryption off.
 
 ## Listing the shares of a server
 

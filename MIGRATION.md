@@ -1,7 +1,7 @@
 # Migrating to 0.5.3
 
 0.5.3 removes no API. Code that builds with 0.5.2 builds with 0.5.3
-unchanged. Four things behave differently.
+unchanged. Five things behave differently.
 
 ## libsmb2-r17
 
@@ -18,6 +18,19 @@ says the session is guest or anonymous: that signature is what proves
 nobody altered the negotiation. Samba and Windows sign it, as the
 protocol requires. A server that does not now fails `connect` with an
 `Smb2Exception` of type `accessDenied`.
+
+## Guest logons
+
+A logon with a user and a password that the server turns into a guest
+one, as Samba's `map to guest = Bad User` does for an unknown user, now
+fails `connect` with an `Smb2Exception` of type `accessDenied`, as
+Windows refuses it. Nothing signs the reply that says guest, so one on
+the path could forge it and turn signing and encryption off. To reach a
+share that allows guests, connect without a user:
+
+```dart
+client.connect(host: 'nas.local', share: 'public');
+```
 
 ## Watch errors
 
