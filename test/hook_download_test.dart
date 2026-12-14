@@ -123,7 +123,7 @@ void main() {
           isA<StateError>().having(
             (e) => e.message,
             'message',
-            contains('no SHA-256 pinned for $_asset'),
+            allOf(contains('has no $_asset yet'), contains('libsmb2')),
           ),
         ),
       );

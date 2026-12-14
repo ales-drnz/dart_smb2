@@ -24,6 +24,29 @@
 // below (libsmb2Release in lib/src/libsmb2_release.dart, which
 // tool/bindings_drift.dart holds to _release): with any other, or upstream
 // libsmb2, connecting fails with an Smb2Exception of type notSupported.
+//
+// Three platforms come through forks of Flutter, which pass the hook a
+// target the code_assets types do not describe, so it is read raw:
+//
+// - OpenHarmony and HarmonyOS (OHOS), through Flutter-OH
+//   (https://gitcode.com/CPF-Flutter/flutter_flutter), write target_os
+//   linux, or ohos, with the arch of the HAP, and pass the clang of the
+//   OpenHarmony SDK as the C compiler. That clang, or target_os ohos, makes
+//   the build OHOS: it takes the libsmb2_ohos assets, built against the
+//   SDK's musl. `ohos: true` or `ohos: false` says it outright.
+// - Tizen, through flutter-tizen (https://github.com/flutter-tizen), writes
+//   linux with the arch of the Tizen build: arm for the TVs, which Flutter's
+//   Linux desktop never builds, takes libsmb2_tizen-armv7l.so by itself; x64,
+//   the TV emulator, needs `tizen: true` to tell it from a desktop build.
+// - tvOS, through flutter-tvos (https://fluttertv.dev) on Flutter 3.50 or
+//   later, writes target_os tvos with arm64 for the device and the
+//   simulator alike, and installs the code asset as a framework. The device
+//   slice is the default; `tvos_simulator: true` takes the simulator's.
+//
+//   hooks:
+//     user_defines:
+//       dart_smb2:
+//         tizen: true
 
 import 'dart:io';
 
@@ -57,17 +80,21 @@ const _sha256 = <String, String>{
       'd2a1ddcb42e2d5f361be60f9563c5c6495d7b6d8c032dbdb4f608d19ad76b336',
   'libsmb2_macos.xcframework.zip':
       'bedc7763807d09c986a901163548d257b5831e3aecc97fe367245d6d45d0f9b2',
+  'libsmb2_ohos-arm64-v8a.so': '',
+  'libsmb2_ohos-x86_64.so': '',
+  'libsmb2_tizen-armv7l.so': '',
+  'libsmb2_tizen-x86_64.so': '',
+  'libsmb2_tvos.xcframework.zip': '',
   'libsmb2_windows-arm64.dll':
       '33516f8c03a8635d9a7c275a2f74a0e792ed80e2de875f9b800780b7a2ed926e',
   'libsmb2_windows-x86_64.dll':
       '7351febb871756cc5baaa1e4f1868c60135dd0821e36c1968ace563d3ce1cf16',
 };
 
-void main(List<String> args) async {
+Future<void> main(List<String> args) async {
   await build(args, (input, output) async {
     if (!input.config.buildCodeAssets) return;
-    final code = input.config.code;
-    final target = _Target.of(code);
+    final target = _Target.of(input);
     final out = File.fromUri(input.outputDirectory.resolve(target.fileName));
 
     final local = input.userDefines.path('libsmb2');
@@ -83,7 +110,9 @@ void main(List<String> args) async {
       output.dependencies.add(local);
       await File.fromUri(local).copy(out.path);
     } else {
-      if (local == null) _checkAndroidApi(code);
+      if (local == null && target.os == 'android') {
+        _checkAndroidApi(input.config.code);
+      }
       final asset = local == null
           ? await _fetch(target.asset, input.outputDirectoryShared)
           : await _localAsset(local, target.asset);
@@ -103,7 +132,7 @@ void main(List<String> args) async {
           asset,
           unpacked,
           target,
-          code.targetArchitecture,
+          target.architecture,
           out,
         );
       }
@@ -127,69 +156,150 @@ void main(List<String> args) async {
 /// and the release binaries carry no SONAME). On Apple the file becomes
 /// `libdart_smb2.framework/libdart_smb2`.
 class _Target {
-  const _Target(this.asset, this.fileName, {this.appleSlice});
+  const _Target(
+    this.os,
+    this.architecture,
+    this.asset,
+    this.fileName, {
+    this.appleSlice,
+  });
 
+  /// The target OS as the hook input names it (`ohos` for every OHOS
+  /// build, whatever Flutter-OH wrote).
+  final String os;
+  final Architecture architecture;
   final String asset;
   final String fileName;
 
   /// The xcframework directory holding the slice, on Apple.
   final String? appleSlice;
 
-  static _Target of(CodeConfig code) {
-    final arch = code.targetArchitecture;
-    Never unsupported() => throw UnsupportedError(
-      'dart_smb2: no libsmb2 for ${code.targetOS} $arch in $_release',
+  static _Target of(BuildInput input) {
+    final code = _rawCode(input);
+    final os = code['target_os'];
+    final archName = code['target_architecture'];
+    if (os is! String || archName is! String) {
+      throw ArgumentError('dart_smb2: the hook input names no target');
+    }
+    final arch = Architecture.fromString(archName);
+    final tizen = _boolDefine(input, 'tizen');
+    final ohos = _isOhos(input, os, code);
+    final tvosSimulator = _boolDefine(input, 'tvos_simulator');
+    if ((tizen ?? false) && ohos) {
+      throw ArgumentError(
+        'dart_smb2: a build is for Tizen or for OHOS, not both',
+      );
+    }
+    Never unsupported(String name) => throw UnsupportedError(
+      'dart_smb2: no libsmb2 for $name $arch in $_release',
     );
-    return switch (code.targetOS) {
-      OS.linux => _Target(
-        'libsmb2_linux-${switch (arch) {
-          Architecture.x64 => 'x86_64',
-          Architecture.arm64 => 'aarch64',
-          _ => unsupported(),
-        }}.so',
-        'libdart_smb2.so',
-      ),
-      OS.android => _Target(
-        'libsmb2_android-${switch (arch) {
-          Architecture.arm64 => 'arm64-v8a',
-          Architecture.arm => 'armeabi-v7a',
-          Architecture.x64 => 'x86_64',
-          _ => unsupported(),
-        }}.so',
-        'libdart_smb2.so',
-      ),
-      OS.windows => _Target(
-        'libsmb2_windows-${switch (arch) {
-          Architecture.x64 => 'x86_64',
-          Architecture.arm64 => 'arm64',
-          _ => unsupported(),
-        }}.dll',
-        'dart_smb2.dll',
-      ),
-      OS.macOS => const _Target(
+    _Target elf(String name, String asset) =>
+        _Target(name, arch, asset, 'libdart_smb2.so');
+
+    if (ohos) {
+      return elf('ohos', switch (arch) {
+        Architecture.arm64 => 'libsmb2_ohos-arm64-v8a.so',
+        Architecture.x64 => 'libsmb2_ohos-x86_64.so',
+        _ => unsupported('ohos'),
+      });
+    }
+    return switch (os) {
+      // flutter-tizen writes linux: arm is a TV (Flutter's Linux desktop
+      // never builds it), x64 the TV emulator when the app says so.
+      'linux' => elf(os, switch ((arch, tizen ?? false)) {
+        (Architecture.arm, _) => 'libsmb2_tizen-armv7l.so',
+        (Architecture.x64, true) => 'libsmb2_tizen-x86_64.so',
+        (Architecture.x64, false) => 'libsmb2_linux-x86_64.so',
+        (Architecture.arm64, false) => 'libsmb2_linux-aarch64.so',
+        _ => unsupported(tizen ?? false ? 'tizen' : os),
+      }),
+      'android' => elf(os, switch (arch) {
+        Architecture.arm64 => 'libsmb2_android-arm64-v8a.so',
+        Architecture.arm => 'libsmb2_android-armeabi-v7a.so',
+        Architecture.x64 => 'libsmb2_android-x86_64.so',
+        _ => unsupported(os),
+      }),
+      'windows' => _Target(os, arch, switch (arch) {
+        Architecture.x64 => 'libsmb2_windows-x86_64.dll',
+        Architecture.arm64 => 'libsmb2_windows-arm64.dll',
+        _ => unsupported(os),
+      }, 'dart_smb2.dll'),
+      'macos' => _Target(
+        os,
+        arch,
         'libsmb2_macos.xcframework.zip',
         'libdart_smb2',
         appleSlice: 'macos-arm64_x86_64',
       ),
-      OS.iOS => _Target(
+      'ios' => _Target(
+        os,
+        arch,
         'libsmb2_ios.xcframework.zip',
         'libdart_smb2',
-        appleSlice: code.iOS.targetSdk == IOSSdk.iPhoneSimulator
+        appleSlice: input.config.code.iOS.targetSdk == IOSSdk.iPhoneSimulator
             ? 'ios-arm64_x86_64-simulator'
             : 'ios-arm64',
       ),
-      _ => unsupported(),
+      // flutter-tvos tells the hook nothing about device or simulator, so
+      // the app says it; a wrong slice fails its install step by name.
+      'tvos' => _Target(
+        os,
+        arch,
+        'libsmb2_tvos.xcframework.zip',
+        'libdart_smb2',
+        appleSlice: tvosSimulator ?? false
+            ? 'tvos-arm64_x86_64-simulator'
+            : 'tvos-arm64',
+      ),
+      _ => unsupported(os),
     };
   }
 }
 
-/// The release asset, the bundled file name and the Apple slice [code]
+/// The code_assets part of the hook input, read raw: the Flutter forks
+/// write target operating systems (ohos, tvos) that the code_assets types
+/// the hook resolves may not parse.
+Map<String, Object?> _rawCode(BuildInput input) {
+  final extensions = input.config.json['extensions'];
+  final code = extensions is Map ? extensions['code_assets'] : null;
+  return code is Map ? code.cast<String, Object?>() : const {};
+}
+
+/// The user define [name], true, false or not set. Anything else fails the
+/// build, as a typo would otherwise bundle the wrong library.
+bool? _boolDefine(BuildInput input, String name) =>
+    switch (input.userDefines[name]) {
+      final bool value => value,
+      null => null,
+      final other => throw ArgumentError(
+        'dart_smb2: the $name user define is true or false, not $other',
+      ),
+    };
+
+/// Whether the build is for OHOS: the ohos user define, or when it is not
+/// set, a target OS of ohos or the OpenHarmony SDK's clang
+/// (`<sdk>/<version>/openharmony/native/llvm/bin/clang`, which Flutter-OH
+/// passes) as the C compiler. The define counts only where Flutter-OH
+/// builds, a target OS of linux or ohos: an app that sets it builds for
+/// Android or Windows too.
+bool _isOhos(BuildInput input, String os, Map<String, Object?> code) {
+  final define = _boolDefine(input, 'ohos');
+  if (os != 'linux' && os != 'ohos') return false;
+  if (define != null) return define;
+  if (os == 'ohos') return true;
+  final compiler = code['c_compiler'];
+  final cc = compiler is Map ? compiler['cc'] : null;
+  return cc is String &&
+      cc.replaceAll(r'\', '/').contains('/openharmony/native/llvm/bin/');
+}
+
+/// The release asset, the bundled file name and the Apple slice [input]
 /// takes: what [main] works from, for the tests.
 @visibleForTesting
 ({String asset, String fileName, String? appleSlice}) targetFor(
-  CodeConfig code,
+  BuildInput input,
 ) {
-  final target = _Target.of(code);
+  final target = _Target.of(input);
   return (
     asset: target.asset,
     fileName: target.fileName,
@@ -241,7 +351,10 @@ Future<File> fetchAsset(
 }) async {
   final expected = checksums[asset];
   if (expected == null || expected.isEmpty) {
-    throw StateError('dart_smb2: no SHA-256 pinned for $asset');
+    throw StateError(
+      'dart_smb2: $_release has no $asset yet: point '
+      'hooks.user_defines.dart_smb2.libsmb2 at a build of it',
+    );
   }
   final cached = File.fromUri(cacheDir.resolve('$expected/$asset'));
   if (await _matches(cached, expected)) return cached;

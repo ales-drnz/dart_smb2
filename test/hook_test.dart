@@ -93,7 +93,7 @@ void main() {
       late ({String asset, String fileName, String? appleSlice}) target;
       await testCodeBuildHook(
         mainMethod: (args) => build(args, (input, _) async {
-          target = hook.targetFor(input.config.code);
+          target = hook.targetFor(input);
         }),
         targetOS: os,
         targetArchitecture: arch,
@@ -153,7 +153,6 @@ void main() {
     }
 
     for (final (os, arch) in [
-      (OS.linux, Architecture.arm),
       (OS.linux, Architecture.ia32),
       (OS.linux, Architecture.riscv64),
       (OS.android, Architecture.ia32),
