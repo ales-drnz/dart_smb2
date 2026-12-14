@@ -17,6 +17,8 @@ import 'dart:io' show Platform;
 
 import 'package:ffi/ffi.dart';
 
+import 'libc_family.dart';
+
 /// The two ends of one wake-up channel. Both are made and closed by the
 /// main isolate: the worker only polls and drains [readFd], and the
 /// channel is closed once the worker's isolate has exited, so no
@@ -131,8 +133,8 @@ const int _fSetFl = 4;
 const int _fSetFd = 2;
 const int _fdCloexec = 1;
 
-/// O_NONBLOCK: 0x4 on Darwin, 0x800 on Linux and Android.
-int get _oNonblock => Platform.isMacOS || Platform.isIOS ? 0x4 : 0x800;
+/// O_NONBLOCK: 0x4 on Darwin, 0x800 with glibc, bionic and musl.
+int get _oNonblock => libcFamily == LibcFamily.darwin ? 0x4 : 0x800;
 
 WakeChannel _openPosix() {
   final fds = calloc<Int32>(2);

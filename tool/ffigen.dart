@@ -181,7 +181,8 @@ Future<void> main() async {
               node.originalName == 'SMB2_RENAME_REPLACE_IF_EXISTS' ||
               node.originalName == 'SMB2_FSCTL_SRV_COPYCHUNK_WRITE' ||
               node.originalName.startsWith('SMB2_WRITE_FILE_') ||
-              node.originalName == 'SMB2_OPEN_SHARE_DELETE') {
+              node.originalName == 'SMB2_OPEN_SHARE_DELETE' ||
+              node.originalName == 'SMB2_O_DIRECTORY') {
             node.isIncluded = true;
           }
         },

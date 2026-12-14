@@ -45,16 +45,38 @@ void main() {
 
   group('fromErrno per platform', () {
     // The same failure has different numbers on each libc.
+    // OHOS (Flutter-OH) is musl, numbered as Linux; tvOS (flutter-tvos) is
+    // Apple's libc.
     const timeouts = {
       'linux': 110,
       'android': 110,
+      'ohos': 110,
       'macos': 60,
       'ios': 60,
+      'tvos': 60,
       'windows': 138,
     };
-    const refused = {'linux': 111, 'macos': 61, 'windows': 107};
-    const notEmpty = {'linux': 39, 'macos': 66, 'windows': 41};
-    const reset = {'linux': 104, 'macos': 54, 'windows': 108};
+    const refused = {
+      'linux': 111,
+      'ohos': 111,
+      'macos': 61,
+      'tvos': 61,
+      'windows': 107,
+    };
+    const notEmpty = {
+      'linux': 39,
+      'ohos': 39,
+      'macos': 66,
+      'tvos': 66,
+      'windows': 41,
+    };
+    const reset = {
+      'linux': 104,
+      'ohos': 104,
+      'macos': 54,
+      'tvos': 54,
+      'windows': 108,
+    };
 
     for (final MapEntry(key: os, value: n) in timeouts.entries) {
       test('ETIMEDOUT on $os', () {

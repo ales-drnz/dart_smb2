@@ -180,10 +180,10 @@ const int _stoppedOnSymlink = 0x8000002D;
 
 /// ENOLINK, what libsmb2 maps [_stoppedOnSymlink] to, as the platform
 /// numbers it (libsmb2's compat.h gives Windows 121, as its CRT does).
-final int _enolink = switch (Platform.operatingSystem) {
-  'macos' || 'ios' => 97,
-  'windows' => 121,
-  _ => 67,
+final int _enolink = switch (libcFamily) {
+  LibcFamily.darwin => 97,
+  LibcFamily.windows => 121,
+  LibcFamily.linux || null => 67,
 };
 
 /// Whether [rc], the result of a compound on [ctx], is its CREATE stopping

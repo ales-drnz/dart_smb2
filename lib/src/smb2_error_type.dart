@@ -5,7 +5,7 @@
 /// @docImport 'smb2_exception.dart';
 library;
 
-import 'dart:io' show Platform;
+import 'ffi/libc_family.dart';
 
 /// What went wrong, independent of the platform the error came from.
 ///
@@ -84,14 +84,16 @@ enum Smb2ErrorType {
   static Smb2ErrorType fromNtStatus(int status) =>
       _ntStatus[status & 0xFFFFFFFF] ?? Smb2ErrorType.unknown;
 
-  /// The type of an errno value as [os] defines it (`linux`, `android`,
-  /// `macos`, `ios` or `windows`; the running platform when omitted), or
-  /// [unknown].
+  /// The type of an errno value as [os] defines it (a
+  /// `Platform.operatingSystem` value such as `linux`, `android`, `ohos`,
+  /// `macos`, `ios`, `tvos` or `windows`; the running platform when
+  /// omitted), or [unknown]. An [os] dart_smb2 does not know reads as Linux.
   static Smb2ErrorType fromErrno(int errno, {String? os}) {
-    final table = switch (os ?? Platform.operatingSystem) {
-      'macos' || 'ios' => _darwinErrno,
-      'windows' => _windowsErrno,
-      _ => _linuxErrno,
+    final family = os == null ? libcFamily : LibcFamily.of(os);
+    final table = switch (family) {
+      LibcFamily.darwin => _darwinErrno,
+      LibcFamily.windows => _windowsErrno,
+      LibcFamily.linux || null => _linuxErrno,
     };
     return table[errno] ?? Smb2ErrorType.unknown;
   }

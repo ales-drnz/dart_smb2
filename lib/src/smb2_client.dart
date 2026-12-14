@@ -12,7 +12,6 @@
 library;
 
 import 'dart:ffi';
-import 'dart:io' show Platform;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -20,6 +19,7 @@ import 'package:meta/meta.dart';
 
 import 'ffi/allocate.dart';
 import 'ffi/async_calls.dart';
+import 'ffi/libc_family.dart';
 import 'ffi/libsmb2.g.dart';
 import 'ffi/poll.dart';
 import 'libsmb2_release.dart';
