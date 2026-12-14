@@ -5,6 +5,7 @@
 - Built from upstream master of 05-12-2026, which now carries the listing length, the half-written timeout and the UTF-16 reads.
 - A reply inside a compound that no request waits for any more no longer drops the replies chained after it.
 - A long chain of such replies ends the connection cleanly, instead of freeing a buffer twice.
+- On 32-bit targets the decoded replies are 8-byte aligned, where an ARMv7 build could fault with SIGBUS on their 64-bit fields.
 - On SMB 3.1.1 the last reply of a logon must be signed unless the session is guest or anonymous, so the negotiation is authenticated.
 - A logon with a password that the server turns into guest fails, as on Windows, since a forged guest reply would turn signing off.
 - AES-128-GCM is offered ahead of AES-256-GCM, for servers that take the client's first choice: as safe here, and cheaper.
