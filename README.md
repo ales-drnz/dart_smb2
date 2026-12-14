@@ -78,12 +78,12 @@ The build downloads the libsmb2 binary for each target and checks its SHA-256, s
 
 Each library carries OpenSSL's libcrypto, linked in for SMB3 encryption with AES-GCM: that is most of its size.
 
-The package needs Dart 3.10 or later, and Flutter 3.47 or later in a Flutter app. It is a plain Dart package: command-line tools and servers use it as well.
+The package needs Dart 3.10 or later, and Flutter 3.47 or later in a Flutter app (Flutter-OH from 3.41.9, below). It is a plain Dart package: command-line tools and servers use it as well.
 
 HarmonyOS, Tizen and tvOS are built with forks of Flutter, whose builds run the same hook:
 
-- **HarmonyOS** and OpenHarmony: [Flutter-OH](https://gitcode.com/CPF-Flutter/flutter_flutter) 3.41.9 or later. The hook knows the build from the OpenHarmony SDK's compiler.
-- **Tizen**: [flutter-tizen](https://github.com/flutter-tizen/flutter-tizen). An arm build is for the TVs; the x64 build for the TV emulator needs the user define `tizen: true`.
+- **HarmonyOS** and OpenHarmony: [Flutter-OH](https://gitcode.com/CPF-Flutter/flutter_flutter) 3.41.9 or later. The hook knows the build from the OpenHarmony SDK's compiler; set `ohos: true` if yours sits elsewhere.
+- **Tizen**: [flutter-tizen](https://github.com/flutter-tizen/flutter-tizen). An arm build is for the TVs; the x64 build for the TV emulator needs the user define `tizen: true`, which also gives the app's Linux desktop build the Tizen library.
 - **tvOS**: [flutter-tvos](https://fluttertv.dev) on Flutter 3.50 or later, which runs build hooks only after `flutter config --enable-dart-data-assets`. The hook bundles the Apple TV slice; set `tvos_simulator: true` for the simulator.
 
 ```yaml

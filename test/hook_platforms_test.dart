@@ -167,6 +167,22 @@ void main() {
       );
     });
 
+    test('an OHOS build found from its compiler ignores tizen', () {
+      expect(
+        target(
+          'linux',
+          Architecture.arm64,
+          bin: _ohosBin,
+          defines: {'tizen': true},
+        ).asset,
+        'libsmb2_ohos-arm64-v8a.so',
+      );
+      expect(
+        target('ohos', Architecture.x64, defines: {'tizen': true}).asset,
+        'libsmb2_ohos-x86_64.so',
+      );
+    });
+
     test('Tizen and OHOS together fail', () {
       expect(
         () => target(
@@ -184,6 +200,13 @@ void main() {
       expect(
         target('linux', Architecture.arm).asset,
         'libsmb2_tizen-armv7l.so',
+      );
+    });
+
+    test('tizen: false keeps arm off Tizen, which Linux has no asset for', () {
+      expect(
+        () => target('linux', Architecture.arm, defines: {'tizen': false}),
+        fails<UnsupportedError>('no libsmb2 for linux'),
       );
     });
 
@@ -228,6 +251,21 @@ void main() {
         defines: {'tvos_simulator': true},
       );
       expect(t.appleSlice, 'tvos-arm64_x86_64-simulator');
+    });
+
+    test('x64 takes the simulator slice, the only one with x64', () {
+      expect(
+        target('tvos', Architecture.x64).appleSlice,
+        'tvos-arm64_x86_64-simulator',
+      );
+      expect(
+        target(
+          'tvos',
+          Architecture.x64,
+          defines: {'tvos_simulator': false},
+        ).appleSlice,
+        'tvos-arm64',
+      );
     });
 
     test('a define that is not a boolean fails', () {

@@ -11,6 +11,11 @@ The hook bundles `libsmb2-r18`. A libsmb2 of your own that
 fails with an `Smb2Exception` of type `notSupported` that names the
 release it found.
 
+## fromErrno on tvOS
+
+`Smb2ErrorType.fromErrno(errno, os: 'tvos')` reads the errno as Apple's,
+as on iOS and macOS, where it read Linux's numbers before.
+
 # Migrating to 0.5.3
 
 0.5.3 removes no API. Code that builds with 0.5.2 builds with 0.5.3

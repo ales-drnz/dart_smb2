@@ -455,8 +455,9 @@ jobs:
             app: -appletvos/Runner.app
             platform: TVOS
     env:
-      # v3.50.2-tvos.1.13.2: Flutter 3.50.2, which installs code assets.
-      FLUTTER_TVOS_REF: v3.50.2-tvos.1.13.2
+      # v3.50.2-tvos.1.13.2 (Flutter 3.50.2, which installs code assets),
+      # by commit: a tag can move.
+      FLUTTER_TVOS_REF: be5433ef90a2542ff059f2c2f6165129861af8c5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: flutter-tvos
@@ -523,9 +524,11 @@ jobs:
           - arch: arm
             profile: tv
             machine: ARM
+            asset: libsmb2_tizen-armv7l.so
           - arch: x64
             profile: common
             machine: X86-64
+            asset: libsmb2_tizen-x86_64.so
     env:
       FLUTTER_TIZEN_REF: 22bcec9058fbe1e0943e6c6fda21792f24868e91
     steps:
@@ -609,3 +612,9 @@ jobs:
           test -n "$lib"
           readelf -hW "$lib" | grep -E 'Machine'
           readelf -hW "$lib" | grep -q "Machine:.*${{ matrix.machine }}"
+          # The Tizen library itself, not the desktop one of the same
+          # machine: its checksum in the hook's table.
+          want="$(grep -A1 "'${{ matrix.asset }}':" "$GITHUB_WORKSPACE/hook/build.dart" | grep -oE '[0-9a-f]{64}')"
+          got="$(sha256sum "$lib" | cut -d' ' -f1)"
+          echo "${{ matrix.asset }}: want $want, got $got"
+          test -n "$want" && test "$got" = "$want"

@@ -16,6 +16,7 @@
 ### HarmonyOS
 **Added**
 - OpenHarmony and HarmonyOS 5.0 or later through Flutter-OH 3.41.9, whose build the hook knows from the OpenHarmony SDK's compiler.
+- The user define `ohos: true` marks a HarmonyOS build whose compiler sits outside the SDK layout the hook recognises.
 
 ### Tizen
 **Added**

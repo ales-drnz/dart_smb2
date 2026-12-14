@@ -36,12 +36,16 @@
 //   SDK's musl. `ohos: true` or `ohos: false` says it outright.
 // - Tizen, through flutter-tizen (https://github.com/flutter-tizen), writes
 //   linux with the arch of the Tizen build: arm for the TVs, which Flutter's
-//   Linux desktop never builds, takes libsmb2_tizen-armv7l.so by itself; x64,
-//   the TV emulator, needs `tizen: true` to tell it from a desktop build.
+//   Linux desktop never builds, takes libsmb2_tizen-armv7l.so by itself
+//   unless `tizen: false` says otherwise; x64, the TV emulator, needs
+//   `tizen: true` to tell it from a desktop build, and the app's Linux
+//   desktop build then takes the Tizen library too. An OHOS build ignores
+//   `tizen`, so an app can set it and still build for HarmonyOS.
 // - tvOS, through flutter-tvos (https://fluttertv.dev) on Flutter 3.50 or
 //   later, writes target_os tvos with arm64 for the device and the
 //   simulator alike, and installs the code asset as a framework. The device
-//   slice is the default; `tvos_simulator: true` takes the simulator's.
+//   slice is the default, the simulator's with `tvos_simulator: true` or for
+//   an x64 build, which only the simulator slice has.
 //
 //   hooks:
 //     user_defines:
@@ -190,7 +194,10 @@ class _Target {
     final tizen = _boolDefine(input, 'tizen');
     final ohos = _isOhos(input, os, code);
     final tvosSimulator = _boolDefine(input, 'tvos_simulator');
-    if ((tizen ?? false) && ohos) {
+    // An OHOS build found from its compiler or target ignores tizen, which
+    // the same app may set for the Tizen emulator; only both defines set
+    // true contradict each other.
+    if ((tizen ?? false) && (_boolDefine(input, 'ohos') ?? false)) {
       throw ArgumentError(
         'dart_smb2: a build is for Tizen or for OHOS, not both',
       );
@@ -210,12 +217,13 @@ class _Target {
     }
     return switch (os) {
       // flutter-tizen writes linux: arm is a TV (Flutter's Linux desktop
-      // never builds it), x64 the TV emulator when the app says so.
-      'linux' => elf(os, switch ((arch, tizen ?? false)) {
-        (Architecture.arm, _) => 'libsmb2_tizen-armv7l.so',
+      // never builds it) unless the app says otherwise, x64 the TV emulator
+      // when the app says so.
+      'linux' => elf(os, switch ((arch, tizen)) {
+        (Architecture.arm, true || null) => 'libsmb2_tizen-armv7l.so',
         (Architecture.x64, true) => 'libsmb2_tizen-x86_64.so',
-        (Architecture.x64, false) => 'libsmb2_linux-x86_64.so',
-        (Architecture.arm64, false) => 'libsmb2_linux-aarch64.so',
+        (Architecture.x64, false || null) => 'libsmb2_linux-x86_64.so',
+        (Architecture.arm64, false || null) => 'libsmb2_linux-aarch64.so',
         _ => unsupported(tizen ?? false ? 'tizen' : os),
       }),
       'android' => elf(os, switch (arch) {
@@ -246,13 +254,14 @@ class _Target {
             : 'ios-arm64',
       ),
       // flutter-tvos tells the hook nothing about device or simulator, so
-      // the app says it; a wrong slice fails its install step by name.
+      // the app says it, but for x64, which only the simulator slice has; a
+      // wrong slice fails its install step by name.
       'tvos' => _Target(
         os,
         arch,
         'libsmb2_tvos.xcframework.zip',
         'libdart_smb2',
-        appleSlice: tvosSimulator ?? false
+        appleSlice: tvosSimulator ?? arch == Architecture.x64
             ? 'tvos-arm64_x86_64-simulator'
             : 'tvos-arm64',
       ),
