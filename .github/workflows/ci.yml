@@ -431,3 +431,174 @@ jobs:
         shell: bash
         working-directory: ${{ runner.temp }}/app
         run: ${{ matrix.command }}
+
+  # The forks of Flutter that run the hook with a target of their own: an
+  # app built with each must carry libsmb2 of the right platform and arch.
+  # The HarmonyOS app (Flutter-OH) is built and run by hand on the
+  # OpenHarmony emulator; libsmb2-scripts' ohos-emulator job loads the
+  # library there in CI.
+  build-tvos:
+    name: Build tvOS (${{ matrix.target }})
+    needs: libsmb2
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: simulator
+            command: flutter-tvos build tvos --simulator --debug
+            app: build/tvos/Debug-appletvsimulator/Runner.app
+            platform: TVOSSIMULATOR
+          - target: device
+            command: flutter-tvos build tvos --release --no-codesign
+            app: build/tvos/Release-appletvos/Runner.app
+            platform: TVOS
+    env:
+      # v3.50.2-tvos.1.13.2: Flutter 3.50.2, which installs code assets.
+      FLUTTER_TVOS_REF: v3.50.2-tvos.1.13.2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: flutter-tvos
+        run: |
+          git clone -q https://github.com/fluttertv/flutter-tvos "$RUNNER_TEMP/flutter-tvos"
+          git -C "$RUNNER_TEMP/flutter-tvos" checkout -q "$FLUTTER_TVOS_REF"
+          echo "$RUNNER_TEMP/flutter-tvos/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter-tvos/bin/flutter-tvos" precache
+          "$RUNNER_TEMP/flutter-tvos/bin/flutter-tvos" doctor -v
+      - name: Create the app
+        run: |
+          flutter-tvos create --project-name smb2_ci_app "$RUNNER_TEMP/app"
+          cd "$RUNNER_TEMP/app"
+          flutter-tvos pub add "dart_smb2:{\"path\":\"$GITHUB_WORKSPACE\"}"
+          cat > lib/main.dart <<'DART'
+          import 'package:dart_smb2/dart_smb2.dart';
+          import 'package:flutter/widgets.dart';
+
+          void main() => runApp(
+            Text('${Smb2Client().isConnected}', textDirection: TextDirection.ltr),
+          );
+          DART
+          rm -rf test
+      - uses: ./.github/actions/libsmb2-from-run
+        with:
+          run-id: ${{ needs.libsmb2.outputs.run }}
+          token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
+          pubspecs: ${{ runner.temp }}/app/pubspec.yaml
+      - name: The simulator's slice
+        if: matrix.target == 'simulator'
+        working-directory: ${{ runner.temp }}/app
+        run: |
+          if grep -q '^hooks:' pubspec.yaml; then
+            printf '      tvos_simulator: true\n' >> pubspec.yaml
+          else
+            printf '\nhooks:\n  user_defines:\n    dart_smb2:\n      tvos_simulator: true\n' >> pubspec.yaml
+          fi
+      - name: Build
+        working-directory: ${{ runner.temp }}/app
+        run: |
+          ${{ matrix.command }}
+          lib="${{ matrix.app }}/Frameworks/libdart_smb2.framework/libdart_smb2"
+          test -f "$lib" || { find build -name 'libdart_smb2*'; exit 1; }
+          lipo -info "$lib"
+          platform="$(xcrun vtool -show-build "$lib" | awk '/platform/ {print $2; exit}')"
+          echo "platform $platform"
+          test "$platform" = "${{ matrix.platform }}"
+
+  build-tizen:
+    name: Build Tizen (${{ matrix.arch }})
+    needs: libsmb2
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # arm is the TVs; x64 is the TV emulator and needs tizen: true.
+          - arch: arm
+            profile: tv
+            machine: ARM
+          - arch: x64
+            profile: common
+            machine: X86-64
+    env:
+      FLUTTER_TIZEN_REF: 22bcec9058fbe1e0943e6c6fda21792f24868e91
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The .NET runner of the TPK.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '6.0.x'
+      # As flutter-tizen's own CI installs the SDK: the toolchain its doctor
+      # asks for, the rootstraps it builds the embedding against, and a
+      # certificate profile to sign the TPK.
+      - name: Tizen SDK
+        run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
+          sudo add-apt-repository -y ppa:deadsnakes/ppa
+          sudo apt-get update
+          sudo apt-get install -y libncurses5 python3.8 libpython3.8 gettext dbus-x11 gnome-keyring
+          curl -fsSL https://download.tizen.org/sdk/Installer/tizen-sdk_10.0/web-cli_Tizen_SDK_10.0_ubuntu-64.bin -o install.bin
+          chmod a+x install.bin
+          ./install.bin --accept-license "$HOME/tizen-studio"
+          rm install.bin
+          "$HOME/tizen-studio/package-manager/package-manager-cli.bin" install --accept-license \
+            NativeToolchain-Gcc-9.2,TIZEN-10.0-NativeAppDevelopment-CLI
+          echo "$HOME/tizen-studio/tools" >> "$GITHUB_PATH"
+          echo "$HOME/tizen-studio/tools/ide/bin" >> "$GITHUB_PATH"
+      - name: Certificate profile
+        run: |
+          dbus-run-session -- bash -c "
+          echo tizen | gnome-keyring-daemon --unlock &&
+          tizen certificate -a tizen -p tizen -f tizen &&
+          tizen security-profiles add -n tizen -a $HOME/tizen-studio-data/keystore/author/tizen.p12 -p tizen
+          "
+      - name: flutter-tizen
+        run: |
+          git clone -q https://github.com/flutter-tizen/flutter-tizen "$RUNNER_TEMP/flutter-tizen"
+          git -C "$RUNNER_TEMP/flutter-tizen" checkout -q "$FLUTTER_TIZEN_REF"
+          echo "$RUNNER_TEMP/flutter-tizen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter-tizen/bin/flutter-tizen" doctor -v
+      - name: Create the app
+        run: |
+          cd "$RUNNER_TEMP"
+          flutter-tizen create --tizen-language csharp --project-name smb2_ci_app app
+          cd app
+          flutter-tizen pub add "dart_smb2:{\"path\":\"$GITHUB_WORKSPACE\"}"
+          cat > lib/main.dart <<'DART'
+          import 'package:dart_smb2/dart_smb2.dart';
+          import 'package:flutter/widgets.dart';
+
+          void main() => runApp(
+            Text('${Smb2Client().isConnected}', textDirection: TextDirection.ltr),
+          );
+          DART
+          rm -rf test
+      - uses: ./.github/actions/libsmb2-from-run
+        with:
+          run-id: ${{ needs.libsmb2.outputs.run }}
+          token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
+          pubspecs: ${{ runner.temp }}/app/pubspec.yaml
+      - name: The emulator's library
+        if: matrix.arch == 'x64'
+        working-directory: ${{ runner.temp }}/app
+        run: |
+          # x64 needs API 8.0 or later.
+          sed -i 's/api-version="[^"]*"/api-version="10.0"/' tizen/tizen-manifest.xml
+          if grep -q '^hooks:' pubspec.yaml; then
+            printf '      tizen: true\n' >> pubspec.yaml
+          else
+            printf '\nhooks:\n  user_defines:\n    dart_smb2:\n      tizen: true\n' >> pubspec.yaml
+          fi
+      - name: Build
+        working-directory: ${{ runner.temp }}/app
+        run: |
+          dbus-run-session -- bash -c "echo tizen | gnome-keyring-daemon --unlock >/dev/null &&
+            flutter-tizen build tpk --device-profile ${{ matrix.profile }} --target-arch ${{ matrix.arch }} --debug"
+          tpk="$(ls build/tizen/tpk/*.tpk | head -1)"
+          unzip -l "$tpk" | grep '\.so$'
+          mkdir -p tpk && unzip -q -o "$tpk" -d tpk
+          lib="$(find tpk -name libdart_smb2.so | head -1)"
+          test -n "$lib"
+          readelf -hW "$lib" | grep -E 'Machine'
+          readelf -hW "$lib" | grep -q "Machine:.*${{ matrix.machine }}"
