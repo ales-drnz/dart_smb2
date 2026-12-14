@@ -24,7 +24,7 @@
 <table>
 <tr>
 <td valign="middle" width="48"><img src="https://raw.githubusercontent.com/ales-drnz/svg-icons/main/png/package.png" width="32"></td>
-<td valign="middle" width="45%"><b>Pure Dart</b><br>no Flutter plugin: a build hook bundles libsmb2 for Android, iOS, Linux, macOS and Windows, checked against pinned SHA-256s.</td>
+<td valign="middle" width="45%"><b>Pure Dart</b><br>no Flutter plugin: a build hook bundles libsmb2 for Android, iOS, Linux, macOS, Windows, HarmonyOS, Tizen and tvOS, checked against pinned SHA-256s.</td>
 <td valign="middle" width="48"><img src="https://raw.githubusercontent.com/ales-drnz/svg-icons/main/png/layers.png" width="32"></td>
 <td valign="middle" width="45%"><b>Worker isolates</b><br><a href="https://pub.dev/documentation/dart_smb2/latest/topics/Connection-topic.html"><code>Smb2Pool</code></a> runs one connection per isolate and sends each call to the least busy one; the UI isolate never waits on the network.</td>
 </tr>
@@ -72,10 +72,26 @@ The build downloads the libsmb2 binary for each target and checks its SHA-256, s
 | macOS | 10.15 | arm64, x86_64 | 1.3, 2.3 MB |
 | Windows | 10 | arm64, x86_64 | 1.7, 2.9 MB |
 | Linux | glibc 2.31 (Ubuntu 20.04, Debian 11) | aarch64, x86_64 | 2.6, 3.5 MB |
+| HarmonyOS | API 12 (HarmonyOS 5.0), OpenHarmony | arm64-v8a, x86_64 | 2.1, 3.0 MB |
+| Tizen | 6.0 (TVs from 2021) | armv7l, emulator x86_64 | 1.4, 3.4 MB |
+| tvOS | 13.0 | arm64, simulator arm64 and x86_64 | 1.3, 2.3 MB |
 
 Each library carries OpenSSL's libcrypto, linked in for SMB3 encryption with AES-GCM: that is most of its size.
 
 The package needs Dart 3.10 or later, and Flutter 3.47 or later in a Flutter app. It is a plain Dart package: command-line tools and servers use it as well.
+
+HarmonyOS, Tizen and tvOS are built with forks of Flutter, whose builds run the same hook:
+
+- **HarmonyOS** and OpenHarmony: [Flutter-OH](https://gitcode.com/CPF-Flutter/flutter_flutter) 3.41.9 or later. The hook knows the build from the OpenHarmony SDK's compiler.
+- **Tizen**: [flutter-tizen](https://github.com/flutter-tizen/flutter-tizen). An arm build is for the TVs; the x64 build for the TV emulator needs the user define `tizen: true`.
+- **tvOS**: [flutter-tvos](https://fluttertv.dev) on Flutter 3.50 or later. The hook bundles the Apple TV slice; set `tvos_simulator: true` for the simulator.
+
+```yaml
+hooks:
+  user_defines:
+    dart_smb2:
+      tizen: true
+```
 
 ### Read a share
 
@@ -191,6 +207,26 @@ Add this permission to your app's manifest:
 
 ```xml
 <uses-permission android:name="android.permission.INTERNET" />
+```
+
+### HarmonyOS
+
+Add the permission to `ohos/entry/src/main/module.json5`:
+
+```json5
+"requestPermissions": [
+  { "name": "ohos.permission.INTERNET" }
+]
+```
+
+### Tizen
+
+Add the privilege to `tizen/tizen-manifest.xml`:
+
+```xml
+<privileges>
+  <privilege>http://tizen.org/privilege/internet</privilege>
+</privileges>
 ```
 
 ### macOS

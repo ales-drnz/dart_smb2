@@ -1,3 +1,37 @@
+## [0.6.0] - unreleased
+
+### libsmb2-r18
+**HarmonyOS**
+- New libraries for arm64-v8a and x86_64, built with the OpenHarmony 7.0 SDK against the musl of API 12, with 16 KB pages.
+
+**Tizen**
+- New libraries for the armv7l TVs and the x86_64 emulator, built against the glibc 2.30 of Tizen 6.0 with softfp floats.
+
+**tvOS**
+- A new xcframework for the Apple TV and its simulator, from tvOS 13.0, built as the iOS one with the tvOS SDKs.
+
+**All platforms**
+- The libsmb2 commit, its patches and OpenSSL 3.5.9 are those of `libsmb2-r17`: only the three new platforms change.
+
+### HarmonyOS
+**Added**
+- OpenHarmony and HarmonyOS 5.0 or later through Flutter-OH 3.41.9, whose build the hook knows from the OpenHarmony SDK's compiler.
+
+### Tizen
+**Added**
+- Tizen 6.0 TVs through flutter-tizen; the x64 build for the TV emulator needs the user define `tizen: true`.
+
+### tvOS
+**Added**
+- Apple TV through flutter-tvos on Flutter 3.50 or later; the user define `tvos_simulator: true` bundles the simulator's slice instead.
+
+### All platforms
+**Changed**
+- `hooks` and `code_assets` are accepted from 2.0.2 and 1.2.1, the versions Flutter-OH 3.41 resolves, instead of 2.2.0.
+- Directories are opened with libsmb2's own directory flag, so the open flags no longer depend on the C library's values for each CPU.
+- `Smb2ErrorType.fromErrno` reads the errno of `ohos` as Linux's and that of `tvos` as Apple's, as their C libraries define them.
+- The bundled libsmb2 is `libsmb2-r18`, and a libsmb2 of your own, set through `hooks.user_defines`, must be a build of libsmb2-scripts at that release.
+
 ## [0.5.3] - 14-12-2026
 
 ### libsmb2-r17
