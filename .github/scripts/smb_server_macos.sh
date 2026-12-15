@@ -81,7 +81,7 @@ sudo chown -R "$user" "$root/share" "$root/logs"
 printf '%s\n%s\n' "$pass" "$pass" | sudo "$pdbedit" -s "$conf" -a -u "$user" -t
 sudo "$smbd" -D -s "$conf"
 
-# Up when it lists its shares on the port.
+# Up when the port takes connections.
 for _ in $(seq 30); do
   if nc -z 127.0.0.1 "$port" 2>/dev/null; then break; fi
   sleep 1
