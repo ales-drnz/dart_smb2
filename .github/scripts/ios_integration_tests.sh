@@ -6,7 +6,10 @@
 # (https://github.com/flutter/flutter/issues/181771, fix pending in
 # https://github.com/flutter/flutter/pull/193142). When no test has started
 # GRACE seconds after the build, the attempt is stopped and retried, up to
-# 3 attempts. A run that starts and fails still fails the job.
+# 3 attempts. An attempt whose build ends on "No Xcode build settings have
+# been found", where xcodebuild -showBuildSettings did not answer in time on
+# the runner (CI 49410819383 and 49423096260, no compile error), is retried
+# too. A run that starts and fails still fails the job.
 #
 # Run from test_app/.
 set -uo pipefail
@@ -35,6 +38,12 @@ attempt() {
     sleep 5
   done
   wait "$pid"
+  local status=$?
+  if [ "$status" -ne 0 ] && grep -q "No Xcode build settings have been found" "$log"; then
+    echo "::warning::xcodebuild gave no build settings: retrying."
+    return 2
+  fi
+  return "$status"
 }
 
 for n in 1 2 3; do
