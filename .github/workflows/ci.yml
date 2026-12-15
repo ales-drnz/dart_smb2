@@ -364,10 +364,14 @@ jobs:
       - name: Build the debug APK (Gradle downloads, retried)
         if: matrix.name == 'Android'
         working-directory: test_app
+        shell: bash
         run: |
+          log="$RUNNER_TEMP/gradle-build.log"
           for n in 1 2 3; do
-            flutter build apk --debug && exit 0
-            echo "::warning::Gradle build failed (attempt $n); retrying in 60s."
+            flutter build apk --debug 2>&1 | tee "$log" && exit 0
+            # Only a download that failed is worth another attempt.
+            grep -qE 'Could not (GET|HEAD|resolve)|status code (429|5[0-9][0-9])|Read timed out' "$log" || exit 1
+            echo "::warning::Gradle could not download (attempt $n); retrying in 60s."
             sleep 60
           done
           exit 1
