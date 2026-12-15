@@ -14,7 +14,7 @@
 # libsmb2 it loads; the release README.md names (its badge, the link to
 # the release and the requirement on a libsmb2 of the app's own); and
 # copies the manifest to tool/, where tool/bindings_drift.dart checks the
-# bindings against its symbol list. test/libsmb2_release_test.dart checks
+# bindings against its symbol list. test/packaging/libsmb2_release_test.dart checks
 # the three agree. MIGRATION.md and CHANGELOG.md are written by hand.
 #
 # Usage (from the package root):

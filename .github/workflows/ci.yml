@@ -53,7 +53,7 @@ jobs:
   # commit that passed, and for a commit that already passed on another
   # branch (the same commit pushed to main and to a release branch runs
   # them once). Analyze, Bindings and Test always run: they are quick, and
-  # test/libsmb2_release_test.dart reads the README. The rules
+  # test/packaging/libsmb2_release_test.dart reads the README. The rules
   # live in .github/scripts/changes_gate.sh.
   #
   # Then the libsmb2-scripts Build the jobs bundle, if the pinned release is

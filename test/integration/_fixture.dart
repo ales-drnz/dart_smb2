@@ -13,7 +13,7 @@ import 'dart:math';
 
 import 'package:dart_smb2/dart_smb2.dart';
 
-export '../_helpers.dart';
+export '../_helpers/helpers.dart';
 
 /// The seed file `bootstrap.dart` keeps on the share: 1 MiB of zeros.
 const seedFile = 'dart_smb2_seed.bin';

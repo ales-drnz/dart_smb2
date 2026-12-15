@@ -6,7 +6,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../tool/bindings_drift.dart';
+import '../../tool/bindings_drift.dart';
 
 void main() {
   test('the bindings and the hook match the pinned release', () {

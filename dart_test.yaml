@@ -1,3 +1,14 @@
+# The suites, by what they need:
+#
+#   test/unit         pure Dart, and the FFI to the C library alone
+#   test/packaging    the build hook, the libsmb2 it bundles for this host,
+#                     the generated bindings and the pinned release
+#   test/integration  a real Samba (tag integration, below)
+#   test/hostile      a fake server that misbehaves (tag hostile, below)
+#   test/ci           the shell scripts of .github/scripts, against a fake
+#                     gh: `for t in test/ci/*_test.sh; do bash "$t"; done`
+#   test/_helpers     the matchers and data the suites share
+#
 # The integration suites need the Samba container (test/integration/README.md),
 # so a plain `dart test` skips them. Run everything, one file at a time,
 # with:

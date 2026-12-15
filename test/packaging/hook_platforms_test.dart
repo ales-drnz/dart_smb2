@@ -21,7 +21,7 @@ import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
 import 'package:test/test.dart';
 
-import '../hook/build.dart' as hook;
+import '../../hook/build.dart' as hook;
 
 /// The C compiler Flutter-OH passes: `cCompilerConfigOhos` finds it at
 /// `<sdk>/<version>/openharmony/native/llvm/bin/clang`.

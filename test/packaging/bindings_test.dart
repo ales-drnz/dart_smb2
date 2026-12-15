@@ -17,7 +17,7 @@ import 'package:dart_smb2/src/libsmb2_release.dart';
 import 'package:ffi/ffi.dart';
 import 'package:test/test.dart';
 
-import '_helpers.dart';
+import '../_helpers/helpers.dart';
 
 void main() {
   test('the bundled libsmb2 reports the pinned release', () {

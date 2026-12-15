@@ -3,7 +3,7 @@
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
 /// The build hook's checks that need no download: the asset each target
-/// takes, and a libsmb2 of the app's own. test/hook_download_test.dart has
+/// takes, and a libsmb2 of the app's own. test/packaging/hook_download_test.dart has
 /// the download.
 library;
 
@@ -13,7 +13,7 @@ import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
 import 'package:test/test.dart';
 
-import '../hook/build.dart' as hook;
+import '../../hook/build.dart' as hook;
 
 void main() {
   late Directory local;

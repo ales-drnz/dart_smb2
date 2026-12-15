@@ -12,7 +12,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
 
-import '../hook/build.dart' as hook;
+import '../../hook/build.dart' as hook;
 
 const _asset = 'libsmb2_test.so';
 const _body = [1, 2, 3, 4, 5, 6, 7, 8];
