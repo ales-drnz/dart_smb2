@@ -70,11 +70,11 @@ The build downloads the libsmb2 binary for each target and checks its SHA-256, s
 | Android | 7.0 (SDK 24) | arm64-v8a, armeabi-v7a, x86_64 | 2.4, 1.8, 3.3 MB |
 | iOS | 13.0 | arm64, x86_64 | 1.3, 2.3 MB |
 | macOS | 10.15 | arm64, x86_64 | 1.3, 2.3 MB |
+| tvOS | 13.0 | arm64, simulator arm64 and x86_64 | 1.3, 2.3 MB |
+| Tizen | 6.0 (TVs from 2021) | armv7l, emulator x86_64 | 1.3, 3.3 MB |
+| HarmonyOS | API 12 (HarmonyOS 5.0), OpenHarmony | arm64-v8a, x86_64 | 2.0, 3.0 MB |
 | Windows | 10 | arm64, x86_64 | 1.7, 2.9 MB |
 | Linux | glibc 2.31 (Ubuntu 20.04, Debian 11) | aarch64, x86_64 | 2.6, 3.5 MB |
-| HarmonyOS | API 12 (HarmonyOS 5.0), OpenHarmony | arm64-v8a, x86_64 | 2.0, 3.0 MB |
-| Tizen | 6.0 (TVs from 2021) | armv7l, emulator x86_64 | 1.3, 3.3 MB |
-| tvOS | 13.0 | arm64, simulator arm64 and x86_64 | 1.3, 2.3 MB |
 
 Each library carries OpenSSL's libcrypto, linked in for SMB3 encryption with AES-GCM: that is most of its size.
 
@@ -227,6 +227,15 @@ Add the privilege to `tizen/tizen-manifest.xml`:
 <privileges>
   <privilege>http://tizen.org/privilege/internet</privilege>
 </privileges>
+```
+
+### iOS and tvOS
+
+From iOS and tvOS 14, the system asks the user before the app reaches a server on the local network. Add the reason it shows to `ios/Runner/Info.plist`, or `tvos/Runner/Info.plist`:
+
+```xml
+<key>NSLocalNetworkUsageDescription</key>
+<string>Reads the files on your network shares.</string>
 ```
 
 ### macOS
