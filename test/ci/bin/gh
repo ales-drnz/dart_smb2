@@ -5,6 +5,9 @@
 #
 # A stand-in for the GitHub CLI in the CI script tests. It answers only
 # `gh api <path> [--jq <filter>]`, from fixtures under $FAKE_GH:
+#   runs/<sha>.json     the ci.yml runs of a commit (none by default); an
+#                       event= in the query keeps only that event, as
+#                       GitHub does
 #   run/<id>.json       a workflow run of libsmb2-scripts (404 by default)
 #   release/<tag>.json  a release (404 by default)
 #   builds.json         the build.yml runs of libsmb2-scripts, a JSON array
@@ -59,6 +62,15 @@ query="${path#*\?}"
 param() { sed -n "s/.*\(^\|&\)$1=\([^&]*\).*/\2/p" <<<"$query"; }
 
 case "${path%%\?*}" in
+  repos/*/actions/workflows/ci.yml/runs)
+    file="$root/runs/$(param head_sha).json"
+    event="$(param event)"
+    body='{"total_count":0,"workflow_runs":[]}'
+    [[ -f "$file" ]] && body="$(cat "$file")"
+    if [[ -n "$event" ]]; then
+      body="$(jq --arg e "$event" '.workflow_runs |= map(select(.event == $e))' <<<"$body")"
+    fi
+    ;;
   repos/*/actions/workflows/build.yml/runs)
     builds='[]'
     [[ -f "$root/builds.json" ]] && builds="$(cat "$root/builds.json")"

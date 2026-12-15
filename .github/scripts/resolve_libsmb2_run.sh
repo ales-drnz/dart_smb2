@@ -5,7 +5,7 @@
 #
 # Finds the libsmb2-scripts Build that CI should bundle instead of the
 # pinned libsmb2 release, and prints its run id, or nothing when the pinned
-# release serves. ci.yml's libsmb2 job runs it once for every job.
+# release serves. ci.yml's Changes job runs it once for every job.
 #
 # The release CI needs is the pin, libsmb2-rN (_release in hook/build.dart):
 #   - published (on the repository the hook downloads from): nothing to do;

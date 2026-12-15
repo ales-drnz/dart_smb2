@@ -3,7 +3,7 @@
 # All rights reserved.
 # Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 #
-# The preflight of ci.yml's libsmb2 job: checks, before any test or build
+# The preflight of ci.yml's Changes job: checks, before any test or build
 # starts, that the libsmb2 the jobs will bundle can be had. Without it each
 # job that runs the build hook fails on its own, minutes in.
 #

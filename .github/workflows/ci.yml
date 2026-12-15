@@ -1,13 +1,11 @@
 name: CI
 
-# A commit that only touches Markdown, the images or the licence files
-# starts no run.
+# Every commit starts a run: the Changes job decides which jobs have
+# anything to check (.github/scripts/changes_gate.sh).
 on:
   push:
     branches: [main, 'release/**']
-    paths-ignore: ['**/*.md', 'imgs/**', LICENSE, NOTICE]
   pull_request:
-    paths-ignore: ['**/*.md', 'imgs/**', LICENSE, NOTICE]
   workflow_dispatch:
     inputs:
       libsmb2_scripts_run:
@@ -21,9 +19,11 @@ concurrency:
 
 permissions:
   contents: read
+  # The Changes job looks for green runs of a commit and of its parent.
+  actions: read
 
 # The jobs that bundle libsmb2 take the release pinned in hook/build.dart,
-# libsmb2-rN. While it is not published, the libsmb2 job finds the
+# libsmb2-rN. While it is not published, the Changes job finds the
 # libsmb2-scripts Build that made it, once for every job: the latest
 # successful run of build.yml started by a push to a release/ branch whose
 # scripts/shared/_versions.sh builds rN (.github/scripts/
@@ -36,7 +36,7 @@ permissions:
 # Reading the Builds and their artifacts needs the secret
 # LIBSMB2_SCRIPTS_TOKEN: a fine-grained token with Actions read access on
 # ales-drnz/libsmb2-scripts only, renewed before the expiry date chosen
-# when it was made. The libsmb2 job checks the token, the run and the
+# when it was made. The Changes job checks the token, the run and the
 # pinned release before anything else starts (.github/scripts/preflight.sh).
 #
 # To force a Build, the input libsmb2_scripts_run of a run started by hand
@@ -46,18 +46,41 @@ permissions:
 # days.
 
 jobs:
-  # The libsmb2-scripts Build the jobs bundle, if the pinned release is not
-  # published: found once here, for every job, and checked before anything
-  # else starts.
-  libsmb2:
-    name: libsmb2
+  # Decides whether the heavy jobs (Integration, Device, Build and the
+  # builds of the forks) have anything to check. They are skipped, not left
+  # out, so their checks still report: for a change to the docs alone (any
+  # Markdown file, imgs, doc, tool/diagrams, LICENSE, NOTICE) on top of a
+  # commit that passed, and for a commit that already passed on another
+  # branch (the same commit pushed to main and to a release branch runs
+  # them once). Analyze, Bindings and Test always run: they are quick, and
+  # test/libsmb2_release_test.dart reads the README. The rules
+  # live in .github/scripts/changes_gate.sh.
+  #
+  # Then the libsmb2-scripts Build the jobs bundle, if the pinned release is
+  # not published: found once here, for every job, and checked before
+  # anything else starts.
+  changes:
+    name: Changes
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
+      code: ${{ steps.diff.outputs.code }}
       # The libsmb2-scripts run the jobs bundle, empty for the pinned release.
       run: ${{ steps.resolve.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: .github/scripts/changes_gate.sh
       # The scripts below, against a fake gh (test/ci).
       - name: CI script tests
         run: for t in test/ci/*_test.sh; do bash "$t"; done
@@ -118,7 +141,7 @@ jobs:
   # the function names tool/bindings_drift.dart checks.
   bindings:
     name: Bindings
-    needs: libsmb2
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -138,7 +161,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libclang-dev
       - uses: ./.github/actions/libsmb2-from-run
         with:
-          run-id: ${{ needs.libsmb2.outputs.run }}
+          run-id: ${{ needs.changes.outputs.run }}
           token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
           pubspecs: pubspec.yaml
       - run: dart pub get
@@ -150,7 +173,7 @@ jobs:
 
   test:
     name: Test (${{ matrix.os }}, Dart ${{ matrix.sdk }})
-    needs: libsmb2
+    needs: changes
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -172,7 +195,7 @@ jobs:
           sdk: ${{ matrix.sdk }}
       - uses: ./.github/actions/libsmb2-from-run
         with:
-          run-id: ${{ needs.libsmb2.outputs.run }}
+          run-id: ${{ needs.changes.outputs.run }}
           token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
           pubspecs: pubspec.yaml
       - name: Keep core dumps
@@ -201,7 +224,8 @@ jobs:
   # The suites under test/integration against a real Samba in Docker.
   integration:
     name: Integration (Samba)
-    needs: libsmb2
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -209,7 +233,7 @@ jobs:
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
       - uses: ./.github/actions/libsmb2-from-run
         with:
-          run-id: ${{ needs.libsmb2.outputs.run }}
+          run-id: ${{ needs.changes.outputs.run }}
           token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
           pubspecs: pubspec.yaml
       - name: Start Samba and seed the share
@@ -234,7 +258,8 @@ jobs:
   # so they and the iOS simulator run the offline group.
   device:
     name: Device ${{ matrix.name }}
-    needs: libsmb2
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -272,7 +297,7 @@ jobs:
           cache: true
       - uses: ./.github/actions/libsmb2-from-run
         with:
-          run-id: ${{ needs.libsmb2.outputs.run }}
+          run-id: ${{ needs.changes.outputs.run }}
           token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
           # The package's own too: the Samba bootstrap runs from its root.
           pubspecs: pubspec.yaml test_app/pubspec.yaml
@@ -340,7 +365,8 @@ jobs:
   # under the package's own name.
   build:
     name: Build ${{ matrix.name }}
-    needs: libsmb2
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -424,7 +450,7 @@ jobs:
           rm -rf test
       - uses: ./.github/actions/libsmb2-from-run
         with:
-          run-id: ${{ needs.libsmb2.outputs.run }}
+          run-id: ${{ needs.changes.outputs.run }}
           token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
           pubspecs: ${{ runner.temp }}/app/pubspec.yaml
       - name: Build
@@ -439,7 +465,8 @@ jobs:
   # library there in CI.
   build-tvos:
     name: Build tvOS (${{ matrix.target }})
-    needs: libsmb2
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
@@ -486,7 +513,7 @@ jobs:
           rm -rf test
       - uses: ./.github/actions/libsmb2-from-run
         with:
-          run-id: ${{ needs.libsmb2.outputs.run }}
+          run-id: ${{ needs.changes.outputs.run }}
           token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
           pubspecs: ${{ runner.temp }}/app/pubspec.yaml
       - name: The simulator's slice
@@ -513,7 +540,8 @@ jobs:
 
   build-tizen:
     name: Build Tizen (${{ matrix.arch }})
-    needs: libsmb2
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     strategy:
@@ -586,7 +614,7 @@ jobs:
           rm -rf test
       - uses: ./.github/actions/libsmb2-from-run
         with:
-          run-id: ${{ needs.libsmb2.outputs.run }}
+          run-id: ${{ needs.changes.outputs.run }}
           token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
           pubspecs: ${{ runner.temp }}/app/pubspec.yaml
       - name: The emulator's library

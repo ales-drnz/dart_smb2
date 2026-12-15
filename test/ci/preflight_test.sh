@@ -26,7 +26,7 @@ release() {
     > "$FAKE_GH/release/libsmb2-r99.json"
 }
 
-# Runs the preflight as the libsmb2 job does and prints its exit status.
+# Runs the preflight as the Changes job does and prints its exit status.
 preflight() { # run, token, fork
   local status=0
   LIBSMB2_SCRIPTS_RUN="$1" LIBSMB2_SCRIPTS_TOKEN="$2" FORK="$3" GH_TOKEN=workflow-token \

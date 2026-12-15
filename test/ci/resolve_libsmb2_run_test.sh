@@ -40,7 +40,7 @@ builds() {
   echo "[${runs[*]}]" > "$FAKE_GH/builds.json"
 }
 
-# Runs the resolver as the libsmb2 job does: prints its exit status, keeps
+# Runs the resolver as the Changes job does: prints its exit status, keeps
 # what it printed on stdout in $FAKE_GH/out and the rest in $FAKE_GH/log.
 # Extra environment comes from the arguments (NAME=value).
 run() {

@@ -16,8 +16,23 @@ failures=0
 new_gh() {
   FAKE_GH="$(mktemp -d -p "$scratch")"
   export FAKE_GH
-  mkdir -p "$FAKE_GH/run" "$FAKE_GH/release" "$FAKE_GH/versions"
+  mkdir -p "$FAKE_GH/runs" "$FAKE_GH/run" "$FAKE_GH/release" "$FAKE_GH/versions"
   : > "$FAKE_GH/calls"
+}
+
+# The ci.yml runs of commit $1, each given as id:event:conclusion
+# (conclusion null for a run still going).
+runs_of() {
+  local sha="$1" spec id event conclusion runs=()
+  shift
+  for spec in "$@"; do
+    IFS=: read -r id event conclusion <<<"$spec"
+    [[ "$conclusion" == null ]] || conclusion="\"$conclusion\""
+    runs+=("{\"id\":$id,\"event\":\"$event\",\"conclusion\":$conclusion}")
+  done
+  local IFS=,
+  echo "{\"total_count\":${#runs[@]},\"workflow_runs\":[${runs[*]}]}" \
+    > "$FAKE_GH/runs/$sha.json"
 }
 
 expect_eq() { # name, expected, actual
