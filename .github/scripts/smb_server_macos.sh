@@ -36,7 +36,7 @@ smbclient="$prefix/bin/smbclient"
 # The RPC services behind a share listing (srvsvc). Started on demand they
 # took 4 s on a cold runner, past what smbd waited for the pipe, and the
 # first listing failed with NT_STATUS_PIPE_DISCONNECTED (CI 49547132229).
-dcerpcd="$(find "$prefix/" -name samba-dcerpcd -type f -perm -u+x 2>/dev/null | head -1)"
+dcerpcd="$(find "$prefix" -name samba-dcerpcd -type f -perm -u+x 2>/dev/null | head -1)"
 on_demand=yes
 [[ -z "$dcerpcd" ]] || on_demand=no
 "$smbd" --version
