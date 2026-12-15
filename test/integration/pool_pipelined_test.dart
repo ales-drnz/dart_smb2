@@ -22,18 +22,6 @@ import '_fixture.dart';
 /// The single worker of [pool].
 Worker worker(Smb2Pool pool) => poolWorkers(pool).single;
 
-/// Waits until [condition] holds, for up to [limit].
-Future<void> eventually(
-  FutureOr<bool> Function() condition, {
-  Duration limit = const Duration(seconds: 15),
-}) async {
-  final watch = Stopwatch()..start();
-  while (!await condition()) {
-    if (watch.elapsed > limit) fail('not within $limit');
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-  }
-}
-
 void main() {
   final scratch = Scratch('pipelined');
   const big = 12 * 1024 * 1024 + 4321;
@@ -273,12 +261,11 @@ void main() {
         pool.statvfs(''),
         pool.echo(),
       ];
-      // Held on the way, then cut: everything is in flight when it drops.
-      await Future<void>.delayed(const Duration(milliseconds: 1));
-      proxy.freeze();
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      expect(await worker(pool).inFlight(), greaterThan(0));
-      proxy.drop();
+      // Held on the way, then cut: requests are in flight when it drops.
+      await eventually(() async => await worker(pool).inFlight() > 0);
+      proxy
+        ..freeze()
+        ..drop();
       final outcomes = await Future.wait([
         for (final c in calls)
           c.then<Object?>((v) => v, onError: (Object e) => e),
@@ -313,7 +300,7 @@ void main() {
           pool.readFromHandle(h, offset: i * 3000000, length: 3000000)
             ..ignore(),
       ];
-      await Future<void>.delayed(const Duration(milliseconds: 2));
+      await eventually(() async => await worker(pool).inFlight() > 0);
       await pool.disconnect();
       for (final r in reads) {
         await r.then<void>((_) {}, onError: (Object _) {});

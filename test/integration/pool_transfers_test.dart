@@ -345,7 +345,7 @@ void main() {
         );
         expect(n, data.length);
         expect(sameBytes(await File(out).readAsBytes(), data), isTrue);
-        await _eventually(() => outstanding(pool, allocated, freed) == 0);
+        await eventually(() => outstanding(pool, allocated, freed) == 0);
       } finally {
         await pool.disconnect();
       }
@@ -517,13 +517,4 @@ void main() {
       }
     });
   });
-}
-
-/// Waits until [condition] holds, for up to 15 seconds.
-Future<void> _eventually(bool Function() condition) async {
-  final watch = Stopwatch()..start();
-  while (!condition()) {
-    if (watch.elapsed > const Duration(seconds: 15)) fail('not within 15 s');
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-  }
 }

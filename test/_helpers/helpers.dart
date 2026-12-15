@@ -5,6 +5,7 @@
 /// Matchers and data shared by the unit and the integration suites.
 library;
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
@@ -33,4 +34,19 @@ bool sameBytes(List<int> a, List<int> b) {
     if (a[i] != b[i]) return false;
   }
   return true;
+}
+
+/// Waits until [condition] holds, checking every [poll], and fails the test
+/// after [limit]: the wait for a state, where a fixed delay would be too
+/// short on a slow runner or too long on a fast one.
+Future<void> eventually(
+  FutureOr<bool> Function() condition, {
+  Duration limit = const Duration(seconds: 15),
+  Duration poll = const Duration(milliseconds: 20),
+}) async {
+  final watch = Stopwatch()..start();
+  while (!await condition()) {
+    if (watch.elapsed > limit) fail('not within $limit');
+    await Future<void>.delayed(poll);
+  }
 }

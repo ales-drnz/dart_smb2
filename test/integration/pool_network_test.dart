@@ -24,19 +24,6 @@ import '_fixture.dart';
 /// A write request's native buffer of [n] bytes, as the pool makes one.
 int nativeBuffer(int n) => malloc<Uint8>(n).address;
 
-/// Waits until [condition] holds, for up to [limit].
-Future<void> eventually(
-  bool Function() condition, {
-  Duration limit = const Duration(seconds: 15),
-  Duration poll = const Duration(milliseconds: 50),
-}) async {
-  final watch = Stopwatch()..start();
-  while (!condition()) {
-    if (watch.elapsed > limit) fail('not within $limit');
-    await Future<void>.delayed(poll);
-  }
-}
-
 void main() {
   final scratch = Scratch('network');
   late TcpProxy proxy;
@@ -195,7 +182,8 @@ void main() {
         await eventually(() => poolWorkers(pool).single.isDead);
         final token = Smb2CancelToken();
         final second = pool.stat(seedFile, cancelToken: token);
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        // Until it waits for the reconnect.
+        await pumpEventQueue();
         final watch = Stopwatch()..start();
         token.cancel();
         await expectLater(second, throwsType(Smb2ErrorType.cancelled));
@@ -380,12 +368,14 @@ void main() {
         host: proxy.host,
         timeout: const Duration(seconds: 10),
       );
+      final spawns = Worker.debugSpawns;
       proxy
         ..mode = ProxyMode.blackhole
         ..drop();
       final call = pool.stat(seedFile)..ignore();
       await eventually(() => poolWorkers(pool).single.isDead);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      // The reconnect has started, into the black hole.
+      await eventually(() => Worker.debugSpawns > spawns);
       final watch = Stopwatch()..start();
       await pool.disconnect();
       expect(watch.elapsed, lessThan(const Duration(seconds: 3)));
