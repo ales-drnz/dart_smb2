@@ -34,6 +34,16 @@
 - `Smb2ErrorType.fromErrno` reads the errno of `ohos` as Linux's and that of `tvos` as Apple's, as their C libraries define them.
 - The bundled libsmb2 is `libsmb2-r18`, and a libsmb2 of your own, set through `hooks.user_defines`, must be a build of libsmb2-scripts at that release.
 
+### CI
+**Added**
+- A changes gate skips the device runs and the app builds when only the docs changed, or the same commit already passed on another branch.
+- CI compares the API with the latest version on pub.dev, and a break fails the run unless this version's entry states it as **Breaking**.
+- CI measures the line coverage of `lib` by the unit and packaging suites on Linux, and fails under a floor that only rises.
+- `test_app/` runs its server group on macOS and the iOS simulator against Samba from Homebrew, and on Windows against the system's SMB server.
+
+**Changed**
+- The tests are split into `test/unit` and `test/packaging`, beside `test/integration`, `test/hostile` and the CI script tests in `test/ci`.
+
 ## [0.5.3] - 14-12-2026
 
 ### libsmb2-r17
