@@ -3,11 +3,16 @@
 # All rights reserved.
 # Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 #
-# The line coverage of lib in an lcov file of
-# `dart test --coverage-path=coverage/lcov.info test/unit test/packaging`,
-# the generated bindings (lib/src/ffi/libsmb2.g.dart) left out. Prints the
+# The line coverage of lib in the lcov files of `dart test --coverage-path=`
+# runs, the generated bindings (lib/src/ffi/libsmb2.g.dart) left out: a
+# line counts once, and as covered when any run covered it. Prints the
 # total, then each directory of lib/src. Fails when the total is under the
-# floor of tool/coverage_floor.txt: it may rise, by hand, never fall.
+# floor: it may rise, by hand, never fall.
+#
+# Without INTEGRATION the lcov is that of test/unit and test/packaging, and
+# the floor is tool/coverage_floor.txt. With INTEGRATION=1 the lcovs also
+# hold the integration suites, sync and pipelined, and the floor is
+# tool/coverage_floor_integration.txt.
 #
 # An lcov holds only the files the VM loaded, so every file of lib is
 # accounted for: one missing from the lcov must be in
@@ -18,26 +23,34 @@
 # compiled them: the lines of code of each (comments, directives,
 # annotations and lone brackets left out) times the share of such lines the
 # lcov counts in the files it holds. A listed file the lcov holds fails
-# too, so the list stays true.
+# too, so the list stays true. With INTEGRATION=1 the "integration" files
+# are the other way round: one the lcovs do not hold fails.
 #
-#   .github/scripts/coverage.sh [coverage/lcov.info]
+#   .github/scripts/coverage.sh [coverage/lcov.info ...]
 #
 # Reads from the environment, for the tests:
 #   LIB_ROOT    the directory that holds lib/, the repository by default
 #   UNMEASURED  the list, tool/coverage_unmeasured.txt by default
-#   FLOOR_FILE  the floor, tool/coverage_floor.txt by default
+#   FLOOR_FILE  the floor, by default the one INTEGRATION picks above
 set -euo pipefail
-lcov="${1:-coverage/lcov.info}"
+(($#)) || set -- coverage/lcov.info
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 root="${LIB_ROOT:-$repo}"
+integration="${INTEGRATION:-0}"
 unmeasured="${UNMEASURED:-$repo/tool/coverage_unmeasured.txt}"
-floor_file="${FLOOR_FILE:-$repo/tool/coverage_floor.txt}"
-if [[ ! -f "$lcov" ]]; then
-  echo "coverage: no $lcov" >&2
-  # With a floor, no measure is no pass.
-  [[ -f "$floor_file" ]] && exit 1
-  exit 0
+if [[ "$integration" == 1 ]]; then
+  floor_file="${FLOOR_FILE:-$repo/tool/coverage_floor_integration.txt}"
+else
+  floor_file="${FLOOR_FILE:-$repo/tool/coverage_floor.txt}"
 fi
+for lcov in "$@"; do
+  if [[ ! -f "$lcov" ]]; then
+    echo "coverage: no $lcov" >&2
+    # With a floor, no measure is no pass.
+    [[ -f "$floor_file" ]] && exit 1
+    exit 0
+  fi
+done
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -53,7 +66,7 @@ else
 fi
 
 status=0
-awk -v root="$root" -v total_file="$work/total" '
+awk -v root="$root" -v total_file="$work/total" -v integration="$integration" '
   # The lines of code of a file: what is left without blank lines,
   # comments, directives, annotations and lines of closing brackets alone.
   function code_lines(path,    line, n) {
@@ -93,10 +106,18 @@ awk -v root="$root" -v total_file="$work/total" '
     dir = dir_of(file)
     next
   }
+  # A line once, however many runs count it; covered when one covers it.
   keep && /^DA:/ {
     split(substr($0, 4), da, ",")
-    found[dir]++; total_found++
-    if (da[2] > 0) { hit[dir]++; total_hit++ }
+    line = file SUBSEP da[1]
+    if (!(line in covered)) {
+      covered[line] = 0
+      found[dir]++; total_found++
+    }
+    if (da[2] > 0 && !covered[line]) {
+      covered[line] = 1
+      hit[dir]++; total_hit++
+    }
   }
   END {
     if (total_found == 0) { print "coverage: no lines of lib"; exit bad }
@@ -104,10 +125,13 @@ awk -v root="$root" -v total_file="$work/total" '
       file = order[i]
       if (file in measured) {
         measured_code += code_lines(root "/" file)
-        if (file in listed) {
+        if (file in listed && !(integration == 1 && listed[file] == "integration")) {
           printf "::error title=Coverage::%s is listed as %s in coverage_unmeasured.txt, and the lcov holds it: take it off the list\n", file, listed[file]
           bad = 1
         }
+      } else if (integration == 1 && listed[file] == "integration") {
+        printf "::error title=Coverage::%s is listed as integration, and the integration lcovs do not hold it\n", file
+        bad = 1
       } else if (!(file in listed)) {
         printf "::error title=Coverage::%s is in no test the VM runs: the lcov does not hold it, and coverage_unmeasured.txt does not list it\n", file
         bad = 1
@@ -122,7 +146,7 @@ awk -v root="$root" -v total_file="$work/total" '
     share = measured_code ? total_found / measured_code : 1
     for (i = 1; i <= files; i++) {
       file = order[i]
-      if (listed[file] != "integration" || file in measured) continue
+      if (integration == 1 || listed[file] != "integration" || file in measured) continue
       lines = int(code_lines(root "/" file) * share + 0.5)
       extra[++extras] = sprintf("  %s: about %d lines", file, lines)
       extra_lines += lines
@@ -142,12 +166,12 @@ awk -v root="$root" -v total_file="$work/total" '
     }
     exit bad
   }
-' "$work/files" "$work/list" "$lcov" || status=$?
+' "$work/files" "$work/list" "$@" || status=$?
 
 total="$(cat "$work/total" 2>/dev/null || true)"
 if [[ -f "$floor_file" ]]; then
   if [[ -z "$total" ]]; then
-    echo "::error title=Coverage::no line of lib in $lcov"
+    echo "::error title=Coverage::no line of lib in $*"
     exit 1
   fi
   floor="$(tr -d '[:space:]' < "$floor_file")"

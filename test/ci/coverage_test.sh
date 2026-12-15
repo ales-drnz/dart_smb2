@@ -83,6 +83,38 @@ printf '%s\n' 'integration lib/src/pool/hooks.dart' 'skip lib/dart_smb2.dart' > 
 run
 expect_eq "a kind that is neither integration nor none fails" 1 "$code"
 
+# Two runs: the second covers the line the first missed, and counts the
+# other again; each line counts once.
+lcov2="$scratch/lcov2.info"
+cat > "$lcov2" <<LCOV
+SF:/other/checkout/lib/src/a/measured.dart
+DA:4,1
+DA:7,2
+end_of_record
+LCOV
+printf '%s\n' 'integration lib/src/pool/hooks.dart' 'none lib/dart_smb2.dart' > "$list"
+code=0
+out="$(LIB_ROOT="$tree" UNMEASURED="$list" FLOOR_FILE="$floor" bash "$script" "$lcov" "$lcov2" 2>&1)" || code=$?
+expect_eq "two lcovs pass" 0 "$code"
+expect_eq "a line covered by either run counts once" yes "$(has 'lib: 50.0% (2 of 4 lines)')"
+
+# With the integration suites, the integration files must be measured.
+lcov3="$scratch/lcov3.info"
+cat > "$lcov3" <<LCOV
+SF:/checkout/lib/src/pool/hooks.dart
+DA:4,1
+DA:5,0
+end_of_record
+LCOV
+code=0
+out="$(INTEGRATION=1 LIB_ROOT="$tree" UNMEASURED="$list" FLOOR_FILE="$floor" bash "$script" "$lcov" "$lcov3" 2>&1)" || code=$?
+expect_eq "with the integration lcov an integration file may be measured" 0 "$code"
+expect_eq "and counts as measured" yes "$(has 'lib: 50.0% (2 of 4 lines)')"
+code=0
+out="$(INTEGRATION=1 LIB_ROOT="$tree" UNMEASURED="$list" FLOOR_FILE="$floor" bash "$script" "$lcov" 2>&1)" || code=$?
+expect_eq "with INTEGRATION=1 an integration file not measured fails" 1 "$code"
+expect_eq "it is named" yes "$(has 'lib/src/pool/hooks.dart is listed as integration, and the integration lcovs do not hold it')"
+
 rm "$lcov"
 run
 expect_eq "no lcov with a floor fails" 1 "$code"

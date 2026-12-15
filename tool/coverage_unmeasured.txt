@@ -5,7 +5,9 @@
 # what the number leaves out.
 #
 #   integration  loaded by the integration suites alone, which need a
-#                server: counted in the total as lines not covered
+#                server: counted in the total as lines not covered; in
+#                the Coverage with integration job (INTEGRATION=1) the
+#                integration lcovs must hold it
 #   none         no line the VM can cover: exports and typedefs. Counted
 #                as no line.
 
