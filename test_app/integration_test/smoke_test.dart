@@ -161,7 +161,10 @@ void main() {
         streamed += chunk.length;
       }
       expect(streamed, _seedSize);
+      // On macOS this is Caches/<bundle id> in the app's container, which
+      // nothing has made yet on a fresh runner.
       final tmp = await getTemporaryDirectory();
+      await tmp.create(recursive: true);
       final target = '${tmp.path}/dart_smb2_seed_copy.bin';
       expect(await pool.downloadToFile(_seed, target), _seedSize);
       expect(File(target).lengthSync(), _seedSize);
