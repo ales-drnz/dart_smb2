@@ -6,6 +6,10 @@ on:
   push:
     branches: [main, 'release/**']
   pull_request:
+  # Weekly, every job on main, for what changes without a commit here: the
+  # runners, Samba, the latest Flutter stable of the canary.
+  schedule:
+    - cron: '23 4 * * 1'
   workflow_dispatch:
     inputs:
       libsmb2_scripts_run:
@@ -14,7 +18,9 @@ on:
         default: ''
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # The weekly run has a group of its own: a push to main does not cancel
+  # it, nor it a push.
+  group: ci-${{ github.event_name == 'schedule' && 'weekly-' || '' }}${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -52,13 +58,14 @@ env:
 # days.
 
 jobs:
-  # Decides whether the heavy jobs (Integration, Device, Build and the
-  # builds of the forks) have anything to check. They are skipped, not left
-  # out, so their checks still report: for a change to the docs alone (any
-  # Markdown file, imgs, doc, tool/diagrams, LICENSE, NOTICE) on top of a
-  # commit that passed, and for a commit that already passed on another
-  # branch (the same commit pushed to main and to a release branch runs
-  # them once). Analyze, Bindings and Test always run: they are quick, and
+  # Decides whether the heavy jobs (Integration, Hostile server, Coverage
+  # with integration, Device, Build and the builds of the forks) have
+  # anything to check. They are skipped, not left out, so their checks
+  # still report: for a change to the docs alone (any Markdown file, imgs,
+  # doc, tool/diagrams, LICENSE, NOTICE) on top of a commit that passed,
+  # and for a commit that already passed on another branch (the same
+  # commit pushed to main and to a release branch runs them once).
+  # Analyze, Bindings and Test always run: they are quick, and
   # test/packaging/libsmb2_release_test.dart reads the README. The rules
   # live in .github/scripts/changes_gate.sh.
   #
@@ -289,6 +296,48 @@ jobs:
       - name: Samba logs
         if: failure()
         run: docker logs dart-smb2-test
+
+  # test/hostile against libsmb2-scripts' fake SMB2 server
+  # (verify/hostile/hostile_server.py), at the commit that built the
+  # libsmb2 the job bundles: the run's, or the pinned release's tag.
+  hostile:
+    name: Hostile server
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - uses: ./.github/actions/libsmb2-from-run
+        with:
+          run-id: ${{ needs.changes.outputs.run }}
+          token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
+          pubspecs: pubspec.yaml
+      - name: The libsmb2-scripts commit
+        id: scripts
+        env:
+          GH_TOKEN: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
+          RUN_ID: ${{ needs.changes.outputs.run }}
+        run: |
+          if [[ -n "$RUN_ID" && -n "$GH_TOKEN" ]]; then
+            ref="$(gh api "repos/ales-drnz/libsmb2-scripts/actions/runs/$RUN_ID" --jq .head_sha)"
+          else
+            ref="$(sed -n "s/^const _release = '\(libsmb2-r[0-9]*\)';$/\1/p" hook/build.dart)"
+          fi
+          [[ -n "$ref" ]] || { echo "::error::no libsmb2-scripts ref"; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ales-drnz/libsmb2-scripts
+          ref: ${{ steps.scripts.outputs.ref }}
+          path: libsmb2-scripts
+          sparse-checkout: verify/hostile
+          persist-credentials: false
+      - name: dart test -P hostile
+        env:
+          DART_SMB2_HOSTILE_DIR: ${{ github.workspace }}/libsmb2-scripts/verify/hostile
+        run: dart test -P hostile test/hostile
 
   # The line coverage of lib by the unit and the integration suites
   # together, sync and pipelined, against the floor of
