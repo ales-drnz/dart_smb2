@@ -357,24 +357,13 @@ jobs:
       - run: flutter analyze
         if: matrix.name == 'Linux'
         working-directory: test_app
-      # Gradle's downloads before the emulator, retried: Maven Central has
-      # answered 429 to the runners (CI 49425620737, 49519630631), and a
-      # failed build inside the emulator step is not retried. The test's own
-      # build then finds them in Gradle's cache.
+      # Gradle's downloads before the emulator, retried when one failed
+      # (see the script): a failed build inside the emulator step is not
+      # retried, and the test's own build then finds them in Gradle's cache.
       - name: Build the debug APK (Gradle downloads, retried)
         if: matrix.name == 'Android'
         working-directory: test_app
-        shell: bash
-        run: |
-          log="$RUNNER_TEMP/gradle-build.log"
-          for n in 1 2 3; do
-            flutter build apk --debug 2>&1 | tee "$log" && exit 0
-            # Only a download that failed is worth another attempt.
-            grep -qE 'Could not (GET|HEAD|resolve)|status code (429|5[0-9][0-9])|Read timed out' "$log" || exit 1
-            echo "::warning::Gradle could not download (attempt $n); retrying in 60s."
-            sleep 60
-          done
-          exit 1
+        run: ../.github/scripts/retry_downloads.sh flutter build apk --debug
       - name: Integration tests (Android emulator)
         if: matrix.name == 'Android'
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -511,10 +500,14 @@ jobs:
           run-id: ${{ needs.changes.outputs.run }}
           token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
           pubspecs: ${{ runner.temp }}/app/pubspec.yaml
+      # Retried when a download failed: Gradle's plugins on Android (see the
+      # script).
       - name: Build
         shell: bash
         working-directory: ${{ runner.temp }}/app
-        run: ${{ matrix.command }}
+        env:
+          COMMAND: ${{ matrix.command }}
+        run: '"$GITHUB_WORKSPACE/.github/scripts/retry_downloads.sh" bash -eo pipefail -c "$COMMAND"'
 
   # The forks of Flutter that run the hook with a target of their own: an
   # app built with each must carry libsmb2 of the right platform and arch.
