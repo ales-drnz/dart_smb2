@@ -22,6 +22,9 @@
 **Added**
 - Tizen 6.0 TVs through flutter-tizen; the x64 build for the TV emulator needs the user define `tizen: true`.
 
+**Changed**
+- A 32-bit arm Linux build now bundles the Tizen library, and a tool for another Linux there sets `tizen: false` to stop as before.
+
 ### tvOS
 **Added**
 - Apple TV through flutter-tvos on Flutter 3.50 or later, once `flutter config --enable-dart-data-assets` lets it run build hooks.

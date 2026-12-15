@@ -11,6 +11,14 @@ The hook bundles `libsmb2-r18`. A libsmb2 of your own that
 fails with an `Smb2Exception` of type `notSupported` that names the
 release it found.
 
+## 32-bit arm Linux
+
+A build for 32-bit arm Linux now bundles the Tizen library, since
+flutter-tizen builds for linux too; with 0.5.3 it stopped with an
+`UnsupportedError`. A command-line tool for a Linux other than Tizen, such
+as Raspberry Pi OS on 32 bits, sets the user define `tizen: false` to get
+that error again, as no libsmb2 is built for it.
+
 ## fromErrno on tvOS
 
 `Smb2ErrorType.fromErrno(errno, os: 'tvos')` reads the errno as Apple's,
