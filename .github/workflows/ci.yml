@@ -357,6 +357,20 @@ jobs:
       - run: flutter analyze
         if: matrix.name == 'Linux'
         working-directory: test_app
+      # Gradle's downloads before the emulator, retried: Maven Central has
+      # answered 429 to the runners (CI 49425620737, 49519630631), and a
+      # failed build inside the emulator step is not retried. The test's own
+      # build then finds them in Gradle's cache.
+      - name: Build the debug APK (Gradle downloads, retried)
+        if: matrix.name == 'Android'
+        working-directory: test_app
+        run: |
+          for n in 1 2 3; do
+            flutter build apk --debug && exit 0
+            echo "::warning::Gradle build failed (attempt $n); retrying in 60s."
+            sleep 60
+          done
+          exit 1
       - name: Integration tests (Android emulator)
         if: matrix.name == 'Android'
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
