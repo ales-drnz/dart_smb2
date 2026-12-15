@@ -1,4 +1,4 @@
-## [0.6.0] - unreleased
+## [0.6.0] - 15-12-2026
 
 ### libsmb2-r18
 **HarmonyOS**
