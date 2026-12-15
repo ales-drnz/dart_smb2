@@ -33,12 +33,6 @@ smbd="$prefix/sbin/samba-dot-org-smbd"
 [[ -x "$smbd" ]] || smbd="$prefix/sbin/smbd"
 pdbedit="$prefix/bin/pdbedit"
 smbclient="$prefix/bin/smbclient"
-# The RPC services behind a share listing (srvsvc). Started on demand they
-# took 4 s on a cold runner, past what smbd waited for the pipe, and the
-# first listing failed with NT_STATUS_PIPE_DISCONNECTED (CI 49547132229).
-dcerpcd="$(find "$prefix" -name samba-dcerpcd -type f -perm -u+x 2>/dev/null | head -1)"
-on_demand=yes
-[[ -z "$dcerpcd" ]] || on_demand=no
 "$smbd" --version
 
 conf="$root/smb.conf"
@@ -70,7 +64,11 @@ cat > "$conf" <<CONF
   printing = bsd
   printcap name = /dev/null
   disable spoolss = yes
-  rpc start on demand helpers = $on_demand
+  # smbd starts the RPC services behind a share listing (srvsvc) when one
+  # is first needed. Started up front with samba-dcerpcd they failed a test
+  # on macOS and iOS (CI 49558708265); on demand the first listing took 4 s
+  # on a cold runner (CI 49547132229), which the wait below allows for.
+  rpc start on demand helpers = yes
 
 [public]
   path = $root/share
@@ -87,12 +85,6 @@ head -c 1048576 /dev/zero > "$root/share/dart_smb2_seed.bin"
 sudo chown -R "$user" "$root/share" "$root/logs"
 
 printf '%s\n%s\n' "$pass" "$pass" | sudo "$pdbedit" -s "$conf" -a -u "$user" -t
-if [[ -n "$dcerpcd" ]]; then
-  # Up for good, with every RPC service started, before smbd needs one.
-  sudo "$dcerpcd" -D --libexec-rpcds -s "$conf"
-else
-  echo "::warning::no samba-dcerpcd under $prefix: RPC services start on demand."
-fi
 sudo "$smbd" -D -s "$conf"
 
 # Up when the port takes connections.
