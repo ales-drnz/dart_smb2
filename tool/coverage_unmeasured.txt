@@ -1,0 +1,15 @@
+# The files of lib that an lcov of `dart test --coverage-path=... test/unit
+# test/packaging` does not hold, read by .github/scripts/coverage.sh. A
+# file of lib missing from the lcov and from this list fails the coverage
+# step, and so does a listed file the lcov holds: the list says exactly
+# what the number leaves out.
+#
+#   integration  loaded by the integration suites alone, which need a
+#                server: counted in the total as lines not covered
+#   none         no line the VM can cover: exports and typedefs. Counted
+#                as no line.
+
+integration lib/src/pool/test_hooks.dart
+
+none lib/dart_smb2.dart
+none lib/src/ffi/async_calls.dart

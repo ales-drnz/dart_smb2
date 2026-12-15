@@ -208,11 +208,33 @@ jobs:
         run: |
           mkdir -p /tmp/cores
           sudo sysctl -w kernel.core_pattern=/tmp/cores/core.%p
+      # On Linux x64 with the current stable, the line coverage of lib by
+      # test/unit and test/packaging alone: the other suites skip without
+      # their server, and would only add the files they load.
       - name: dart test
         shell: bash
+        env:
+          COVERAGE: ${{ matrix.os == 'ubuntu-24.04' && matrix.sdk == 'stable' }}
         run: |
           ulimit -c unlimited 2>/dev/null || true
-          dart test
+          if [[ "$COVERAGE" == true ]]; then
+            dart test --coverage-path=coverage/lcov.info test/unit test/packaging
+          else
+            dart test
+          fi
+      # The number goes to the summary and the lcov file to an artifact; the
+      # step fails under the floor of tool/coverage_floor.txt.
+      - name: Coverage
+        if: (success() || failure()) && matrix.os == 'ubuntu-24.04' && matrix.sdk == 'stable'
+        run: |
+          set -o pipefail
+          .github/scripts/coverage.sh coverage/lcov.info | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: (success() || failure()) && matrix.os == 'ubuntu-24.04' && matrix.sdk == 'stable'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-linux
+          path: coverage/lcov.info
+          if-no-files-found: ignore
       - name: Native backtraces of crashed test processes
         if: failure() && runner.os == 'Linux'
         run: |
