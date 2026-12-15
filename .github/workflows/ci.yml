@@ -135,6 +135,11 @@ jobs:
       - name: Doc dry run
         if: matrix.sdk == 'stable'
         run: dart doc --dry-run
+      # A break of the API against the latest version on pub.dev needs a
+      # **Breaking** part in the CHANGELOG entry of this version.
+      - name: API against pub.dev
+        if: matrix.sdk == 'stable'
+        run: .github/scripts/api_diff.sh
 
   # The generated bindings match libsmb2's patched headers at the commit
   # the pinned release was built from: types and struct layouts, not only
