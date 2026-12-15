@@ -108,6 +108,15 @@ done
   sudo cat "$root"/logs/* 2>/dev/null || true
   exit 1
 }
+# Kept warm for the rest of the job: started on demand, samba-dcerpcd
+# exits once idle, and a cold start again took longer than smbd waits for
+# the pipe, so a listing a quarter of an hour on failed with
+# NT_STATUS_PIPE_DISCONNECTED (CI 49593148839, iOS). The runner ends the
+# loop with the job.
+nohup bash -c "while sleep 5; do
+  '$smbclient' -L 127.0.0.1 -p $port -U '$user%$pass' -m SMB3 >/dev/null 2>&1
+done" >/dev/null 2>&1 &
+disown
 echo "smbd listens on 127.0.0.1:$port, share public, user $user"
 
 {
