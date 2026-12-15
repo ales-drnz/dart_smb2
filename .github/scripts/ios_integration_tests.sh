@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Runs test_app/integration_test on the iOS simulator $1, with a watchdog.
+# Runs test_app/integration_test on the iOS simulator $1, with a watchdog;
+# the arguments after it go to flutter test (the --dart-define flags of
+# the server group).
 #
 # flutter test sometimes misses the app's VM service URL on an iOS
 # simulator and then waits forever after the build
@@ -15,13 +17,14 @@
 set -uo pipefail
 
 udid=$1
+shift
 grace=${GRACE:-180}
 app=com.alesdrnz.dartSmb2TestApp
 
 attempt() {
   local log pid built=""
   log=$(mktemp)
-  (flutter test integration_test -d "$udid" 2>&1 | tee "$log") &
+  (flutter test integration_test -d "$udid" "$@" 2>&1 | tee "$log") &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if [ -z "$built" ] && grep -q "Xcode build done" "$log"; then built=$(date +%s); fi
@@ -48,7 +51,7 @@ attempt() {
 
 for n in 1 2 3; do
   echo "::group::Integration tests, attempt $n"
-  attempt
+  attempt "$@"
   status=$?
   echo "::endgroup::"
   [ "$status" -ne 2 ] && exit "$status"

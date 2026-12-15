@@ -279,10 +279,13 @@ jobs:
 
   # test_app/integration_test on every platform, as an app runs it: the
   # library the hook bundles loads on the device and the pool drives it.
-  # Android and Linux also run the server group, against the Samba
-  # container (from the Android emulator, the host's loopback is
-  # 10.0.2.2); the macOS and Windows runners cannot run Linux containers,
-  # so they and the iOS simulator run the offline group.
+  # Every platform also runs the server group against a real server.
+  # Android and Linux use the Samba container (from the Android emulator,
+  # the host's loopback is 10.0.2.2). The macOS and Windows runners cannot
+  # run Linux containers: macOS and the iOS simulator, which shares the
+  # host's network, use Samba from Homebrew on 127.0.0.1:4445
+  # (.github/scripts/smb_server_macos.sh), and Windows the system's own SMB
+  # server with a local user (.github/scripts/smb_server_windows.ps1).
   device:
     name: Device ${{ matrix.name }}
     needs: changes
@@ -333,6 +336,13 @@ jobs:
         run: |
           dart pub get
           dart run test/integration/bootstrap.dart
+      - name: Start Samba from Homebrew and seed the share
+        if: runner.os == 'macOS'
+        run: .github/scripts/smb_server_macos.sh
+      - name: Start the Windows SMB server and seed the share
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .github/scripts/smb_server_windows.ps1
       - name: Install Linux build dependencies
         if: matrix.name == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ninja-build libgtk-3-dev xvfb
@@ -363,7 +373,7 @@ jobs:
       - name: Integration tests (macOS)
         if: matrix.name == 'macOS'
         working-directory: test_app
-        run: flutter test integration_test -d macos
+        run: flutter test integration_test -d macos $SMB2_DEFINES
       - name: Integration tests (iOS simulator)
         if: matrix.name == 'iOS'
         working-directory: test_app
@@ -375,7 +385,7 @@ jobs:
           echo "UDID=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
-          bash ../.github/scripts/ios_integration_tests.sh "$udid"
+          bash ../.github/scripts/ios_integration_tests.sh "$udid" $SMB2_DEFINES
       - name: Simulator log
         if: failure() && matrix.name == 'iOS'
         run: xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'process == "Runner"' | tail -200
@@ -383,10 +393,13 @@ jobs:
         if: matrix.name == 'Windows'
         working-directory: test_app
         shell: bash
-        run: flutter test integration_test -d windows
+        run: flutter test integration_test -d windows $SMB2_DEFINES
       - name: Samba logs
         if: failure() && matrix.server
         run: docker logs dart-smb2-test
+      - name: Samba logs (Homebrew)
+        if: failure() && runner.os == 'macOS'
+        run: sudo tail -n 200 "$SMB2_LOGS"/* || true
 
   # A throwaway Flutter app on each platform: the hook must bundle libsmb2
   # under the package's own name.

@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Copyright © 2026 & onwards, Alessandro Di Ronza <ales.drnz@gmail.com>.
+# All rights reserved.
+# Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
+#
+# A real SMB server on a macOS runner for test_app's server group: Samba
+# from Homebrew (the runners cannot run the Linux container), on
+# 127.0.0.1:4445 so it never meets macOS's own smbd on 445. The share
+# "public" holds the 1 MiB seed of test/integration/bootstrap.dart, and the
+# runner's own user signs in, with a password of the share's own. The iOS
+# simulator shares the host's network, so it reaches the same address.
+#
+# Writes to $GITHUB_ENV:
+#   SMB2_DEFINES  the --dart-define flags of the server group
+#   SMB2_LOGS     the directory of Samba's logs
+#
+# Needs sudo: smbd switches to the user it serves.
+#
+#   .github/scripts/smb_server_macos.sh
+set -euo pipefail
+
+port=4445
+pass=testpass
+user="$(id -un)"
+root="${RUNNER_TEMP:?}/samba"
+mkdir -p "$root"/{share,private,lock,state,cache,run,ncalrpc,logs}
+chmod 700 "$root/private"
+
+brew list samba >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install samba
+prefix="$(brew --prefix samba)"
+# Homebrew renames smbd, which macOS has a binary of its own by.
+smbd="$prefix/sbin/samba-dot-org-smbd"
+[[ -x "$smbd" ]] || smbd="$prefix/sbin/smbd"
+pdbedit="$prefix/bin/pdbedit"
+"$smbd" --version
+
+conf="$root/smb.conf"
+cat > "$conf" <<CONF
+[global]
+  server role = standalone server
+  smb ports = $port
+  interfaces = 127.0.0.1
+  bind interfaces only = yes
+  server min protocol = SMB2_02
+  map to guest = never
+  passdb backend = tdbsam:$root/private/passdb.tdb
+  private dir = $root/private
+  lock directory = $root/lock
+  state directory = $root/state
+  cache directory = $root/cache
+  pid directory = $root/run
+  ncalrpc dir = $root/ncalrpc
+  log file = $root/logs/log.%m
+  log level = 1
+  load printers = no
+  printing = bsd
+  printcap name = /dev/null
+  disable spoolss = yes
+
+[public]
+  path = $root/share
+  valid users = $user
+  read only = no
+  browseable = yes
+  create mask = 0664
+  directory mask = 0775
+  vfs objects =
+CONF
+
+# The seed: 1 MiB of zeros, as the bootstrap writes it.
+head -c 1048576 /dev/zero > "$root/share/dart_smb2_seed.bin"
+sudo chown -R "$user" "$root/share" "$root/logs"
+
+printf '%s\n%s\n' "$pass" "$pass" | sudo "$pdbedit" -s "$conf" -a -u "$user" -t
+sudo "$smbd" -D -s "$conf"
+
+# Up when it lists its shares on the port.
+for _ in $(seq 30); do
+  if nc -z 127.0.0.1 "$port" 2>/dev/null; then break; fi
+  sleep 1
+done
+nc -z 127.0.0.1 "$port" || {
+  echo "::error::smbd is not listening on 127.0.0.1:$port"
+  sudo cat "$root"/logs/* 2>/dev/null || true
+  exit 1
+}
+echo "smbd listens on 127.0.0.1:$port, share public, user $user"
+
+{
+  echo "SMB2_DEFINES=--dart-define=SMB2_TEST_HOST=127.0.0.1:$port --dart-define=SMB2_TEST_SHARE=public --dart-define=SMB2_TEST_USER=$user --dart-define=SMB2_TEST_PASS=$pass"
+  echo "SMB2_LOGS=$root/logs"
+} >> "${GITHUB_ENV:?}"
