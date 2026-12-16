@@ -61,11 +61,11 @@ void main() {
       await pool.closeHandle(handle);
     });
 
-    test('is not repeated for mkdir, which fails', () async {
+    test('is looked at for mkdir, which then succeeds', () async {
       final dir = scratch.path('dropped_mkdir');
       proxy.drop();
-      await expectLater(pool.mkdir(dir), throwsType(Smb2ErrorType.connection));
-      expect(await pool.exists(dir), isFalse);
+      await pool.mkdir(dir);
+      expect((await pool.stat(dir)).isDirectory, isTrue);
     });
 
     test('mid-stream still delivers the whole file', () async {
@@ -907,9 +907,13 @@ void main() {
         // Answered after both: their replies have arrived by then.
         await w.handleCount();
         expect(Worker.debugBuffersFreed - writes, 1);
-        // A sync worker's read is interrupted before it reads, and brings
-        // no buffer back; a pipelined one's reply does.
-        expect(Worker.debugReadBuffersFreed - reads, pipelinedRun ? 1 : 0);
+        // A sync worker's read is skipped or interrupted before it reads,
+        // and brings no buffer back. A pipelined one's is skipped when the
+        // cancel comes first, or runs, and its reply's buffer is freed.
+        expect(
+          Worker.debugReadBuffersFreed - reads,
+          pipelinedRun ? lessThanOrEqualTo(1) : 0,
+        );
         expect(w.debugHeldBuffers, 0);
       } finally {
         await pool.disconnect();

@@ -8,6 +8,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
@@ -47,21 +48,14 @@ void main() {
       });
     }
 
-    test(
-      'mkdir is not repeated: it fails and the worker is replaced',
-      () async {
-        final before = poolWorkers(pool).single;
-        await before.failNext(1);
-        final dir = scratch.path('not_repeated');
-        await expectLater(
-          pool.mkdir(dir),
-          throwsType(Smb2ErrorType.connection),
-        );
-        expect(identical(poolWorkers(pool).single, before), isFalse);
-        expect(await pool.exists(dir), isFalse);
-      },
-    );
-
+    test('mkdir that failed before it was sent is repeated', () async {
+      final before = poolWorkers(pool).single;
+      await before.failNext(1);
+      final dir = scratch.path('mkdir_repeated');
+      await pool.mkdir(dir);
+      expect(identical(poolWorkers(pool).single, before), isFalse);
+      expect((await pool.stat(dir)).isDirectory, isTrue);
+    });
     test('parallel failures on one worker reconnect it once', () async {
       final alive = Worker.debugAlive;
       final before = poolWorkers(pool).single;
@@ -73,6 +67,93 @@ void main() {
       expect(identical(poolWorkers(pool).single, after), isTrue);
       // One replacement, no orphan workers.
       expect(Worker.debugAlive, alive);
+    });
+  });
+
+  group('verified outcome', () {
+    // done: the server did it and the reply was lost; not sent: the
+    // connection failed first.
+    for (final lost in [true, false]) {
+      final how = lost ? 'done, reply lost' : 'not sent';
+
+      Future<void> arm() async {
+        final w = poolWorkers(pool).single;
+        if (lost) {
+          await w.loseReplyNext();
+        } else {
+          await w.failNext(1);
+        }
+      }
+
+      test('deleteFile ($how) succeeds once the file is gone', () async {
+        final path = scratch.path('vo_del_$lost');
+        await pool.writeFile(path, Uint8List(3));
+        await arm();
+        await pool.deleteFile(path);
+        expect(await pool.exists(path), isFalse);
+      });
+
+      test('mkdir and rmdir ($how) succeed', () async {
+        final dir = scratch.path('vo_dir_$lost');
+        await arm();
+        await pool.mkdir(dir);
+        expect((await pool.stat(dir)).isDirectory, isTrue);
+        await arm();
+        await pool.rmdir(dir);
+        expect(await pool.exists(dir), isFalse);
+      });
+
+      test('rename ($how) succeeds once the file moved', () async {
+        final from = scratch.path('vo_from_$lost');
+        final to = scratch.path('vo_to_$lost');
+        await pool.writeFile(from, Uint8List(5));
+        await arm();
+        await pool.rename(from, to);
+        expect(await pool.exists(from), isFalse);
+        expect((await pool.stat(to)).size, 5);
+      });
+
+      test('rename with overwrite ($how) replaces the file', () async {
+        final from = scratch.path('vo_ofrom_$lost');
+        final to = scratch.path('vo_oto_$lost');
+        await pool.writeFile(from, Uint8List(7));
+        await pool.writeFile(to, Uint8List(2));
+        await arm();
+        await pool.rename(from, to, overwrite: true);
+        expect(await pool.exists(from), isFalse);
+        expect((await pool.stat(to)).size, 7);
+      });
+
+      test('the last rename of uploadFile ($how) keeps the file', () async {
+        final path = scratch.path('vo_upload_$lost');
+        final data = pattern(300 * 1024 + 1, 4);
+        final local = await Directory.systemTemp.createTemp('dart_smb2_vo');
+        try {
+          final source = File('${local.path}/src.bin');
+          await source.writeAsBytes(data);
+          await arm();
+          // Written to a temporary file, renamed over the path at the end:
+          // the only path change of the upload.
+          expect(await pool.uploadFile(source.path, path), data.length);
+        } finally {
+          await local.delete(recursive: true);
+        }
+        expect(sameBytes(await pool.readFile(path), data), isTrue);
+        final names = (await pool.listDirectory(scratch.dir))
+            .map((e) => e.name)
+            .where((n) => n.startsWith('vo_upload_$lost.part-'));
+        expect(names, isEmpty);
+      });
+    }
+
+    test('a rename that only changes the case is not guessed', () async {
+      final from = scratch.path('vo_case');
+      await pool.writeFile(from, Uint8List(1));
+      await poolWorkers(pool).single.failNext(1);
+      await expectLater(
+        pool.rename(from, scratch.path('VO_CASE')),
+        throwsType(Smb2ErrorType.connection),
+      );
     });
   });
 

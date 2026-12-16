@@ -56,7 +56,7 @@ await pool.rmdir('Backup/2026');
 
 `rmdir` fails with `notEmpty` while the directory has entries and with `notADirectory` on a file. `deleteFile` fails with `isADirectory` on a directory, or a link to one, which `rmdir` removes. Set times after the file's write handles are closed: the server refreshes the modified time on write and close.
 
-After a dropped connection, `mkdir`, `rmdir`, `deleteFile`, `rename`, `link` and `symlink` are not repeated. See [Errors and cancellation](https://pub.dev/documentation/dart_smb2/latest/topics/Errors%20and%20cancellation-topic.html).
+After a dropped connection, `mkdir`, `rmdir`, `deleteFile` and `rename` succeed or are sent again once the pool has looked at the share, while `link` and `symlink` are not repeated. See [Errors and cancellation](https://pub.dev/documentation/dart_smb2/latest/topics/Errors%20and%20cancellation-topic.html).
 
 ### Renaming over an existing file
 

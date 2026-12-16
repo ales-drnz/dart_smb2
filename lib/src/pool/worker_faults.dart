@@ -22,6 +22,7 @@ final class _Faults {
   bool _emptyReadNext = false;
   bool _shortReadNext = false;
   bool _refuseCopy = false;
+  bool _loseReply = false;
 
   /// The next sub-reads of a pipelined worker that ask for half their
   /// bytes.
@@ -51,6 +52,8 @@ final class _Faults {
         return debugFileCompounds;
       case InjectInFlight():
         return server.async?.pipeline.pending ?? 0;
+      case InjectLoseReply():
+        _loseReply = true;
       case InjectBusy(:final milliseconds):
         sleep(Duration(milliseconds: milliseconds));
       case InjectSkipped():
@@ -90,6 +93,17 @@ final class _Faults {
   bool emptyRead() {
     if (!_emptyReadNext) return false;
     _emptyReadNext = false;
+    return true;
+  }
+
+  /// Whether the reply of [r], done already, is lost to a connection
+  /// failure instead of sent.
+  bool loseReply(Request<Object?> r) {
+    if (!_loseReply ||
+        r is! Rename && r is! DeleteFile && r is! Mkdir && r is! Rmdir) {
+      return false;
+    }
+    _loseReply = false;
     return true;
   }
 

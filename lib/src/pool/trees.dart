@@ -7,7 +7,11 @@ part of 'pool.dart';
 
 /// The calls of [Smb2Pool] that work on a whole tree.
 mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
-  /// Creates the directory [path]. Not repeated after a network failure.
+  /// Creates the directory [path].
+  ///
+  /// After a network failure the pool reconnects and looks: the call
+  /// succeeds when a directory is at [path], and is repeated once when
+  /// nothing is.
   ///
   /// With [recursive], also creates the directories above it that are
   /// missing, like `mkdir -p`: a directory that exists already is not an
@@ -20,10 +24,19 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     Smb2CancelToken? cancelToken,
   }) async {
     if (!recursive) {
-      return _run(
+      return _verified(
         Mkdir(path),
         path: path,
-        idempotent: false,
+        done: () async {
+          try {
+            return (await stat(path, cancelToken: cancelToken)).isDirectory
+                ? true
+                : null;
+          } on Smb2Exception catch (e) {
+            if (e.isNotFound) return false;
+            rethrow;
+          }
+        },
         cancelToken: cancelToken,
       );
     }
@@ -61,8 +74,11 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     }
   }
 
-  /// Removes the empty directory [path]. Not repeated after a network
-  /// failure.
+  /// Removes the empty directory [path].
+  ///
+  /// After a network failure the pool reconnects and looks: the call
+  /// succeeds when [path] is gone, and is repeated once when it is still
+  /// there.
   ///
   /// With [recursive], removes everything below it first, like `rm -r`:
   /// files, links (not what they point at) and directories, deepest first,
@@ -88,10 +104,10 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     Smb2CancelToken? cancelToken,
   }) async {
     if (!recursive) {
-      return _run(
+      return _verified(
         Rmdir(path),
         path: path,
-        idempotent: false,
+        done: () async => _absent(path, cancelToken),
         cancelToken: cancelToken,
       );
     }

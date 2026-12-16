@@ -568,6 +568,14 @@ final class InjectRefuseCopy extends Request<void> implements Injection {
   const InjectRefuseCopy();
 }
 
+/// Test only: the next change of a path (a rename, a delete, a mkdir or an
+/// rmdir) is done, and its reply lost to a connection failure, as when the
+/// connection drops between the two.
+final class InjectLoseReply extends Request<void> implements Injection {
+  /// Arms it.
+  const InjectLoseReply();
+}
+
 /// Test only: keeps the worker busy for [milliseconds], as a long call
 /// would.
 final class InjectBusy extends Request<void> implements Injection {

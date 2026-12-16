@@ -51,6 +51,10 @@ extension WorkerFaults on Worker {
   /// How many whole-file calls the worker has made in one request.
   Future<int> fileCompounds() => call(const InjectFileCompounds());
 
+  /// The next rename, delete, mkdir or rmdir is done and its reply lost to
+  /// a connection failure.
+  Future<void> loseReplyNext() => call(const InjectLoseReply());
+
   /// Keeps the worker busy for [milliseconds], without waiting for it.
   void busy(int milliseconds) => post(InjectBusy(milliseconds));
 

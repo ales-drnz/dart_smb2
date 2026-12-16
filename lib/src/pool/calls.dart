@@ -49,17 +49,26 @@ mixin _PoolCalls on _PoolCore {
       _run<void>(const Echo(), cancelToken: cancelToken);
 
   /// Deletes the file [path]; a directory, or a link to one, fails with
-  /// [Smb2ErrorType.isADirectory] (remove it with [Smb2Pool.rmdir]). Not repeated
-  /// after a network failure.
-  Future<void> deleteFile(String path, {Smb2CancelToken? cancelToken}) => _run(
-    DeleteFile(path),
-    path: path,
-    idempotent: false,
-    cancelToken: cancelToken,
-  );
+  /// [Smb2ErrorType.isADirectory] (remove it with [Smb2Pool.rmdir]).
+  ///
+  /// After a network failure the pool reconnects and looks: the call
+  /// succeeds when [path] is gone, and is repeated once when it is still
+  /// there.
+  Future<void> deleteFile(String path, {Smb2CancelToken? cancelToken}) =>
+      _verified(
+        DeleteFile(path),
+        path: path,
+        done: () async => _absent(path, cancelToken),
+        cancelToken: cancelToken,
+      );
 
-  /// Renames or moves [oldPath] to [newPath]. Not repeated after a network
-  /// failure.
+  /// Renames or moves [oldPath] to [newPath].
+  ///
+  /// After a network failure the pool reconnects and looks: the call
+  /// succeeds when [oldPath] is gone and [newPath] is there, and is
+  /// repeated once when [oldPath] is there and [newPath] is not (or, with
+  /// [overwrite], when both are). Otherwise, and for a rename that only
+  /// changes the case of a name, the failure reaches the caller.
   ///
   /// When [newPath] exists the rename fails with
   /// [Smb2ErrorType.alreadyExists], unless [overwrite] is set: then a file
@@ -71,12 +80,63 @@ mixin _PoolCalls on _PoolCore {
     String newPath, {
     bool overwrite = false,
     Smb2CancelToken? cancelToken,
-  }) => _run(
+  }) => _verified(
     Rename(oldPath, newPath, overwrite: overwrite),
     path: oldPath,
-    idempotent: false,
+    done: () async {
+      if (_pathKey(oldPath) == _pathKey(newPath)) return null;
+      final oldThere = await exists(oldPath, cancelToken: cancelToken);
+      final newThere = await exists(newPath, cancelToken: cancelToken);
+      if (!oldThere && newThere) return true;
+      if (oldThere && (!newThere || overwrite)) return false;
+      return null;
+    },
     cancelToken: cancelToken,
   );
+
+  /// Runs [request], which changes the share and is not repeated blindly:
+  /// after a network failure, once the slot has reconnected, [done] looks
+  /// at the share. True: the server did it before the connection dropped,
+  /// and the call succeeds. False: it did not, and the request is sent
+  /// again, once. Null, or a look that fails: the failure reaches the
+  /// caller.
+  Future<void> _verified(
+    Request<void> request, {
+    required String path,
+    required Future<bool?> Function() done,
+    Smb2CancelToken? cancelToken,
+  }) async {
+    try {
+      await _run(
+        request,
+        path: path,
+        idempotent: false,
+        cancelToken: cancelToken,
+      );
+    } on Smb2Exception catch (e) {
+      if (!e.isNetworkFailure || _closed) rethrow;
+      final bool? outcome;
+      try {
+        outcome = await done();
+      } on Smb2Exception catch (look) {
+        if (look.isCancelled) rethrow;
+        throw e;
+      }
+      if (outcome == null) rethrow;
+      if (outcome) return;
+      await _run(
+        request,
+        path: path,
+        idempotent: false,
+        cancelToken: cancelToken,
+      );
+    }
+  }
+
+  /// Whether nothing is at [path]: true when it is missing, false when
+  /// something is there.
+  Future<bool> _absent(String path, Smb2CancelToken? cancelToken) async =>
+      !await exists(path, cancelToken: cancelToken);
 
   /// Creates [newPath] as a hard link to the file [existingPath]; see
   /// [Smb2Client.link]. Not repeated after a network failure.

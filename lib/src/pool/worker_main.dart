@@ -171,6 +171,12 @@ final class _Server {
         final value = fd != null && c.id != 0 && _interruptible(r)
             ? interruptible(client, fd, c.id, () => _run(r, c.buffer))
             : _run(r, c.buffer);
+        if (faults.loseReply(r)) {
+          throw const Smb2Exception(
+            'Injected loss of the reply',
+            type: Smb2ErrorType.connection,
+          );
+        }
         if (c.id != 0) replies.send(Reply(c.id, value));
       }
     } on Smb2Exception catch (e) {

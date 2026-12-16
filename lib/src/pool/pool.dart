@@ -82,8 +82,11 @@ final class Smb2Pool extends _PoolCore
   /// the call once, when repeating cannot change the outcome: reads,
   /// listings, metadata, writes at an offset, whole-file writes, truncates
   /// and timestamps. [mkdir], [rmdir], [deleteFile] and [rename] are not
-  /// repeated — the server may have done them before the connection
-  /// dropped — and their failure reaches the caller.
+  /// repeated blindly, as the server may have done them before the
+  /// connection dropped: the pool looks at the share once reconnected, and
+  /// the call succeeds when the change is there, is sent again once when
+  /// it is not, and fails when that cannot be told. [link] and [symlink]
+  /// are not repeated, and their failure reaches the caller.
   ///
   /// When a reconnect fails, the slot's calls go to the other workers, and
   /// the slot tries again in the background, from 1 to 32 seconds apart,
