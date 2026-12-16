@@ -115,6 +115,10 @@ Future<void> watchMain(WatchInit init) async {
               password: p.password,
               domain: p.domain,
               timeout: timeout,
+              connectTimeout:
+                  p.connectTimeout != null && p.connectTimeout! < timeout
+                  ? p.connectTimeout
+                  : null,
               seal: p.seal,
               signing: p.signing,
               version: p.version,

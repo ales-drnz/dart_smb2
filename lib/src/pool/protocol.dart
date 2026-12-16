@@ -116,6 +116,16 @@ final class Echo extends Request<void> implements Interactive {
   const Echo();
 }
 
+/// An echo the pool sends to an idle worker, with a timeout of its own, to
+/// find a connection that died without closing before a call does.
+final class Probe extends Request<void> {
+  /// The echo's timeout in seconds, at most the worker's own timeout.
+  final int seconds;
+
+  /// A probe that gives up after [seconds].
+  const Probe(this.seconds);
+}
+
 /// Reads a whole file.
 final class ReadFile extends Request<Uint8List> {
   /// The file.
@@ -615,6 +625,13 @@ final class ConnectParams {
   /// Timeout of every request.
   final Duration timeout;
 
+  /// Timeout of the connection; null for [timeout].
+  final Duration? connectTimeout;
+
+  /// How long a worker stays idle before the pool checks its connection;
+  /// zero for never.
+  final Duration idleCheck;
+
   /// Whether to require SMB3 encryption.
   final bool seal;
 
@@ -636,6 +653,8 @@ final class ConnectParams {
     this.password,
     this.domain,
     required this.timeout,
+    this.connectTimeout,
+    this.idleCheck = Duration.zero,
     this.seal = false,
     this.signing = false,
     this.version = Smb2Version.any,

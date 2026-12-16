@@ -569,6 +569,20 @@ const int _firstRead = 1024 * 1024 - 64 * 1024;
 /// The largest read of a whole file: as far as it goes.
 const int _maxLength = 0x7FFFFFFFFFFFFFFF;
 
+/// Sends an echo that times out after [seconds], or the client's own
+/// timeout when shorter; the requests after it have the client's again.
+@internal
+void echoWithin(Smb2Client client, int seconds) {
+  client._ensureConnected();
+  final own = client._timeoutSeconds;
+  smb2_set_timeout(client._ctx, own > 0 && own < seconds ? own : seconds);
+  try {
+    client.echo();
+  } finally {
+    if (client._ctx != nullptr) smb2_set_timeout(client._ctx, own);
+  }
+}
+
 /// Runs [body] with [fd] able to interrupt the sync calls it makes: once
 /// [token] comes on [fd], the call in progress fails with a
 /// [Smb2ErrorType.cancelled] error and the connection stays up; its

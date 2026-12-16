@@ -48,6 +48,7 @@ void workerMain(Init init) {
         password: p.password,
         domain: p.domain,
         timeout: p.timeout,
+        connectTimeout: p.connectTimeout,
         seal: p.seal,
         signing: p.signing,
         version: p.version,
@@ -238,7 +239,7 @@ final class _Server {
     WriteFile() ||
     WriteRange() => _files(r, buffer),
     OpenCopy() || CopyChunks() => _copy(r),
-    Echo() || Close() || AbortRead() => _control(r),
+    Echo() || Probe() || Close() || AbortRead() => _control(r),
     final Injection i => faults.serve(i),
   };
 
@@ -455,6 +456,8 @@ final class _Server {
     switch (r) {
       case Echo():
         client.echo();
+      case Probe(:final seconds):
+        echoWithin(client, seconds);
       case Close():
         // A handle must not close under a read in flight.
         async?.drain();

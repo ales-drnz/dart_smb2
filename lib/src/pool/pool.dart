@@ -67,7 +67,16 @@ final class Smb2Pool extends _PoolCore
   ///
   /// [timeout] bounds every request a worker makes, the connection
   /// included; a request that runs out of it fails with
-  /// [Smb2ErrorType.timeout] and the worker reconnects.
+  /// [Smb2ErrorType.timeout] and the worker reconnects. [connectTimeout],
+  /// when given, bounds the connections instead, the reconnects included,
+  /// as in [Smb2Client.connect].
+  ///
+  /// A worker that has had nothing to do for [idleCheck] sends an echo
+  /// that gives up after 5 seconds (or [timeout], when
+  /// shorter); one that fails reconnects the worker before a call finds
+  /// its connection dead, and when one line drops the other idle workers
+  /// are checked at once. [Duration.zero] turns the periodic checks
+  /// off; the other lines are still checked when one drops.
   ///
   /// After a network failure the pool reconnects the worker and repeats
   /// the call once, when repeating cannot change the outcome: reads,
@@ -124,6 +133,8 @@ final class Smb2Pool extends _PoolCore
     int workers = 4,
     int interactiveWorkers = 0,
     Duration timeout = const Duration(seconds: 30),
+    Duration? connectTimeout,
+    Duration idleCheck = const Duration(seconds: 30),
     bool seal = false,
     bool signing = false,
     Smb2Version version = Smb2Version.any,
@@ -149,6 +160,8 @@ final class Smb2Pool extends _PoolCore
       password: password,
       domain: domain,
       timeout: timeout,
+      connectTimeout: connectTimeout,
+      idleCheck: idleCheck,
       seal: seal,
       signing: signing,
       version: version,
@@ -173,6 +186,7 @@ final class Smb2Pool extends _PoolCore
     for (final slot in pool._slots) {
       pool._watch(slot, slot.worker);
     }
+    pool._startIdleChecks();
     return pool;
   }
 
@@ -324,6 +338,8 @@ final class Smb2Pool extends _PoolCore
     }
     _refusalRetry?.cancel();
     _refusalRetry = null;
+    _idleChecks?.cancel();
+    _idleChecks = null;
     await Future.wait([for (final stop in _watches.toList()) stop()]);
     // Wait for the reconnects so nothing outlives this call.
     await Future.wait(_reconnects.toList());

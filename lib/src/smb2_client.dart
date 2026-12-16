@@ -224,6 +224,9 @@ final class Smb2Client implements Finalizable {
   /// Paths in later calls are relative to the share root; `''` is the root
   /// itself. [timeout] bounds every request, this one included; a request
   /// that runs out of it fails with [Smb2ErrorType.timeout].
+  /// [connectTimeout], when given, bounds the connection instead (the TCP
+  /// connect, the negotiation, the logon and the tree connect), so a host
+  /// that does not answer is given up sooner than a slow request.
   ///
   /// With a null [password], or without a [user] and with an empty password,
   /// the logon is anonymous and the user name is not sent: that is how a share
@@ -239,6 +242,7 @@ final class Smb2Client implements Finalizable {
     String? password,
     String? domain,
     Duration timeout = const Duration(seconds: 30),
+    Duration? connectTimeout,
     bool seal = false,
     bool signing = false,
     Smb2Version version = Smb2Version.any,
@@ -248,11 +252,14 @@ final class Smb2Client implements Finalizable {
       user: user,
       password: password,
       domain: domain,
-      timeout: timeout,
+      timeout: connectTimeout ?? timeout,
     );
     try {
       _protect(ctx, seal: seal, signing: signing, version: version);
       _connectContext(ctx, host: host, share: share, user: user);
+      // A request takes its deadline when it is made: the ones from now on
+      // get the timeout of the calls.
+      if (connectTimeout != null) smb2_set_timeout(ctx, _seconds(timeout));
     } catch (_) {
       smb2_destroy_context(ctx);
       rethrow;

@@ -60,6 +60,13 @@ final class Worker {
   /// exited.
   final List<NativeChunk> _orphans = [];
   int _nextId = 1;
+
+  /// Since the last request or reply.
+  final Stopwatch _quiet = Stopwatch()..start();
+
+  /// How long the worker has had nothing to do: zero while it has a
+  /// request.
+  Duration get idleFor => load == 0 ? _quiet.elapsed : Duration.zero;
   bool _dead = false;
   bool _exited = false;
   Completer<void>? _closing;
@@ -226,8 +233,9 @@ final class Worker {
     // The connect itself is bounded by params.timeout inside libsmb2; this
     // is a margin for an isolate that never answers at all. Without a
     // timeout the connect may take as long as it needs, and so may this.
-    final limit = params.timeout > Duration.zero
-        ? params.timeout + debugSpawnMargin
+    final connectTimeout = params.connectTimeout ?? params.timeout;
+    final limit = connectTimeout > Duration.zero
+        ? connectTimeout + debugSpawnMargin
         : null;
     // The abort is a token so the listener goes away with the spawn.
     final unregister =
@@ -350,6 +358,7 @@ final class Worker {
       return Future.error(_gone(path));
     }
     final id = _nextId++;
+    _quiet.reset();
     final pending = _Pending<T>(request, path, chunk);
     _pending[id] = pending;
     if (cancelToken != null) {
@@ -387,6 +396,7 @@ final class Worker {
   void _receive(Object? message) {
     switch (message) {
       case Reply(:final id, :final value):
+        _quiet.reset();
         final pending = _pending.remove(id);
         if (pending == null) {
           final abandoned = _abandoned.remove(id);
@@ -406,6 +416,7 @@ final class Worker {
           pending.complete(_unwrap(value));
         }
       case Failure(:final id):
+        _quiet.reset();
         final abandoned = _abandoned.remove(id);
         abandoned?.chunk?.release();
         if (abandoned != null && message.toException().isNetworkFailure) {

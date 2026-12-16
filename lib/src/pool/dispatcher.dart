@@ -34,6 +34,10 @@ abstract class _PoolCore {
   Smb2Exception? _refusal;
   Timer? _refusalRetry;
 
+  /// Checks the idle workers' connections, every half of
+  /// [ConnectParams.idleCheck]; null when it is off.
+  Timer? _idleChecks;
+
   /// Cancelled on [Smb2Pool.disconnect], to abort the spawns of reconnects.
   final Smb2CancelToken _closing = Smb2CancelToken();
   int _next = 0;
@@ -49,6 +53,45 @@ abstract class _PoolCore {
     worker.onLost = () {
       if (!_closed) _reconnect(slot, worker).ignore();
     };
+  }
+
+  /// Starts the checks of the idle workers' connections: one that has had
+  /// nothing to do for [ConnectParams.idleCheck] gets a [Probe], and a
+  /// network failure of it reconnects its slot, before a call finds the
+  /// connection dead.
+  void _startIdleChecks() {
+    final every = _params.idleCheck;
+    if (every <= Duration.zero) return;
+    _idleChecks = Timer.periodic(every ~/ 2, (_) {
+      for (final slot in _slots) {
+        if (slot.worker.idleFor >= every) _probe(slot);
+      }
+    });
+  }
+
+  /// Sends a [Probe] to [slot]'s worker, if it is live and has none on its
+  /// way, and reconnects the slot when it finds the connection dead.
+  void _probe(Slot slot) {
+    final worker = slot.worker;
+    if (_closed ||
+        slot.probing ||
+        slot.reconnecting != null ||
+        !worker.isUsable) {
+      return;
+    }
+    slot.probing = true;
+    worker
+        .call(const Probe(_probeSeconds))
+        .then<void>(
+          (_) {},
+          onError: (Object e) {
+            if (e is Smb2Exception && e.isNetworkFailure && !_closed) {
+              _reconnect(slot, worker).ignore();
+            }
+          },
+        )
+        .whenComplete(() => slot.probing = false)
+        .ignore();
   }
 
   /// Number of workers.
@@ -336,6 +379,13 @@ abstract class _PoolCore {
     slot.retry?.cancel();
     slot.retry = null;
     final future = slot.reconnecting = _replace(slot, failed);
+    // A line that drops may not drop alone (the server restarted, the
+    // network changed): the idle workers are checked at once.
+    if (slot.failures == 0) {
+      for (final other in _slots) {
+        if (!identical(other, slot) && other.worker.load == 0) _probe(other);
+      }
+    }
     final done = future.then<void>(
       (_) => slot.failures = 0,
       onError: (Object e) {
@@ -439,3 +489,7 @@ Future<T> _orCancel<T>(Future<T> future, Smb2CancelToken? token, String? path) {
 }
 
 T _valueOnly<T>(Slot _, T value) => value;
+
+/// How long the echo of a [Probe] waits for its reply: a connection that
+/// answers nothing in that time is dead for a call too.
+const int _probeSeconds = 5;

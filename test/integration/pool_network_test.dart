@@ -81,6 +81,93 @@ void main() {
     });
   });
 
+  group('connection checks', () {
+    test('connectTimeout gives up on a host that does not answer', () async {
+      proxy.mode = ProxyMode.blackhole;
+      final clock = Stopwatch()..start();
+      await expectLater(
+        Smb2Pool.connect(
+          host: proxy.host,
+          share: server.share,
+          user: server.user,
+          password: server.password,
+          workers: 1,
+          connectTimeout: const Duration(seconds: 2),
+        ),
+        throwsA(
+          isA<Smb2Exception>().having((e) => e.isNetworkFailure, 'net', true),
+        ),
+      );
+      // Not the 30 seconds of the calls' timeout.
+      expect(clock.elapsed, lessThan(const Duration(seconds: 10)));
+    });
+
+    test('connectTimeout leaves the calls their own timeout', () async {
+      final pool = await Smb2Pool.connect(
+        host: server.host,
+        share: server.share,
+        user: server.user,
+        password: server.password,
+        workers: 1,
+        connectTimeout: const Duration(seconds: 1),
+      );
+      try {
+        expect((await pool.stat(seedFile)).size, seedSize);
+        expect((await pool.readFile(seedFile)).length, seedSize);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('an idle worker whose line died reconnects before a call', () async {
+      final pool = await Smb2Pool.connect(
+        host: proxy.host,
+        share: server.share,
+        user: server.user,
+        password: server.password,
+        workers: 1,
+        timeout: const Duration(seconds: 2),
+        idleCheck: const Duration(seconds: 1),
+      );
+      try {
+        final spawns = Worker.debugSpawns;
+        // The line goes silent; new ones still pass.
+        proxy.freeze();
+        await eventually(() => Worker.debugSpawns > spawns);
+        await eventually(() => poolWorkers(pool).single.isUsable);
+        final clock = Stopwatch()..start();
+        expect((await pool.stat(seedFile)).size, seedSize);
+        // The call did not wait out a timeout on the dead line.
+        expect(clock.elapsed, lessThan(const Duration(seconds: 1)));
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('a line that drops has the idle others checked', () async {
+      final pool = await Smb2Pool.connect(
+        host: proxy.host,
+        share: server.share,
+        user: server.user,
+        password: server.password,
+        workers: 3,
+        timeout: const Duration(seconds: 2),
+        idleCheck: Duration.zero,
+      );
+      try {
+        final spawns = Worker.debugSpawns;
+        proxy.freeze();
+        // One call finds its line dead; the two idle workers are probed
+        // and reconnect too.
+        expect((await pool.stat(seedFile)).size, seedSize);
+        await eventually(() => Worker.debugSpawns >= spawns + 3);
+        await eventually(() => poolWorkers(pool).every((w) => w.isUsable));
+      } finally {
+        await pool.disconnect();
+      }
+    });
+  });
+
   group('a server that hangs', () {
     test('times out an open and a listing, without a crash', () async {
       // libsmb2 once freed the reply of an open twice when it timed out

@@ -36,6 +36,9 @@ final class Slot {
   /// Reconnects that failed in a row, for the retry's backoff.
   int failures = 0;
 
+  /// Whether a [Probe] is on its way to [worker].
+  bool probing = false;
+
   /// Whether the slot is one of the pool's interactive workers, which
   /// serve the [Interactive] requests while the others serve the rest.
   final bool interactive;
