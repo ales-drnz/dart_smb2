@@ -502,6 +502,10 @@ final class Worker {
         post(CloseHandle(id));
       case (final int id, int _) when request is OpenWithSize:
         post(CloseHandle(id));
+      case (final int id, final NativeBytes bytes, int _)
+          when request is OpenRead:
+        post(CloseHandle(id));
+        _dispose(null, bytes);
       case (final int source, final int target, int _) when request is OpenCopy:
         post(CloseHandle(source));
         post(CloseHandle(target));
@@ -522,6 +526,12 @@ Object? _unwrap(Object? value) => switch (value) {
   NativeBytes(:final address, :final length) => Pointer<Uint8>.fromAddress(
     address,
   ).asTypedList(length, finalizer: malloc.nativeFree),
+  // An [OpenRead]'s answer: the handle, the bytes and the size.
+  (final int id, final NativeBytes bytes, final int size) => (
+    id,
+    _unwrap(bytes)! as Uint8List,
+    size,
+  ),
   _ => value,
 };
 

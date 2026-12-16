@@ -180,16 +180,13 @@ mixin _PoolCalls on _PoolCore {
   );
 
   /// Opens [path] for reading on one worker. Read it with
-  /// [readFromHandle], then [closeHandle] — or use [Smb2Pool.withFile].
-  Future<Smb2PoolHandle> openFile(String path, {Smb2CancelToken? cancelToken}) {
-    return _dispatch<int, Smb2PoolHandle>(
-      Open(path),
-      (slot, id) =>
-          Smb2PoolHandleInternal.create(slot, id, path, writable: false),
-      path: path,
-      cancelToken: cancelToken,
-    );
-  }
+  /// [Smb2PoolHandle.read], then [Smb2PoolHandle.close] — or use
+  /// [Smb2Pool.withFile]. The handle knows the size of the file
+  /// ([Smb2PoolHandle.size]) from the reply to the open.
+  Future<Smb2PoolHandle> openFile(
+    String path, {
+    Smb2CancelToken? cancelToken,
+  }) async => (await openFileWithSize(path, cancelToken: cancelToken)).$1;
 
   /// Opens [path] for reading and returns its size with the handle.
   Future<(Smb2PoolHandle, int)> openFileWithSize(
@@ -199,8 +196,44 @@ mixin _PoolCalls on _PoolCore {
     return _dispatch<(int, int), (Smb2PoolHandle, int)>(
       OpenWithSize(path),
       (slot, opened) => (
-        Smb2PoolHandleInternal.create(slot, opened.$1, path, writable: false),
+        Smb2PoolHandleInternal.create(
+          _self,
+          slot,
+          opened.$1,
+          path,
+          writable: false,
+          size: opened.$2,
+        ),
         opened.$2,
+      ),
+      path: path,
+      cancelToken: cancelToken,
+    );
+  }
+
+  /// Opens [path] for reading with [length] bytes of it from [offset],
+  /// which the open brings when one request carries their first part, and
+  /// returns the handle, the bytes (fewer only when the file ends first)
+  /// and the size of the file.
+  Future<(Smb2PoolHandle, Uint8List, int)> _openRead(
+    String path,
+    int offset,
+    int length, {
+    Smb2CancelToken? cancelToken,
+  }) {
+    return _dispatch<(int, Uint8List, int), (Smb2PoolHandle, Uint8List, int)>(
+      OpenRead(path, offset, length),
+      (slot, opened) => (
+        Smb2PoolHandleInternal.create(
+          _self,
+          slot,
+          opened.$1,
+          path,
+          writable: false,
+          size: opened.$3,
+        ),
+        opened.$2,
+        opened.$3,
       ),
       path: path,
       cancelToken: cancelToken,
@@ -229,6 +262,7 @@ mixin _PoolCalls on _PoolCore {
     return _dispatch<int, Smb2PoolHandle>(
       OpenWrite(path, truncate: truncate, temporary: temporary),
       (slot, id) => Smb2PoolHandleInternal.create(
+        _self,
         slot,
         id,
         path,

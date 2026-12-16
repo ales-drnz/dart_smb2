@@ -8,7 +8,8 @@ part of 'worker_main.dart';
 
 /// The faults [server] simulates, each armed by its [Injection] request
 /// and spent by the call it hits. Consulted where a call is taken
-/// ([intercept]), where a handle read starts ([emptyRead], [readLength]),
+/// ([intercept]), where a handle read or the read of an open starts
+/// ([emptyRead], [readLength]),
 /// where a server-side copy is sent ([checkCopy]) and where a pipelined
 /// sub-read goes out ([subReadLength]); nothing is armed outside the
 /// tests.
@@ -88,7 +89,8 @@ final class _Faults {
     return true;
   }
 
-  /// The bytes the handle read starting now asks for, of [length].
+  /// The bytes the handle read starting now asks for, of [length]; or
+  /// those an open hands back, of the [length] it read.
   int readLength(int length) {
     if (!_shortReadNext || length <= 1) return length;
     _shortReadNext = false;

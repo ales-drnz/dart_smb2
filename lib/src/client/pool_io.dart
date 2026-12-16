@@ -209,49 +209,236 @@ bool _stoppedOn(Pointer<smb2_context> ctx, int rc) =>
 }) {
   client._ensureConnected();
   _checkRange(offset, length, path);
+  _lastStoppedOnLink = false;
   final ctx = client._ctx;
   final max = smb2_get_max_read_size(ctx);
   if (length == 0 || (max > 0 && length > max)) return null;
   final buf = allocateBytes(length, 'the read', path);
   try {
-    final (n, size) = using((arena) {
-      final out = arena<Uint64>();
-      final n = smb2_read_file(
-        ctx,
-        _path(path, arena),
-        offset,
-        buf,
-        length,
-        out,
-      );
-      return (n, out.value);
-    });
-    if (n == -_e2big || _stoppedOn(ctx, n)) {
+    final read = _readFileInto(client, path, buf, offset, length);
+    if (read == null) {
       malloc.free(buf);
       return null;
     }
-    if (n < 0) throw _error(ctx, 'Read failed', rc: n, path: path);
-    if (n > length) throw _overrun('Read', n, length, path);
-    debugFileCompounds++;
-    if (n == 0) {
-      malloc.free(buf);
-      return (0, 0, size);
-    }
-    // The list made of it counts only its bytes for the GC: a buffer far
-    // larger than what it holds (a first read of almost 1 MiB for a small
-    // file) moves
-    // into one of its size.
-    if (n <= length ~/ 2) {
-      final fit = malloc<Uint8>(n);
-      fit.asTypedList(n).setAll(0, buf.asTypedList(n));
-      malloc.free(buf);
-      return (fit.address, n, size);
-    }
-    return (buf.address, n, size);
+    final (n, size) = read;
+    // A first read of almost 1 MiB for a small file moves into a buffer of
+    // its size.
+    final (address, got) = _fitted(buf, n, length);
+    return (address, got, size);
   } catch (_) {
     malloc.free(buf);
     rethrow;
   }
+}
+
+/// Reads up to [length] bytes of [path] at [offset] into [buf] with one
+/// request (CREATE, READ and CLOSE in a compound), and returns the bytes
+/// read and the size of the file; null, having sent nothing or only a
+/// CREATE that stopped on a link, when the call has to go through a handle.
+(int, int)? _readFileInto(
+  Smb2Client client,
+  String path,
+  Pointer<Uint8> buf,
+  int offset,
+  int length,
+) {
+  final ctx = client._ctx;
+  final (n, size) = using((arena) {
+    final out = arena<Uint64>();
+    final n = smb2_read_file(ctx, _path(path, arena), offset, buf, length, out);
+    return (n, out.value);
+  });
+  _lastStoppedOnLink = _stoppedOn(ctx, n);
+  if (n == -_e2big || _lastStoppedOnLink) return null;
+  if (n < 0) throw _error(ctx, 'Read failed', rc: n, path: path);
+  if (n > length) throw _overrun('Read', n, length, path);
+  debugFileCompounds++;
+  return (n, size);
+}
+
+/// Opens [path] for reading and reads up to [length] bytes of it at
+/// [offset] into the native buffer at [address] with one request (CREATE
+/// and READ in a compound, the file left open), and returns the handle,
+/// the bytes read and the size of the file when it was opened. Returns
+/// null, having sent nothing or only a CREATE that stopped on a link, when
+/// the open has to go on its own: more than one read request carries, too
+/// few credits, or a link.
+@internal
+(Smb2Handle, int, int)? openReadInto(
+  Smb2Client client,
+  String path,
+  int address, {
+  int offset = 0,
+  required int length,
+}) {
+  client._ensureConnected();
+  _checkRange(offset, length, path);
+  final ctx = client._ctx;
+  final (n, fh, size) = using((arena) {
+    final fh = arena<Pointer<smb2fh>>();
+    final size = arena<Uint64>();
+    final n = smb2_open_read(
+      ctx,
+      _path(path, arena),
+      0,
+      offset,
+      Pointer<Uint8>.fromAddress(address),
+      length,
+      fh,
+      size,
+    );
+    return (n, fh.value, size.value);
+  });
+  _lastStoppedOnLink = _stoppedOn(ctx, n);
+  if (n == -_e2big || _lastStoppedOnLink) return null;
+  if (n < 0) throw _error(ctx, 'Open failed', rc: n, path: path);
+  final handle = Smb2Handle._(client, fh, path);
+  client._handles.add(handle);
+  if (n > length) {
+    client.closeHandle(handle);
+    throw _overrun('Read', n, length, path);
+  }
+  debugFileCompounds++;
+  return (handle, n, size);
+}
+
+/// Opens [path] for reading and reads up to [length] bytes of it from
+/// [offset] into a native buffer of its own, no further than the size of
+/// the file when it was opened, and returns the handle, left open, the
+/// buffer's address and the bytes read (0 and 0 for none), and that size.
+///
+/// With [compound], the open brings the first part, [_firstRead] at most,
+/// in the same request (CREATE and READ in a compound), and the rest is
+/// read through the handle; without it, or when one request cannot carry
+/// that part (or the path is a link), the open goes on its own.
+@internal
+(Smb2Handle, int, int, int) openReadNative(
+  Smb2Client client,
+  String path, {
+  int offset = 0,
+  required int length,
+  bool compound = true,
+}) {
+  if (compound && length > 0) {
+    final first = length < _firstRead ? length : _firstRead;
+    final head = allocateBytes(first, 'the read', path);
+    final (Smb2Handle, int, int)? opened;
+    try {
+      opened = openReadInto(
+        client,
+        path,
+        head.address,
+        offset: offset,
+        length: first,
+      );
+    } catch (_) {
+      malloc.free(head);
+      rethrow;
+    }
+    if (opened != null) {
+      final (handle, n, size) = opened;
+      try {
+        final want = _clamp(length, size - offset);
+        if (n < first || n >= want) {
+          final (address, got) = _fitted(head, n, first);
+          return (handle, address, got, size);
+        }
+        final Pointer<Uint8> all;
+        try {
+          all = allocateBytes(want, 'the read', path);
+        } catch (_) {
+          malloc.free(head);
+          rethrow;
+        }
+        all.asTypedList(n).setAll(0, head.asTypedList(n));
+        malloc.free(head);
+        try {
+          final rest = readNativeInto(
+            client,
+            handle,
+            (all + n).address,
+            offset: offset + n,
+            length: want - n,
+          );
+          return (handle, all.address, n + rest, size);
+        } catch (_) {
+          malloc.free(all);
+          rethrow;
+        }
+      } catch (_) {
+        client.closeHandle(handle);
+        rethrow;
+      }
+    }
+    malloc.free(head);
+  }
+  final (handle, size) = client.openFileWithSize(path);
+  try {
+    final (address, n) = client.readNative(
+      handle,
+      offset: offset,
+      length: _clamp(length, size - offset),
+    );
+    return (handle, address, n, size);
+  } catch (_) {
+    client.closeHandle(handle);
+    rethrow;
+  }
+}
+
+/// Reads up to [length] bytes of [path] from [offset] as [openReadNative]
+/// does, and closes the file: the buffer's address and the bytes read.
+@internal
+(int, int) readOpenedNative(
+  Smb2Client client,
+  String path, {
+  int offset = 0,
+  required int length,
+  bool compound = true,
+}) {
+  final (handle, address, n, _) = openReadNative(
+    client,
+    path,
+    offset: offset,
+    length: length,
+    compound: compound,
+  );
+  try {
+    client.closeHandle(handle);
+  } catch (_) {
+    if (address != 0) malloc.free(Pointer<Uint8>.fromAddress(address));
+    rethrow;
+  }
+  return (address, n);
+}
+
+/// [length], no more than the [left] bytes the file has from the offset
+/// on (none when it ends before).
+int _clamp(int length, int left) =>
+    left <= 0 ? 0 : (length < left ? length : left);
+
+/// Whether the last one-request call of this isolate stopped on a link:
+/// the open after it goes on its own, which follows the link, rather than
+/// in a compound that would stop on it again.
+@internal
+bool get lastCompoundStoppedOnLink => _lastStoppedOnLink;
+bool _lastStoppedOnLink = false;
+
+/// [n] bytes read into [buf], a buffer of [length] bytes: freed when
+/// empty, and moved into one of their size when they fill half of it or
+/// less, as the list made of them counts only their bytes for the GC.
+(int, int) _fitted(Pointer<Uint8> buf, int n, int length) {
+  if (n == 0) {
+    malloc.free(buf);
+    return (0, 0);
+  }
+  if (n <= length ~/ 2) {
+    final fit = malloc<Uint8>(n);
+    fit.asTypedList(n).setAll(0, buf.asTypedList(n));
+    malloc.free(buf);
+    return (fit.address, n);
+  }
+  return (buf.address, n);
 }
 
 /// Writes [length] bytes from the native buffer at [address] to [path] at
@@ -304,18 +491,21 @@ const int _firstRead = 1024 * 1024 - 64 * 1024;
 
 /// Reads the whole file at [path] into a native buffer of its own, and
 /// returns its address and length (0 and 0 for an empty file): in one
-/// request when it fits in [_firstRead], else that request's bytes and the
-/// rest through a handle, as far as the file goes then.
+/// request when it fits in [_firstRead]; else in two when the rest fits in
+/// one request too, the second one reading it at its offset; else the
+/// second request opens the file with the next part and the rest is read
+/// through that handle. As far as the file goes when the first request
+/// sees it.
 @internal
 (int, int) readFileNative(Smb2Client client, String path) {
   final once = readFileOnce(client, path, length: _firstRead);
   if (once == null) {
-    final (h, size) = client.openFileWithSize(path);
-    try {
-      return client.readNative(h, length: size);
-    } finally {
-      client.closeHandle(h);
-    }
+    return readOpenedNative(
+      client,
+      path,
+      length: _maxLength,
+      compound: !_lastStoppedOnLink,
+    );
   }
   final (address, n, size) = once;
   if (n < _firstRead || size <= n) return (address, n);
@@ -330,16 +520,43 @@ const int _firstRead = 1024 * 1024 - 64 * 1024;
   all.asTypedList(n).setAll(0, first.asTypedList(n));
   malloc.free(first);
   try {
-    final h = client.openFile(path);
+    final rest = size - n;
+    final more = _readFileInto(client, path, all + n, n, rest);
+    if (more != null) return (all.address, n + more.$1);
+    final chunk = rest < _firstRead ? rest : _firstRead;
+    final opened = openReadInto(
+      client,
+      path,
+      (all + n).address,
+      offset: n,
+      length: chunk,
+    );
+    if (opened == null) {
+      final h = client.openFile(path);
+      try {
+        final got = readNativeInto(
+          client,
+          h,
+          (all + n).address,
+          offset: n,
+          length: rest,
+        );
+        return (all.address, n + got);
+      } finally {
+        client.closeHandle(h);
+      }
+    }
+    final (h, m, _) = opened;
     try {
-      final rest = readNativeInto(
+      if (m < chunk) return (all.address, n + m);
+      final got = readNativeInto(
         client,
         h,
-        (all + n).address,
-        offset: n,
-        length: size - n,
+        (all + n + m).address,
+        offset: n + m,
+        length: rest - m,
       );
-      return (all.address, n + rest);
+      return (all.address, n + m + got);
     } finally {
       client.closeHandle(h);
     }
@@ -348,6 +565,9 @@ const int _firstRead = 1024 * 1024 - 64 * 1024;
     rethrow;
   }
 }
+
+/// The largest read of a whole file: as far as it goes.
+const int _maxLength = 0x7FFFFFFFFFFFFFFF;
 
 /// Runs [body] with [fd] able to interrupt the sync calls it makes: once
 /// [token] comes on [fd], the call in progress fails with a

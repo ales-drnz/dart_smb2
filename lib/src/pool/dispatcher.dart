@@ -10,6 +10,10 @@ part of 'pool.dart';
 abstract class _PoolCore {
   _PoolCore(this._slots, this._params);
 
+  /// The pool itself, which is the one class made of the core and its
+  /// mixins: what its handles call back.
+  Smb2Pool get _self => this as Smb2Pool;
+
   final List<Slot> _slots;
   final ConnectParams _params;
   final Set<Future<void>> _reconnects = {};

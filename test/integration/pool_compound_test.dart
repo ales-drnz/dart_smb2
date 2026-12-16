@@ -73,6 +73,46 @@ void main() {
       expect(await w.fileCompounds(), before + 4);
     });
 
+    test(
+      'a file the second request carries takes two, the open none',
+      () async {
+        final w = poolWorkers(pool).single;
+        final path = scratch.path('rf_two');
+        final data = pattern(5 * _mib + 7, 5);
+        await pool.writeFile(path, data);
+        final before = await w.fileCompounds();
+        expect(sameBytes(await pool.readFile(path), data), isTrue);
+        // Read at the offset where the first left off, CREATE + READ + CLOSE
+        // again: no open and close of a handle around the rest.
+        expect(await w.fileCompounds(), before + 2);
+        expect(await w.handleCount(), 0);
+      },
+    );
+
+    test('a larger file opens with its next part', () async {
+      final w = poolWorkers(pool).single;
+      final path = scratch.path('rf_big');
+      final data = pattern(20 * _mib + 3, 7);
+      await pool.writeFile(path, data);
+      final before = await w.fileCompounds();
+      expect(sameBytes(await pool.readFile(path), data), isTrue);
+      // The first part, then the open that brings the next one.
+      expect(await w.fileCompounds(), before + 2);
+      expect(await w.handleCount(), 0);
+    });
+
+    test('a stream opens with its first chunk', () async {
+      final w = poolWorkers(pool).single;
+      final path = scratch.path('rf_stream');
+      final data = pattern(3 * _mib + 5, 8);
+      await pool.writeFile(path, data);
+      final before = await w.fileCompounds();
+      final got = await pool.streamFile(path, chunkSize: 256 * 1024).toList();
+      expect(sameBytes([for (final c in got) ...c], data), isTrue);
+      expect(await w.fileCompounds(), before + 1);
+      expect(await w.handleCount(), 0);
+    });
+
     test('follows a symbolic link, which one request cannot', () async {
       final data = pattern(3000, 4);
       await pool.writeFile(scratch.path('rf_target'), data);
@@ -90,6 +130,16 @@ void main() {
           ),
           data.sublist(10, 30),
         ),
+        isTrue,
+      );
+      expect(
+        sameBytes([
+          for (final c
+              in await pool
+                  .streamFile(scratch.path('rf_link'), start: 7, end: 2000)
+                  .toList())
+            ...c,
+        ], data.sublist(7, 2000)),
         isTrue,
       );
     });
@@ -139,8 +189,21 @@ void main() {
       final big = scratch.path('rr_big');
       final bigData = pattern(20 * _mib + 10, 2);
       await pool.writeFile(big, bigData);
+      final w = poolWorkers(pool).single;
+      final before = await w.fileCompounds();
       final got = await pool.readFileRange(big, offset: 5, length: 20 * _mib);
       expect(sameBytes(got, bigData.sublist(5, 5 + 20 * _mib)), isTrue);
+      // The open brings the range's first part.
+      expect(await w.fileCompounds(), before + 1);
+      expect(await w.handleCount(), 0);
+    });
+
+    test('larger than the file stops at its end, through a handle', () async {
+      final big = scratch.path('rr_big2');
+      final bigData = pattern(9 * _mib + 1, 3);
+      await pool.writeFile(big, bigData);
+      final got = await pool.readFileRange(big, offset: 7, length: 40 * _mib);
+      expect(sameBytes(got, bigData.sublist(7)), isTrue);
     });
   });
 

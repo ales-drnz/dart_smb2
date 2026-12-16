@@ -21,18 +21,27 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   /// one handle open for the whole read and the next chunk in flight while
   /// the listener handles the current one.
   ///
+  /// The stream covers the bytes from [start] to [end] (exclusive), or to
+  /// the end of the file without [end] or when the file ends first. The
+  /// open brings the first chunk, or its first part, in the same request.
+  /// A negative [start], or an [end] before it, throws
+  /// [Smb2ErrorType.invalidParam].
+  ///
   /// The stream waits while its listener is paused, so at most three chunks
   /// are in memory: the one the listener has and two read ahead, or one
   /// when the pool has a single worker that is not pipelined, which every
   /// other call shares.
-  /// [onProgress] gets the bytes received so far and the
-  /// file size after each chunk. Cancelling the subscription closes the
+  /// [onProgress] gets the bytes received so far and the bytes the stream
+  /// covers (the file size, from 0 to the end) after each chunk.
+  /// Cancelling the subscription closes the
   /// handle, and its future completes without error; [cancelToken] also
   /// closes it, and ends the stream with a [Smb2ErrorType.cancelled]
   /// error.
   Stream<Uint8List> streamFile(
     String path, {
     int chunkSize = Smb2Pool.defaultChunkSize,
+    int start = 0,
+    int? end,
     void Function(int received, int total)? onProgress,
     Smb2CancelToken? cancelToken,
   }) {
@@ -57,31 +66,54 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
             path: path,
           );
         }
+        if (start < 0 || (end != null && end < start)) {
+          throw Smb2Exception(
+            'The range $start..$end is not one of a file',
+            type: Smb2ErrorType.invalidParam,
+            path: path,
+          );
+        }
         if (cancelToken != null) {
           if (cancelToken.isCancelled) reads.cancel(cancelToken.reason);
           unlink = cancelToken.register(() => reads.cancel(cancelToken.reason));
         }
-        final (opened, size) = await openFileWithSize(path, cancelToken: reads);
+        final asked = end == null ? chunkSize : min(chunkSize, end - start);
+        final (opened, first, size) = await _openRead(
+          path,
+          start,
+          asked,
+          cancelToken: reads,
+        );
         handle = opened;
+        final stop = end == null ? size : min(end, size);
+        final total = max(0, stop - start);
         // The read ahead may fail while the chunk before it waits for the
         // listener; mark it observed so the failure is not reported as
         // unhandled. The `await` below still receives it.
         Future<Uint8List> fetch(int offset) => readFromHandle(
           opened,
           offset: offset,
-          length: min(chunkSize, size - offset),
+          length: min(chunkSize, stop - offset),
           cancelToken: reads,
         )..ignore();
         var received = 0;
-        var sent = 0;
+        // The open brought the first chunk; fewer bytes than the file
+        // holds there only when it shrank meanwhile.
+        if (first.length < min(asked, total)) {
+          throw _shrank(first.length, total, path);
+        }
+        if (first.isNotEmpty) ahead.add(Future.value(first));
+        var sent = start + first.length;
         // Keeps _readAhead reads queued on the worker, so it starts the next
         // one as soon as it hands one back instead of waiting for this
         // isolate to ask: a busy frame here no longer stalls the transfer.
         final depth = workerCount > 1 || _params.pipelined ? _readAhead : 1;
         void refill() {
-          while (ahead.length < depth && sent < size && !stopped) {
+          while (ahead.length < depth + (received == 0 ? 1 : 0) &&
+              sent < stop &&
+              !stopped) {
             ahead.add(fetch(sent));
-            sent += min(chunkSize, size - sent);
+            sent += min(chunkSize, stop - sent);
           }
         }
 
@@ -90,7 +122,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           final chunk = await ahead.removeFirst();
           if (stopped) return;
           if (chunk.isEmpty) {
-            throw _shrank(received, size, path);
+            throw _shrank(received, total, path);
           }
           // A chunk waits here while the listener holds the one before, and
           // no read is sent meanwhile: depth + 1 in memory at most.
@@ -107,11 +139,11 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           // it comes back empty and fails the stream above, and after the
           // last one the check below does.
           refill();
-          onProgress?.call(received, size);
+          onProgress?.call(received, total);
           controller.add(chunk);
         }
-        if (received < size) {
-          throw _shrank(received, size, path);
+        if (received < total) {
+          throw _shrank(received, total, path);
         }
         // Read to the end: the stream is done once the file is closed, so
         // the listener can delete or rename it next.

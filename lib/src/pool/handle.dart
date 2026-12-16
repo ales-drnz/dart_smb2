@@ -46,9 +46,10 @@ final class Slot {
 
 /// A file opened through a [Smb2Pool], bound to one of its workers.
 ///
-/// Pass it back to the pool's handle methods ([Smb2Pool.readFromHandle],
-/// [Smb2Pool.writeToHandle], [Smb2Pool.closeHandle], ...), or let
-/// [Smb2Pool.withFile] and the streaming helpers manage it.
+/// Read it with [read], write it with [write] and close it with [close],
+/// or pass it to the pool's handle methods ([Smb2Pool.readFromHandle],
+/// [Smb2Pool.writeToHandle], [Smb2Pool.closeHandle], ...), which these
+/// are; or let [Smb2Pool.withFile] and the streaming helpers manage it.
 ///
 /// When the worker's connection drops, the pool reconnects it and opens
 /// the file again before the next call on the handle, so a handle outlives
@@ -66,6 +67,13 @@ final class Smb2PoolHandle {
   /// [Smb2Pool.openFileWrite]).
   final bool writable;
 
+  /// The size of the file when the handle was opened for reading, which
+  /// the reply to the open carries: knowing it takes no request of its
+  /// own. Null for a handle opened for writing.
+  final int? size;
+
+  final Smb2Pool _pool;
+
   /// Whether the file is a temporary one of the pool's, opened so that it
   /// can be renamed or removed while a handle is open.
   final bool _temporary;
@@ -77,10 +85,12 @@ final class Smb2PoolHandle {
   Future<void>? _reopening;
 
   Smb2PoolHandle._(
+    this._pool,
     this._slot,
     this._id,
     this.path, {
     required this.writable,
+    this.size,
     bool temporary = false,
   }) : _temporary = temporary,
        _generation = _slot.generation {
@@ -89,6 +99,30 @@ final class Smb2PoolHandle {
 
   /// Whether [Smb2Pool.closeHandle] was called on the handle.
   bool get isClosed => _closed;
+
+  /// Reads [length] bytes at [offset]: fewer only when the file ends
+  /// first. Same as [Smb2Pool.readFromHandle].
+  Future<Uint8List> read({
+    int offset = 0,
+    required int length,
+    Smb2CancelToken? cancelToken,
+  }) => _pool.readFromHandle(
+    this,
+    offset: offset,
+    length: length,
+    cancelToken: cancelToken,
+  );
+
+  /// Writes [data] at [offset]. Same as [Smb2Pool.writeToHandle].
+  Future<void> write(
+    Uint8List data, {
+    int offset = 0,
+    Smb2CancelToken? cancelToken,
+  }) =>
+      _pool.writeToHandle(this, data, offset: offset, cancelToken: cancelToken);
+
+  /// Closes the handle. Same as [Smb2Pool.closeHandle].
+  Future<void> close() => _pool.closeHandle(this);
 
   static final _finalizer = Finalizer<_Leak>(
     (leak) => leak.worker.post(CloseHandle(leak.id)),
@@ -106,18 +140,23 @@ final class _Leak {
 /// Package-private access to [Smb2PoolHandle] for the pool.
 @internal
 extension Smb2PoolHandleInternal on Smb2PoolHandle {
-  /// A handle on [slot] for the worker-local [id].
+  /// A handle of [pool] on [slot] for the worker-local [id], with the
+  /// [size] of the file when it was opened for reading.
   static Smb2PoolHandle create(
+    Smb2Pool pool,
     Slot slot,
     int id,
     String path, {
     required bool writable,
+    int? size,
     bool temporary = false,
   }) => Smb2PoolHandle._(
+    pool,
     slot,
     id,
     path,
     writable: writable,
+    size: size,
     temporary: temporary,
   );
 

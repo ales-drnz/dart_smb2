@@ -7,6 +7,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
@@ -223,6 +224,31 @@ void main() {
       );
     });
 
+    test('a handle knows the size of its file and reads, writes and closes '
+        'itself', () async {
+      final h = await pool.openFile(seedFile);
+      expect(h.size, seedSize);
+      final bytes = await h.read(offset: 5, length: 10);
+      expect(
+        sameBytes(
+          bytes,
+          await pool.readFileRange(seedFile, offset: 5, length: 10),
+        ),
+        isTrue,
+      );
+      await h.close();
+      expect(h.isClosed, isTrue);
+      await expectLater(h.read(length: 1), throwsType(Smb2ErrorType.state));
+
+      final path = scratch.path('wh_methods.bin');
+      final w = await pool.openFileWrite(path, truncate: true);
+      expect(w.size, isNull);
+      await w.write(Uint8List.fromList([7, 8, 9]));
+      await w.write(Uint8List.fromList([1]), offset: 1);
+      await w.close();
+      expect(await pool.readFile(path), [7, 1, 9]);
+    });
+
     test('write handle: write, fsync, ftruncate', () async {
       final path = scratch.path('wh.bin');
       final h = await pool.openFileWrite(path, truncate: true);
@@ -281,6 +307,46 @@ void main() {
         },
       );
     }
+
+    for (final (start, end) in [
+      (0, 1),
+      (1000, 5000),
+      (5 * 1024 * 1024 - 3, 9 * 1024 * 1024 + 17),
+      (9 * 1024 * 1024 + 10, null),
+      (123, 123),
+      (9 * 1024 * 1024 + 17, null),
+      (10 * 1024 * 1024, 11 * 1024 * 1024),
+      (4 * 1024 * 1024, 40 * 1024 * 1024),
+    ]) {
+      test('streamFile from $start to $end yields that range', () async {
+        final last = min(end ?? data.length, data.length);
+        final want = start >= last ? Uint8List(0) : data.sublist(start, last);
+        var total = -1;
+        final chunks = await pool
+            .streamFile(
+              path,
+              chunkSize: 1024 * 1024,
+              start: start,
+              end: end,
+              onProgress: (r, t) => total = t,
+            )
+            .toList();
+        expect(sameBytes([for (final c in chunks) ...c], want), isTrue);
+        expect(chunks.every((c) => c.length <= 1024 * 1024), isTrue);
+        if (want.isNotEmpty) expect(total, want.length);
+      });
+    }
+
+    test('streamFile refuses a range that is not one', () async {
+      await expectLater(
+        pool.streamFile(path, start: -1).toList(),
+        throwsType(Smb2ErrorType.invalidParam),
+      );
+      await expectLater(
+        pool.streamFile(path, start: 10, end: 9).toList(),
+        throwsType(Smb2ErrorType.invalidParam),
+      );
+    });
 
     test('streamFile of an empty file yields nothing', () async {
       final empty = scratch.path('empty.bin');

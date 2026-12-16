@@ -332,6 +332,25 @@ final class OpenWithSize extends Request<(int, int)> implements OpensHandle {
   const OpenWithSize(this.path);
 }
 
+/// Opens a file for reading with a range of it, read in the same request
+/// as the open when one carries its first part; answers the handle id,
+/// the bytes (fewer only when the file ends first) and the size of the
+/// file.
+final class OpenRead extends Request<(int, Uint8List, int)>
+    implements OpensHandle {
+  /// The file.
+  final String path;
+
+  /// Where the range starts.
+  final int offset;
+
+  /// Bytes to read.
+  final int length;
+
+  /// Opens [path] with [length] bytes of it from [offset].
+  const OpenRead(this.path, this.offset, this.length);
+}
+
 /// Opens a file for writing; answers the handle id.
 final class OpenWrite extends Request<int> implements OpensHandle, Mutation {
   /// The file.

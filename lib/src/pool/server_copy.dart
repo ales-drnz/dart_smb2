@@ -37,8 +37,16 @@ mixin _PoolServerCopy on _PoolCore, _PoolCalls {
     final (from, to, size) = await _dispatch(
       OpenCopy(source, part),
       (slot, (int, int, int) opened) => (
-        Smb2PoolHandleInternal.create(slot, opened.$1, source, writable: false),
         Smb2PoolHandleInternal.create(
+          _self,
+          slot,
+          opened.$1,
+          source,
+          writable: false,
+          size: opened.$3,
+        ),
+        Smb2PoolHandleInternal.create(
+          _self,
           slot,
           opened.$2,
           part,

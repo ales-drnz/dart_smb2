@@ -120,7 +120,8 @@ final class _Server {
     Readlink() ||
     Echo() ||
     Open() ||
-    OpenWithSize() => true,
+    OpenWithSize() ||
+    OpenRead() => true,
     _ => false,
   };
 
@@ -189,6 +190,7 @@ final class _Server {
     SetFileTimes() => _paths(r),
     Open() ||
     OpenWithSize() ||
+    OpenRead() ||
     OpenWrite() ||
     ReadHandle() ||
     ReadHandleInto() ||
@@ -253,6 +255,16 @@ final class _Server {
       case OpenWithSize(:final path):
         final (h, size) = client.openFileWithSize(path);
         return (_keep(h), size);
+      case OpenRead(:final path, :final offset, :final length):
+        final (h, address, n, size) = openReadNative(
+          client,
+          path,
+          offset: offset,
+          length: length,
+        );
+        // A short read cuts the bytes the open brought, as it does those of
+        // a handle read asked for as far as the file goes.
+        return (_keep(h), NativeBytes(address, faults.readLength(n)), size);
       case OpenWrite(:final path, :final truncate, :final temporary):
         return _keep(
           temporary
@@ -320,26 +332,30 @@ final class _Server {
   NativeBytes _readRange(String path, int offset, int length) {
     // One request when one read carries it; a negative length is left to
     // readNative, which rejects it.
+    if (length < 0) {
+      // readNative rejects it, as it rejects a negative offset.
+      final (h, _) = client.openFileWithSize(path);
+      try {
+        return _bytes(client.readNative(h, offset: offset, length: length));
+      } finally {
+        client.closeHandle(h);
+      }
+    }
     if (length > 0) {
       final once = readFileOnce(client, path, offset: offset, length: length);
       if (once != null) return NativeBytes(once.$1, once.$2);
     }
-    final (h, size) = client.openFileWithSize(path);
-    try {
-      // No read past the size the open gave: it would only cost a round
-      // trip to learn that the file ends.
-      final left = size - offset;
-      return _bytes(
-        client.readNative(
-          h,
-          offset: offset,
-          // A negative length is left to readNative, which rejects it.
-          length: length < 0 || length < left ? length : (left <= 0 ? 0 : left),
-        ),
-      );
-    } finally {
-      client.closeHandle(h);
-    }
+    // The open brings the first part, and no read goes past the size it
+    // gave: one more would only learn that the file ends.
+    return _bytes(
+      readOpenedNative(
+        client,
+        path,
+        offset: offset,
+        length: length,
+        compound: !lastCompoundStoppedOnLink,
+      ),
+    );
   }
 
   /// A [WriteFile] (with [truncate]) or a [WriteRange] (at [offset]).
