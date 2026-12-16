@@ -1,3 +1,37 @@
+## [0.6.1] - 16-12-2026
+
+### libsmb2-r19
+**Windows**
+- The arm64 library's libcrypto runs OpenSSL's aarch64 assembly, as the other platforms do, instead of its plain C code.
+
+**All platforms**
+- A sync call can be interrupted from another thread through a descriptor: it returns at once, and the connection stays up.
+- A listing sends the close of the directory in its first compound: a small directory takes one round trip instead of two.
+- `smb2_open_read` opens a file and reads its first part in one compound, and leaves the file open for the rest.
+
+### All platforms
+**Added**
+- `Smb2Pool.connect` and `Smb2Client.connect` take `connectTimeout`, which bounds the connections and the reconnects instead of the calls' `timeout`.
+- `Smb2Pool.connect` takes `idleCheck`: a worker idle for 30 s checks its line with an echo and reconnects before a call finds it dead.
+- `Smb2Pool.connect` and `Smb2Pool.listSharesOn` take a `cancelToken`, which ends them at once with a `cancelled` error.
+- `streamFile` takes `start` and `end`, to stream a part of a file from the point a player seeks to.
+- A pool handle opened for reading knows the `size` of its file, and every pool handle has `read`, `write` and `close`.
+
+**Changed**
+- Cancelling a call stops the sync worker at once: the read, write, listing or open in progress returns, and the connection stays up.
+- A call cancelled while it waits for its worker is skipped, and never reaches the server.
+- `readFile` of a file that two requests carry takes two round trips instead of four, and a larger one opens with its next part.
+- `readFileRange` past one request, and `streamFile`, open the file with their first part in the same request.
+- `listDirectory` of a small directory takes one round trip instead of two, with the close sent in the same compound.
+- After a reconnect, `mkdir`, `rmdir`, `deleteFile` and `rename` look at the share: they succeed when done, and are sent again once when not.
+- When one worker's line drops, the pool checks the other idle workers at once instead of waiting for a call to fail on them.
+- A watch on a pool waits for its changes or its stop, instead of waking every 200 ms.
+- The connection topic tells how to choose the pool's settings, with a media player as the example.
+- The bundled libsmb2 is `libsmb2-r19`, and a libsmb2 of your own, set through `hooks.user_defines`, must be a build of libsmb2-scripts at that release.
+
+**Fixed**
+- `Smb2Watcher.next` no longer spins when every poll of its socket fails: after 100 in a row the watch fails with `connection`.
+
 ## [0.6.0] - 15-12-2026
 
 ### libsmb2-r18
