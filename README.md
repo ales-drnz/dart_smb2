@@ -24,7 +24,7 @@
 <table>
 <tr>
 <td valign="middle" width="48"><img src="https://raw.githubusercontent.com/ales-drnz/svg-icons/main/png/package.png" width="32"></td>
-<td valign="middle" width="45%"><b>Pure Dart</b><br>no Flutter plugin: a build hook bundles libsmb2 for Android, iOS, Linux, macOS, Windows, HarmonyOS, Tizen and tvOS, checked against pinned SHA-256s.</td>
+<td valign="middle" width="45%"><b>libsmb2 included</b><br>no Flutter plugin and nothing to install: a build hook bundles libsmb2 for Android, iOS, Linux, macOS, Windows, HarmonyOS, Tizen and tvOS, checked against pinned SHA-256s.</td>
 <td valign="middle" width="48"><img src="https://raw.githubusercontent.com/ales-drnz/svg-icons/main/png/layers.png" width="32"></td>
 <td valign="middle" width="45%"><b>Worker isolates</b><br><a href="https://pub.dev/documentation/dart_smb2/latest/topics/Connection-topic.html"><code>Smb2Pool</code></a> runs one connection per isolate and sends each call to the least busy one; the UI isolate never waits on the network.</td>
 </tr>

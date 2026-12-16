@@ -14,6 +14,8 @@ final header = await pool.readFileRange(
 
 A range returns fewer bytes than asked only when the file ends first. Reads larger than what the server accepts in one request are split for you.
 
+Each takes as few round trips as it can: a file or a range that one request carries is opened, read and closed in that request. A larger file takes a second request for the rest, and past that the second request opens the file with its next part and the rest is read through that handle.
+
 ### A file open for several reads
 
 `withFile` opens a file once, hands it to your callback and closes it on every exit path.
@@ -30,17 +32,19 @@ Pass `knownSize` when a listing already gave the size: the open then skips the s
 
 ### Handles
 
-For files that stay open across calls, open a handle and close it yourself.
+For files that stay open across calls, open a handle and close it yourself. A handle opened for reading knows the size of its file from the reply to the open.
 
 ```dart
-final (handle, size) = await pool.openFileWithSize('Album/01 - Intro.flac');
+final handle = await pool.openFile('Album/01 - Intro.flac');
 try {
-  final first = await pool.readFromHandle(handle, length: 4096);
-  final last = await pool.readFromHandle(handle, offset: size - 4096, length: 4096);
+  final first = await handle.read(length: 4096);
+  final last = await handle.read(offset: handle.size! - 4096, length: 4096);
 } finally {
-  await pool.closeHandle(handle);
+  await handle.close();
 }
 ```
+
+`read`, `write` and `close` are the pool's `readFromHandle`, `writeToHandle` and `closeHandle`.
 
 A handle stays on the worker that opened it. If that worker reconnects, the handle is opened again before its next call. Closing a handle twice does nothing. Any other use of a closed handle throws a `state` error. A handle dropped without being closed is closed when it is garbage collected.
 
@@ -59,6 +63,8 @@ await for (final chunk in stream) {
   print('${chunk.length} bytes');
 }
 ```
+
+`start` and `end` stream a part of the file, from a seek of a player for example: `pool.streamFile(path, start: offset)`. The open brings the first chunk in the same request.
 
 The stream keeps one file handle open and keeps the next two chunks on their way while you handle the current one, or the next one when the pool has a single worker that is not pipelined. It waits while its listener is paused, so at most three chunks (4 MiB each by default, see `chunkSize`) are in memory. Cancelling the subscription or the token closes the handle.
 

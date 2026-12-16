@@ -26,7 +26,11 @@ The workers connect in parallel. When one of them cannot, the others are closed 
 | :--- | :--- | :--- |
 | `user`, `password`, `domain` | none | NTLM credentials. A null password, or no user and an empty password, means an anonymous logon, the one a share for guests takes; `password: ''` with a user logs on to an account without a password |
 | `workers` | 4 | Isolates, each with its own connection |
+| `interactiveWorkers` | 0 | Workers kept for the short calls (`stat`, listings, `mkdir`, ...), so they never wait behind a transfer |
+| `pipelined` | `false` | Experimental: each worker keeps several reads, and the stats and echoes, in flight on its connection |
 | `timeout` | 30 s | Bounds every request, the connection included |
+| `connectTimeout` | `timeout` | Bounds the connections and reconnects instead, so a host that does not answer is given up sooner |
+| `idleCheck` | 30 s | A worker idle this long sends an echo that gives up after 5 s, and reconnects when its line is dead; `Duration.zero` turns it off |
 | `seal` | `false` | Require SMB3 encryption: AES-128-GCM or AES-256-GCM on SMB 3.1.1, AES-128-CCM on 3.0 |
 | `signing` | `false` | Require signed messages |
 | `version` | `Smb2Version.any` | The dialect to negotiate, from `v202` to `v311` |
@@ -41,6 +45,38 @@ final secure = await Smb2Pool.connect(
   version: Smb2Version.v311,
   timeout: const Duration(seconds: 10),
 );
+```
+
+## Choosing the settings
+
+The pool is safe to call from any isolate, with as many calls at once as you like: it queues them on its workers, and needs no lock of yours around it. A lock would serialize the calls the workers could serve side by side.
+
+- `workers`: how many calls run at once. 4 suits most apps; 1 or 2 is enough for one stream at a time.
+- `interactiveWorkers: 1` keeps one worker for the short calls, so a listing or a `stat` answers while a stream or a download reads.
+- For a small part of a file (the tags, a cover), call `readFileRange`: one request opens, reads and closes, against four with `openFile`, `readFromHandle` and `closeHandle`.
+- To play a file, call `streamFile` and seek with `start` and `end`. The open brings the first chunk, and the next one is read while the player decodes the current one.
+
+A media player, for example:
+
+```dart
+final pool = await Smb2Pool.connect(
+  host: 'nas.local',
+  share: 'Music',
+  user: 'alice',
+  password: 'secret',
+  workers: 3,
+  interactiveWorkers: 1,
+  connectTimeout: const Duration(seconds: 5),
+);
+
+// Browsing, on the interactive worker, while a track plays.
+final albums = await pool.listDirectory('Albums');
+
+// The tags at the head of a FLAC file, in one request.
+final head = await pool.readFileRange('Albums/A/01.flac', length: 64 * 1024);
+
+// The track, from the point the user seeks to.
+final audio = pool.streamFile('Albums/A/01.flac', start: seekOffset);
 ```
 
 ## Encryption and signing
