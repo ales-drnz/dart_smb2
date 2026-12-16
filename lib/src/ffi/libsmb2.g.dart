@@ -316,6 +316,32 @@ external ffi.Pointer<smb2fh> smb2_open2(
   int open2_flags,
 );
 
+/// Sync open_read(). Returns the number of bytes read, or -errno. On success
+/// *fh is the open file, the caller's to close, and *size (when size is not
+/// NULL) the size of the file when it was opened.
+@ffi.Native<
+  ffi.Int Function(
+    ffi.Pointer<smb2_context>,
+    ffi.Pointer<ffi.Char>,
+    ffi.Uint32,
+    ffi.Uint64,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Uint32,
+    ffi.Pointer<ffi.Pointer<smb2fh>>,
+    ffi.Pointer<ffi.Uint64>,
+  )
+>()
+external int smb2_open_read(
+  ffi.Pointer<smb2_context> smb2,
+  ffi.Pointer<ffi.Char> path,
+  int flags,
+  int offset,
+  ffi.Pointer<ffi.Uint8> buf,
+  int count,
+  ffi.Pointer<ffi.Pointer<smb2fh>> fh,
+  ffi.Pointer<ffi.Uint64> size,
+);
+
 /// Sync opendir()
 @ffi.Native<
   ffi.Pointer<smb2dir> Function(
