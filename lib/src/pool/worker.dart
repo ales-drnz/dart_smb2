@@ -45,6 +45,11 @@ final class Worker {
   /// has exited. Null for a pipelined worker, whose calls do not block.
   WakeChannel? _interrupt;
 
+  /// Where a cancellation writes the id of its call, for the worker to
+  /// skip it if it has not started (see [Init.cancelFd]); closed once the
+  /// isolate has exited.
+  WakeChannel? _cancels;
+
   final Map<int, _Pending<Object?>> _pending = {};
 
   /// Requests whose caller gave up (cancelled): their replies are freed on
@@ -65,6 +70,7 @@ final class Worker {
     this._commands,
     this._wake,
     this._interrupt,
+    this._cancels,
   );
 
   /// Workers spawning or alive, in this isolate. For tests that check
@@ -171,6 +177,17 @@ final class Worker {
         cause: e,
       );
     }
+    final WakeChannel cancels;
+    try {
+      cancels = WakeChannel.open();
+    } catch (e) {
+      channel.close();
+      throw Smb2Exception(
+        'Cannot make the cancel channel of a worker: $e',
+        type: Smb2ErrorType.state,
+        cause: e,
+      );
+    }
     final wake = params.pipelined ? channel : null;
     final interrupt = params.pipelined ? null : channel;
     final port = RawReceivePort((Object? m) {
@@ -189,6 +206,7 @@ final class Worker {
           readWindow: debugReadWindow,
           subRead: debugSubRead,
           interruptFd: interrupt?.readFd,
+          cancelFd: cancels.readFd,
         ),
         onExit: port.sendPort,
         onError: port.sendPort,
@@ -197,6 +215,7 @@ final class Worker {
     } catch (e) {
       port.close();
       channel.close();
+      cancels.close();
       throw Smb2Exception(
         'Cannot spawn a worker isolate: $e',
         type: Smb2ErrorType.state,
@@ -231,7 +250,14 @@ final class Worker {
     }
 
     if (reply is Ready) {
-      final worker = Worker._(isolate, port, reply.commands, wake, interrupt);
+      final worker = Worker._(
+        isolate,
+        port,
+        reply.commands,
+        wake,
+        interrupt,
+        cancels,
+      );
       port.handler = worker._receive;
       return worker;
     }
@@ -241,6 +267,7 @@ final class Worker {
     // A worker polls its channel, or has a call interrupted by it, only
     // once it is Ready.
     channel.close();
+    cancels.close();
     throw _notReady(reply, limit);
   }
 
@@ -334,8 +361,10 @@ final class Worker {
             (request is ReadHandle || request is ReadHandleInto)) {
           post(AbortRead(id));
         }
-        // A sync worker interrupts the call if it is this one: libsmb2
-        // drops the id of a call already over.
+        // The worker skips the call if it has not started it; a sync one
+        // interrupts it if it is the call in progress (libsmb2 drops the
+        // id of any other).
+        _cancels?.signalToken(id);
         _interrupt?.signalToken(id);
         pending.completer.completeError(
           cancelToken.cancelledException(path: path),
@@ -398,6 +427,8 @@ final class Worker {
         _wake = null;
         _interrupt?.close();
         _interrupt = null;
+        _cancels?.close();
+        _cancels = null;
       default:
         // onError ([error, stack]): the isolate is ending; onExit follows.
         final unexpected = !_dead && _closing == null;

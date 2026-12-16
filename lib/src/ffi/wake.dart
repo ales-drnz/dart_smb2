@@ -87,6 +87,27 @@ final class WakeChannel {
   /// The bits [readFd] is polled for: POLLIN, or POLLRDNORM for WSAPoll.
   static int get pollEvents => Platform.isWindows ? 0x0100 : 0x0001;
 
+  /// Reads every token waiting on [readFd], written by [signalToken], in
+  /// the order they came. Each is whole: a pipe writes 8 bytes in one
+  /// piece, and a datagram is read whole.
+  static List<int> readTokens(int readFd) {
+    final buf = calloc<Int64>(_drainSize ~/ 8);
+    try {
+      final tokens = <int>[];
+      while (true) {
+        final n = Platform.isWindows
+            ? _ws.recv(readFd, buf.cast(), _drainSize, 0)
+            : _posix.read(readFd, buf.cast(), _drainSize);
+        if (n <= 0) return tokens;
+        for (var i = 0; i < n ~/ 8; i++) {
+          tokens.add(buf[i]);
+        }
+      }
+    } finally {
+      calloc.free(buf);
+    }
+  }
+
   /// Reads every byte waiting on [readFd], so the next poll waits again.
   static void drain(int readFd) {
     final buf = calloc<Uint8>(_drainSize);

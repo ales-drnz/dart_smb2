@@ -51,6 +51,12 @@ extension WorkerFaults on Worker {
   /// How many whole-file calls the worker has made in one request.
   Future<int> fileCompounds() => call(const InjectFileCompounds());
 
+  /// Keeps the worker busy for [milliseconds], without waiting for it.
+  void busy(int milliseconds) => post(InjectBusy(milliseconds));
+
+  /// How many calls the worker skipped, cancelled before they started.
+  Future<int> skipped() => call(const InjectSkipped());
+
   /// How many files the worker holds open.
   Future<int> handleCount() => call(const InjectHandleCount());
 

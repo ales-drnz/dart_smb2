@@ -558,6 +558,23 @@ final class InjectRefuseCopy extends Request<void> implements Injection {
   const InjectRefuseCopy();
 }
 
+/// Test only: keeps the worker busy for [milliseconds], as a long call
+/// would.
+final class InjectBusy extends Request<void> implements Injection {
+  /// How long.
+  final int milliseconds;
+
+  /// Busy for [milliseconds].
+  const InjectBusy(this.milliseconds);
+}
+
+/// Test only: answers how many calls the worker skipped, cancelled before
+/// they started.
+final class InjectSkipped extends Request<int> implements Injection {
+  /// Asks for the count.
+  const InjectSkipped();
+}
+
 /// Test only: answers how many files the worker holds open.
 final class InjectHandleCount extends Request<int> implements Injection {
   /// Counts the open handles.
@@ -656,6 +673,13 @@ final class Init {
   /// pipelined worker.
   final int? interruptFd;
 
+  /// The read end of the channel that tells the worker which calls were
+  /// cancelled: the pool writes to it the id of each one, and the worker
+  /// reads it before each call, to skip one cancelled while it waited.
+  /// libsmb2 drops the token of the interrupt of a call that is not the one
+  /// in progress, so this one keeps those of the calls still in the queue.
+  final int? cancelFd;
+
   /// The argument of a worker for [params].
   const Init(
     this.replies,
@@ -666,6 +690,7 @@ final class Init {
     this.readWindow = pipelineReadWindow,
     this.subRead = pipelineSubRead,
     this.interruptFd,
+    this.cancelFd,
   });
 }
 

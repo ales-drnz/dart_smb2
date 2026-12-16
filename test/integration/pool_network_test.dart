@@ -772,6 +772,30 @@ void main() {
   });
 
   group('abandoned requests', () {
+    test('a call cancelled while it waits is skipped', () async {
+      final pool = await connectPool(workers: 1);
+      try {
+        final w = poolWorkers(pool).single;
+        final path = scratch.path('skipped.bin');
+        final before = await w.skipped();
+        // The worker is busy: the write waits behind it, and its token
+        // comes while another call is in progress.
+        w.busy(500);
+        final token = Smb2CancelToken();
+        final write = pool.writeFile(path, Uint8List(1024), cancelToken: token);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        token.cancel();
+        await expectLater(write, throwsType(Smb2ErrorType.cancelled));
+        expect(await w.skipped(), before + 1);
+        expect(await pool.exists(path), isFalse);
+        expect(w.debugHeldBuffers, 0);
+        // The calls after it run.
+        expect((await pool.stat(seedFile)).size, seedSize);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
     test('free the write buffer and the read buffer they get back', () async {
       final pool = await connectPool(workers: 1);
       try {

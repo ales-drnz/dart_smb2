@@ -12,6 +12,7 @@ library;
 import 'dart:async';
 import 'dart:collection';
 import 'dart:ffi';
+import 'dart:io' show sleep;
 import 'dart:isolate';
 import 'dart:math';
 
@@ -65,6 +66,7 @@ void workerMain(Init init) {
   final commands = ReceivePort();
   final server = _Server(client, replies, commands);
   server.interruptFd = init.interruptFd;
+  server.cancelFd = init.cancelFd;
   if (init.wakeFd case final wakeFd?) {
     server.async = _Async(
       server,
@@ -98,6 +100,26 @@ final class _Server {
   /// null for a pipelined one.
   int? interruptFd;
 
+  /// Where the pool writes the ids of the calls it cancels
+  /// ([Init.cancelFd]), and those read from it of calls not served yet.
+  int? cancelFd;
+  final Set<int> _cancelled = {};
+
+  /// The calls skipped, cancelled before they started.
+  int skipped = 0;
+
+  /// Whether [c] was cancelled before it started: the calls come in the
+  /// order of their ids, so the ids up to its own are dropped once read.
+  bool _cancelledBefore(Call c) {
+    final fd = cancelFd;
+    if (fd == null || c.id == 0) return false;
+    _cancelled.addAll(WakeChannel.readTokens(fd));
+    if (_cancelled.isEmpty) return false;
+    final hit = _cancelled.contains(c.id);
+    _cancelled.removeWhere((id) => id <= c.id);
+    return hit;
+  }
+
   /// The calls a cancellation interrupts, freeing the worker at once: the
   /// ones that may take long (transfers, listings, a server-side copy)
   /// and those that only read. A change of the share's tree (a rename, a
@@ -128,6 +150,19 @@ final class _Server {
   void handle(Call c) {
     final r = c.request;
     if (faults.intercept(c)) return;
+    if (r is! Injection && r is! Close && _cancelledBefore(c)) {
+      // Its caller has a cancelled error already: nothing to send but the
+      // reply that frees what the request holds.
+      skipped++;
+      _fail(
+        c,
+        const Smb2Exception(
+          'Cancelled before it started',
+          type: Smb2ErrorType.cancelled,
+        ),
+      );
+      return;
+    }
     final async = this.async;
     try {
       if (async == null || !async.serve(c)) {

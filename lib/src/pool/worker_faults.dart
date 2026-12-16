@@ -51,6 +51,10 @@ final class _Faults {
         return debugFileCompounds;
       case InjectInFlight():
         return server.async?.pipeline.pending ?? 0;
+      case InjectBusy(:final milliseconds):
+        sleep(Duration(milliseconds: milliseconds));
+      case InjectSkipped():
+        return server.skipped;
       case InjectExit():
         Isolate.exit();
       default:

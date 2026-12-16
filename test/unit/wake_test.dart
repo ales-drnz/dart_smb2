@@ -28,6 +28,15 @@ void main() {
     expect(woke(wake), isFalse);
   });
 
+  test('tokens are read back whole and in order', () {
+    expect(WakeChannel.readTokens(wake.readFd), isEmpty);
+    // More than one read's worth, the largest one included.
+    final sent = [for (var i = 1; i <= 100; i++) i * 1000003, -1 >>> 1];
+    sent.forEach(wake.signalToken);
+    expect(WakeChannel.readTokens(wake.readFd), sent);
+    expect(woke(wake), isFalse);
+  });
+
   test('a poll without a signal waits out its timeout', () {
     final clock = Stopwatch()..start();
     final r = pollSocketAndWake(-1, 0, wake.readFd, WakeChannel.pollEvents, 50);
