@@ -348,3 +348,17 @@ const int _firstRead = 1024 * 1024 - 64 * 1024;
     rethrow;
   }
 }
+
+/// Runs [body] with [fd] able to interrupt the sync calls it makes: once
+/// [token] comes on [fd], the call in progress fails with a
+/// [Smb2ErrorType.cancelled] error and the connection stays up; its
+/// requests complete without it.
+@internal
+T interruptible<T>(Smb2Client client, int fd, int token, T Function() body) {
+  smb2_set_interrupt_fd(client._ctx, fd, token);
+  try {
+    return body();
+  } finally {
+    if (client._ctx != nullptr) smb2_set_interrupt_fd(client._ctx, -1, 0);
+  }
+}

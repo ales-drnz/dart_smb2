@@ -11,6 +11,7 @@ library;
 import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
@@ -744,7 +745,9 @@ void main() {
         // Answered after both: their replies have arrived by then.
         await w.handleCount();
         expect(Worker.debugBuffersFreed - writes, 1);
-        expect(Worker.debugReadBuffersFreed - reads, 1);
+        // A sync worker's read is interrupted before it reads, and brings
+        // no buffer back; a pipelined one's reply does.
+        expect(Worker.debugReadBuffersFreed - reads, pipelinedRun ? 1 : 0);
         expect(w.debugHeldBuffers, 0);
       } finally {
         await pool.disconnect();
@@ -839,6 +842,123 @@ void main() {
           return file.read(offset: 1024, length: 1024);
         }, cancelToken: token),
       );
+    });
+  });
+
+  group('a cancel frees its sync worker', () {
+    const size = 2 * 1024 * 1024;
+    final data = Uint8List.fromList(
+      List.generate(size, (i) => (i * 31 + 7) >> 3 & 0xff),
+    );
+    late Smb2Pool pool;
+    late String file;
+    setUp(() async {
+      file = scratch.path('interrupted_${Random().nextInt(1 << 30)}.bin');
+      final direct = await connectPool(workers: 1);
+      try {
+        await direct.writeFile(file, data);
+      } finally {
+        await direct.disconnect();
+      }
+      pool = await connectPool(
+        workers: 1,
+        host: proxy.host,
+        pipelined: false,
+        timeout: const Duration(seconds: 20),
+      );
+    });
+    tearDown(() async {
+      proxy.releaseReplies();
+      await pool.disconnect();
+    });
+
+    /// Holds the server's replies, cancels [call] once its request is out,
+    /// and checks that the worker goes on while the reply is still held:
+    /// the next call's request goes out, and once the replies pass it
+    /// answers on the same connection.
+    Future<void> freesTheWorker(
+      Future<Object?> Function(Smb2CancelToken token) call,
+    ) async {
+      final spawns = Worker.debugSpawns;
+      proxy.holdReplies();
+      final before = proxy.sentBytes;
+      final token = Smb2CancelToken();
+      final cancelled = call(token);
+      await eventually(() => proxy.sentBytes > before);
+      token.cancel();
+      await expectLater(cancelled, throwsType(Smb2ErrorType.cancelled));
+      final sent = proxy.sentBytes;
+      final next = pool.stat(file);
+      await eventually(() => proxy.sentBytes > sent);
+      proxy.releaseReplies();
+      expect((await next).size, size);
+      expect(Worker.debugSpawns, spawns);
+      expect(proxy.forwarded, 1);
+    }
+
+    test('from a read of a handle, which reads on', () async {
+      final handle = await pool.openFile(file);
+      await freesTheWorker(
+        (token) =>
+            pool.readFromHandle(handle, length: size, cancelToken: token),
+      );
+      expect(
+        await pool.readFromHandle(handle, offset: 4096, length: 65536),
+        data.sublist(4096, 4096 + 65536),
+      );
+      await pool.closeHandle(handle);
+    });
+
+    test('from readFileRange', () async {
+      await freesTheWorker(
+        (token) => pool.readFileRange(file, length: size, cancelToken: token),
+      );
+      expect(
+        await pool.readFileRange(file, offset: 1000, length: 5000),
+        data.sublist(1000, 6000),
+      );
+    });
+
+    test('from a write, whose buffer is freed', () async {
+      final other = scratch.path('interrupted_write.bin');
+      await freesTheWorker(
+        (token) => pool.writeFile(other, data, cancelToken: token),
+      );
+      await pool.writeFile(other, data.sublist(0, 4096));
+      expect(await pool.readFile(other), data.sublist(0, 4096));
+    });
+
+    test('from a listing', () async {
+      await freesTheWorker(
+        (token) => pool.listDirectory(scratch.dir, cancelToken: token),
+      );
+      expect(
+        (await pool.listDirectory(scratch.dir)).map((e) => e.name),
+        contains(file.split('/').last),
+      );
+    });
+
+    test('from an open, whose handle the server closes', () async {
+      await freesTheWorker((token) => pool.openFile(file, cancelToken: token));
+      // The open completed without a caller: closed, the file can go.
+      await eventually(() async => await openCountOn(file) == 0);
+    });
+
+    test('but not from a rename, which runs to its end', () async {
+      final renamed = '$file.renamed';
+      proxy.holdReplies();
+      final before = proxy.sentBytes;
+      final token = Smb2CancelToken();
+      final cancelled = pool.rename(file, renamed, cancelToken: token);
+      await eventually(() => proxy.sentBytes > before);
+      token.cancel();
+      await expectLater(cancelled, throwsType(Smb2ErrorType.cancelled));
+      final sent = proxy.sentBytes;
+      final next = pool.exists(renamed);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(proxy.sentBytes, sent, reason: 'the worker still waits');
+      proxy.releaseReplies();
+      expect(await next, isTrue);
     });
   });
 

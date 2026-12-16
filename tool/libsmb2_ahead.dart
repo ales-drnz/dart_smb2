@@ -11,6 +11,6 @@
 /// released binary yet needs a run-time check that the libsmb2 loaded has
 /// it.
 ///
-/// None at libsmb2-r17: the async calls, smb2_close_context and the
-/// server-side copy, bound ahead of it, are in its list.
-const libsmb2Ahead = <String>{};
+/// smb2_set_interrupt_fd, ahead of libsmb2-r19: what lets a cancellation
+/// interrupt the call of a sync worker.
+const libsmb2Ahead = <String>{'smb2_set_interrupt_fd'};

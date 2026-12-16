@@ -64,6 +64,7 @@ void workerMain(Init init) {
 
   final commands = ReceivePort();
   final server = _Server(client, replies, commands);
+  server.interruptFd = init.interruptFd;
   if (init.wakeFd case final wakeFd?) {
     server.async = _Async(
       server,
@@ -93,13 +94,46 @@ final class _Server {
 
   _Server(this.client, this.replies, this.commands);
 
+  /// What interrupts a call of this sync worker ([Init.interruptFd]);
+  /// null for a pipelined one.
+  int? interruptFd;
+
+  /// The calls a cancellation interrupts, freeing the worker at once: the
+  /// ones that may take long (transfers, listings, a server-side copy)
+  /// and those that only read. A change of the share's tree (a rename, a
+  /// delete, ...) runs to its end, so the next call of the worker sees
+  /// its outcome; so do a close and what opens two handles at once.
+  static bool _interruptible(Request<Object?> r) => switch (r) {
+    ReadHandle() ||
+    ReadHandleInto() ||
+    WriteHandle() ||
+    ReadFile() ||
+    ReadRange() ||
+    WriteFile() ||
+    WriteRange() ||
+    CopyChunks() ||
+    FsyncHandle() ||
+    ListDirectory() ||
+    ListDirectoryIds() ||
+    Stat() ||
+    StatVfs() ||
+    Readlink() ||
+    Echo() ||
+    Open() ||
+    OpenWithSize() => true,
+    _ => false,
+  };
+
   void handle(Call c) {
     final r = c.request;
     if (faults.intercept(c)) return;
     final async = this.async;
     try {
       if (async == null || !async.serve(c)) {
-        final value = _run(r, c.buffer);
+        final fd = interruptFd;
+        final value = fd != null && c.id != 0 && _interruptible(r)
+            ? interruptible(client, fd, c.id, () => _run(r, c.buffer))
+            : _run(r, c.buffer);
         if (c.id != 0) replies.send(Reply(c.id, value));
       }
     } on Smb2Exception catch (e) {

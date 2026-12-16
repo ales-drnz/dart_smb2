@@ -128,6 +128,19 @@ Future<List<Smb2ChangeEvent>> collect(
 String hostPath(String sharePath) =>
     'test/integration/volumes/share/$sharePath';
 
+/// The handles open on [sharePath] in the container, from `smbstatus`.
+Future<int> openCountOn(String sharePath) async {
+  final status = await Process.run('docker', [
+    'exec',
+    containerName,
+    'smbstatus',
+    '-L',
+  ]);
+  return RegExp(
+    '\\s${RegExp.escape(sharePath)}\\s',
+  ).allMatches(status.stdout as String).length;
+}
+
 /// The sessions [user] has open on the container, from `smbstatus`.
 Future<int> sessionsOf(String user) async {
   final status = await Process.run('docker', [
@@ -271,6 +284,24 @@ final class TcpProxy {
     }
   }
 
+  /// Holds the server's replies on the open connections, and lets the
+  /// requests through: a server slow to answer.
+  void holdReplies() {
+    for (final l in _links) {
+      l._down.pause();
+    }
+  }
+
+  /// Passes the replies again after [holdReplies].
+  void releaseReplies() {
+    for (final l in _links) {
+      l._down.resume();
+    }
+  }
+
+  /// Bytes the clients have sent to the server, on every connection.
+  int get sentBytes => _links.fold(0, (n, l) => n + l.sent);
+
   /// Closes the proxy and every connection.
   Future<void> close() async {
     drop();
@@ -288,12 +319,18 @@ final class _Link {
   late final StreamSubscription<List<int>> _up;
   late final StreamSubscription<List<int>> _down;
 
+  /// Bytes passed from the client to the server.
+  int sent = 0;
+
   _Link(this.client, this.upstream) {
     // A cut connection fails its pending writes: nobody waits for them.
     client.done.ignore();
     upstream.done.ignore();
     _up = client.listen(
-      (data) => _send(upstream, data),
+      (data) {
+        sent += data.length;
+        _send(upstream, data);
+      },
       onDone: close,
       onError: (Object _) => close(),
     );

@@ -33,6 +33,7 @@ const _leaf = {
   'smb2_set_sign',
   'smb2_set_version',
   'smb2_set_timeout',
+  'smb2_set_interrupt_fd',
   'smb2_get_max_read_size',
   'smb2_get_max_write_size',
   'smb2_get_error',

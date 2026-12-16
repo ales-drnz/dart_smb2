@@ -632,6 +632,11 @@ final class Init {
   /// most: the server's MaxReadSize caps it.
   final int subRead;
 
+  /// The read end of the channel that interrupts the calls of a sync
+  /// worker: the pool writes to it the id of a call it cancels. Null for a
+  /// pipelined worker.
+  final int? interruptFd;
+
   /// The argument of a worker for [params].
   const Init(
     this.replies,
@@ -641,6 +646,7 @@ final class Init {
     this.wakeFd,
     this.readWindow = pipelineReadWindow,
     this.subRead = pipelineSubRead,
+    this.interruptFd,
   });
 }
 

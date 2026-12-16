@@ -7,6 +7,11 @@
 /// byte to the write end after each request it sends, so a worker waiting
 /// on the network turns to its messages at once.
 ///
+/// For a sync worker it is what interrupts its call: the main isolate
+/// writes the id of a call it cancels as a token
+/// ([WakeChannel.signalToken]), and the wait of libsmb2 the call is in
+/// returns when it reads its own (smb2_set_interrupt_fd).
+///
 /// POSIX: a non-blocking pipe, through the process's own libc. Windows:
 /// WSAPoll takes sockets only, so a pair of loopback UDP sockets, the
 /// sender connected to the receiver, both non-blocking.
@@ -51,6 +56,20 @@ final class WakeChannel {
     }
   }
 
+  /// Writes [token] as 8 bytes in host byte order, in one piece (a pipe
+  /// writes up to PIPE_BUF bytes at once; a datagram is whole), without
+  /// blocking: on a full channel it is dropped, and the call it would have
+  /// interrupted runs to its end. Does nothing once [close]d.
+  void signalToken(int token) {
+    if (_closed) return;
+    final t = _token..value = token;
+    if (Platform.isWindows) {
+      _ws.send(writeFd, t.cast(), 8, 0);
+    } else {
+      _posix.write(writeFd, t.cast(), 8);
+    }
+  }
+
   /// Closes both ends. Closing it again does nothing.
   void close() {
     if (_closed) return;
@@ -87,6 +106,9 @@ final class WakeChannel {
 /// once for it, never freed. The worker's [WakeChannel.drain] makes its
 /// buffer for each drain instead, which a worker that ends does not keep.
 final Pointer<Uint8> _byte = calloc<Uint8>();
+
+/// The 8 bytes of [WakeChannel.signalToken], also the main isolate's.
+final Pointer<Int64> _token = calloc<Int64>();
 const int _drainSize = 256;
 
 // ─── POSIX ─────────────────────────────────────────────────────────────────

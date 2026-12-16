@@ -517,6 +517,22 @@ external void smb2_set_domain(
   ffi.Pointer<ffi.Char> domain,
 );
 
+/// dart_smb2: a non-blocking descriptor the wait of a sync call polls beside
+/// the socket, which brings 8-byte tokens in host byte order (a pipe, or
+/// datagrams on Windows). Once the token given comes, the call returns
+/// -ECANCELED and the connection stays up: the call's requests are left to
+/// complete without it. Other tokens are read and dropped. The descriptor
+/// stays the caller's, to close. A token of 0, or SMB2_INVALID_SOCKET,
+/// removes it. A connect is not interrupted.
+@ffi.Native<ffi.Int Function(ffi.Pointer<smb2_context>, ffi.Int, ffi.Uint64)>(
+  isLeaf: true,
+)
+external int smb2_set_interrupt_fd(
+  ffi.Pointer<smb2_context> smb2,
+  int fd,
+  int token,
+);
+
 /// Set the password that we will try to authenticate as. This function is
 /// only needed when libsmb2 is built --without-libkrb5
 @ffi.Native<
