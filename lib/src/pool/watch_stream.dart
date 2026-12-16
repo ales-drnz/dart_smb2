@@ -51,6 +51,9 @@ mixin _PoolWatch on _PoolCore {
     late final StreamController<Smb2ChangeEvent> controller;
     RawReceivePort? port;
     SendPort? commands;
+    // Signalled after the stop message, so the isolate's wait ends; closed
+    // once the isolate has exited.
+    WakeChannel? wake;
     var stopping = false;
     final exited = Completer<void>();
     var unlink = _noop;
@@ -66,6 +69,7 @@ mixin _PoolWatch on _PoolCore {
 
     void gone() {
       port?.close();
+      wake?.close();
       _watches.remove(stop);
       if (!exited.isCompleted) exited.complete();
     }
@@ -81,6 +85,7 @@ mixin _PoolWatch on _PoolCore {
         _watches.remove(stop);
         if (port == null) gone();
         commands?.send(null);
+        wake?.signal();
       }
       await exited.future;
       finish();
@@ -102,12 +107,28 @@ mixin _PoolWatch on _PoolCore {
             unawaited(stop());
           });
         }
+        try {
+          wake = WakeChannel.open();
+        } catch (e) {
+          finish(
+            Smb2Exception(
+              'Cannot make the wake-up channel of a watch: $e',
+              type: Smb2ErrorType.state,
+              path: path,
+              cause: e,
+            ),
+          );
+          return;
+        }
         _watches.add(stop);
         port = RawReceivePort((Object? m) {
           switch (m) {
             case SendPort():
               commands = m;
-              if (stopping) m.send(null);
+              if (stopping) {
+                m.send(null);
+                wake?.signal();
+              }
             case List<Smb2ChangeEvent>():
               if (!controller.isClosed) m.forEach(controller.add);
             case Failure():
@@ -137,6 +158,7 @@ mixin _PoolWatch on _PoolCore {
               path: path,
               recursive: recursive,
               filter: filter,
+              wakeFd: wake!.readFd,
             ),
             onExit: port!.sendPort,
             onError: port!.sendPort,

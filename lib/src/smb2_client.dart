@@ -22,6 +22,7 @@ import 'ffi/async_calls.dart';
 import 'ffi/libc_family.dart';
 import 'ffi/libsmb2.g.dart';
 import 'ffi/poll.dart';
+import 'ffi/wake.dart';
 import 'libsmb2_release.dart';
 import 'smb2_error_type.dart';
 import 'smb2_exception.dart';

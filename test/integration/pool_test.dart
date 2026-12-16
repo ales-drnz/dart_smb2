@@ -609,6 +609,29 @@ void main() {
       await pool.rmdir(dir, recursive: true);
     });
 
+    test('an idle watch stops at once, without waiting for a poll', () async {
+      final dir = scratch.path('pw_idle');
+      await pool.mkdir(dir);
+      final events = StreamIterator(pool.watch(dir));
+      final writer = Timer.periodic(
+        const Duration(milliseconds: 300),
+        (_) => pool.writeFile('$dir/ping', pattern(1)).ignore(),
+      );
+      try {
+        await collect(events, (got) => got.isNotEmpty);
+      } finally {
+        writer.cancel();
+      }
+      // Nothing changes now: the isolate waits on its socket and its
+      // wake-up channel, and the stop ends that wait.
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final clock = Stopwatch()..start();
+      await events.cancel();
+      // A close and a logoff, not the rest of a wait.
+      expect(clock.elapsed, lessThan(const Duration(seconds: 2)));
+      await pool.rmdir(dir, recursive: true);
+    });
+
     test('a missing directory ends the stream with notFound', () async {
       await expectLater(
         pool.watch(scratch.path('pw_missing')).toList(),

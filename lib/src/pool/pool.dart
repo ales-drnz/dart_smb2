@@ -13,6 +13,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
 
+import '../ffi/wake.dart';
 import '../smb2_cancel_token.dart';
 import '../smb2_client.dart';
 import '../smb2_error_type.dart';

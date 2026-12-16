@@ -37,6 +37,11 @@ final class WatchInit {
   /// The [Smb2ChangeFilter] mask.
   final int filter;
 
+  /// The read end of the channel the pool signals after the stop message:
+  /// the isolate waits on it and on its socket, and turns to its messages
+  /// once it is readable.
+  final int wakeFd;
+
   /// The settings of one watch.
   const WatchInit(
     this.replies,
@@ -44,6 +49,7 @@ final class WatchInit {
     required this.path,
     required this.recursive,
     required this.filter,
+    required this.wakeFd,
   });
 }
 
@@ -59,7 +65,8 @@ const Duration watchRequestTimeout = Duration(seconds: 5);
 /// Entry point of a watch isolate.
 ///
 /// Connects and starts the watch, then reports each batch of changes until
-/// it is told to stop (any message on its port). A network failure is not
+/// it is told to stop (any message on its port, with a signal on its
+/// wake-up channel, so the wait for the server ends at once). A network failure is not
 /// the end: it reconnects, 1 to 32 seconds apart, starts the watch again
 /// and reports a [Smb2ChangeAction.overflow], since changes may have been
 /// missed meanwhile. Any other failure, or one before the first watch
@@ -131,15 +138,20 @@ Future<void> watchMain(WatchInit init) async {
           started = true;
           backoff = 1;
         }
-        final events = watcher!.next(
-          timeout: const Duration(milliseconds: 200),
+        // Waits for the changes, the stop, or the next echo: no turn of
+        // the loop while nothing happens.
+        final untilEcho = debugWatchEchoInterval - sinceEcho.elapsed;
+        final events = watcher!.nextOrWake(
+          timeout: untilEcho > Duration.zero ? untilEcho : Duration.zero,
+          wakeFd: init.wakeFd,
         );
         if (events.isNotEmpty) init.replies.send(events);
         if (sinceEcho.elapsed >= debugWatchEchoInterval) {
           client!.echo();
           sinceEcho.reset();
         }
-        // Lets the stop message in.
+        // Lets the stop message in. The channel is never drained: once
+        // signalled, every wait returns at once until the message is here.
         await Future<void>.delayed(Duration.zero);
       } on Smb2Exception catch (e) {
         drop();

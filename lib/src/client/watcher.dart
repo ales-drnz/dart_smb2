@@ -27,6 +27,10 @@ final class Smb2Watcher {
   final List<Smb2ChangeEvent> _events = [];
   Smb2Exception? _failure;
 
+  /// The polls in a row that failed at once (EINTR is worth another; one
+  /// that keeps failing would spin forever).
+  int _pollFailures = 0;
+
   /// The share-relative path of the watched directory.
   final String path;
 
@@ -56,7 +60,13 @@ final class Smb2Watcher {
   /// the connection was lost: [Smb2Exception.isNetworkFailure]) once the
   /// changes before it are returned; the watcher is closed then. Throws
   /// [Smb2ErrorType.state] once closed.
-  List<Smb2ChangeEvent> next({Duration? timeout}) {
+  List<Smb2ChangeEvent> next({Duration? timeout}) =>
+      nextOrWake(timeout: timeout);
+
+  /// [next], which also returns, with no changes, once [wakeFd] is
+  /// readable (polled for [WakeChannel.pollEvents]; it is not drained).
+  @internal
+  List<Smb2ChangeEvent> nextOrWake({Duration? timeout, int? wakeFd}) {
     final clock = Stopwatch()..start();
     var last = false;
     while (true) {
@@ -91,11 +101,27 @@ final class Smb2Watcher {
         }
       }
       final ctx = _client._ctx;
-      final revents = pollSocket(
-        smb2_get_fd(ctx),
-        smb2_which_events(ctx),
-        wait,
-      );
+      final int revents;
+      if (wakeFd == null) {
+        final polled = pollSocket(
+          smb2_get_fd(ctx),
+          smb2_which_events(ctx),
+          wait,
+        );
+        _pollFailed(polled < 0);
+        revents = polled < 0 ? 0 : polled;
+      } else {
+        final polled = pollSocketAndWake(
+          smb2_get_fd(ctx),
+          smb2_which_events(ctx),
+          wakeFd,
+          WakeChannel.pollEvents,
+          wait,
+        );
+        _pollFailed(polled.failed);
+        if (polled.woke) last = true;
+        revents = polled.revents;
+      }
       if (revents > 0 && smb2_service(ctx, revents) < 0) {
         final e = _error(ctx, 'Watch failed', path: path);
         _failure = e.isNetworkFailure
@@ -106,6 +132,22 @@ final class Smb2Watcher {
                 path: path,
               );
       }
+    }
+  }
+
+  /// Counts a poll that [failed]; after 100 in a row the watch fails with
+  /// a [Smb2ErrorType.connection] error, reported by [next] as any other.
+  void _pollFailed(bool failed) {
+    if (!failed) {
+      _pollFailures = 0;
+      return;
+    }
+    if (++_pollFailures > 100) {
+      _failure ??= Smb2Exception(
+        'Poll failed',
+        type: Smb2ErrorType.connection,
+        path: path,
+      );
     }
   }
 
