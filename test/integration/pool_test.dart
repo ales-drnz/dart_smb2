@@ -100,6 +100,17 @@ void main() {
       expect(shares.map((s) => s.name), contains(server.share));
     });
 
+    test('listSharesOn reports the failure of its isolate', () async {
+      await expectLater(
+        Smb2Pool.listSharesOn(
+          host: server.host,
+          user: server.user,
+          password: 'wrong',
+        ),
+        throwsA(isA<Smb2Exception>()),
+      );
+    });
+
     test('listSharesOn signs when asked', () async {
       final shares = await Smb2Pool.listSharesOn(
         host: server.host,

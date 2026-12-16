@@ -168,6 +168,54 @@ void main() {
   });
 
   group('cancellation', () {
+    test('ends a connect the server does not answer at once', () async {
+      proxy.mode = ProxyMode.blackhole;
+      final token = Smb2CancelToken();
+      final connecting = Smb2Pool.connect(
+        host: proxy.host,
+        share: server.share,
+        user: server.user,
+        password: server.password,
+        workers: 2,
+        cancelToken: token,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final clock = Stopwatch()..start();
+      token.cancel();
+      await expectLater(connecting, throwsType(Smb2ErrorType.cancelled));
+      expect(clock.elapsed, lessThan(const Duration(seconds: 2)));
+      await expectLater(
+        Smb2Pool.connect(
+          host: server.host,
+          share: server.share,
+          user: server.user,
+          password: server.password,
+          cancelToken: token,
+        ),
+        throwsType(Smb2ErrorType.cancelled),
+      );
+    });
+
+    test('ends a share listing the server does not answer at once', () async {
+      proxy.mode = ProxyMode.blackhole;
+      final token = Smb2CancelToken();
+      final listing = Smb2Pool.listSharesOn(
+        host: proxy.host,
+        user: server.user,
+        password: server.password,
+        cancelToken: token,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final clock = Stopwatch()..start();
+      token.cancel();
+      await expectLater(listing, throwsType(Smb2ErrorType.cancelled));
+      expect(clock.elapsed, lessThan(const Duration(seconds: 2)));
+      await expectLater(
+        Smb2Pool.listSharesOn(host: server.host, cancelToken: token),
+        throwsType(Smb2ErrorType.cancelled),
+      );
+    });
+
     test('ends a call waiting for a reconnect at once', () async {
       final pool = await connectPool(
         workers: 1,
@@ -738,6 +786,9 @@ void main() {
         );
         t1.cancel();
         await expectLater(write, throwsType(Smb2ErrorType.cancelled));
+        // The write is over: the read's token cannot reach a sync worker
+        // still in the write, which would drop it as another call's.
+        await w.handleCount();
         final t2 = Smb2CancelToken();
         final read = pool.readFile(seedFile, cancelToken: t2);
         t2.cancel();

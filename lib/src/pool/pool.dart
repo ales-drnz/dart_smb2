@@ -111,6 +111,10 @@ final class Smb2Pool extends _PoolCore
   /// other calls are still served in turn, and serve the ones in flight
   /// while they wait. A stream then keeps its next chunk queued even on a
   /// pool of one worker.
+  ///
+  /// [cancelToken] ends the connect at once with a
+  /// [Smb2ErrorType.cancelled] error: the workers' isolates are dropped,
+  /// and what libsmb2 is in the middle of ends within [timeout].
   static Future<Smb2Pool> connect({
     required String host,
     required String share,
@@ -124,6 +128,7 @@ final class Smb2Pool extends _PoolCore
     bool signing = false,
     Smb2Version version = Smb2Version.any,
     bool pipelined = false,
+    Smb2CancelToken? cancelToken,
   }) async {
     if (workers < 1) {
       throw const Smb2Exception(
@@ -149,13 +154,17 @@ final class Smb2Pool extends _PoolCore
       version: version,
       pipelined: pipelined,
     );
+    cancelToken?.throwIfCancelled();
     final spawned = await Future.wait(
-      List.generate(workers, (_) => _spawnResult(params)),
+      List.generate(workers, (_) => _spawnResult(params, cancelToken)),
     );
     final failure = spawned.whereType<Smb2Exception>().firstOrNull;
-    if (failure != null) {
+    if (failure != null || (cancelToken?.isCancelled ?? false)) {
       await Future.wait(spawned.whereType<Worker>().map((w) => w.close()));
-      throw failure;
+      if (cancelToken != null && cancelToken.isCancelled) {
+        throw cancelToken.cancelledException();
+      }
+      throw failure!;
     }
     final pool = Smb2Pool._([
       for (final (i, w) in spawned.indexed)
@@ -167,16 +176,22 @@ final class Smb2Pool extends _PoolCore
     return pool;
   }
 
-  static Future<Object> _spawnResult(ConnectParams params) =>
-      Worker.spawn(params).then<Object>(
-        (w) => w,
-        onError: (Object e) => e is Smb2Exception
-            ? e
-            : Smb2Exception('Cannot start a worker: $e', cause: e),
-      );
+  static Future<Object> _spawnResult(
+    ConnectParams params,
+    Smb2CancelToken? cancelToken,
+  ) => Worker.spawn(params, abort: cancelToken).then<Object>(
+    (w) => w,
+    onError: (Object e) => e is Smb2Exception
+        ? e
+        : Smb2Exception('Cannot start a worker: $e', cause: e),
+  );
 
   /// Lists the shares of [host] from a short-lived isolate, without a pool.
   /// [seal], [signing] and [version] work as in [connect].
+  ///
+  /// [cancelToken] ends the call at once with a [Smb2ErrorType.cancelled]
+  /// error: the isolate is dropped, and what libsmb2 is in the middle of
+  /// ends within [timeout].
   static Future<List<Smb2ShareInfo>> listSharesOn({
     required String host,
     String? user,
@@ -186,20 +201,70 @@ final class Smb2Pool extends _PoolCore
     bool seal = false,
     bool signing = false,
     Smb2Version version = Smb2Version.any,
-  }) {
-    return Isolate.run(
-      () => Smb2Client.listShares(
-        host: host,
-        user: user,
-        password: password,
-        domain: domain,
-        timeout: timeout,
-        seal: seal,
-        signing: signing,
-        version: version,
-      ),
-      debugName: 'dart_smb2 listShares',
-    );
+    Smb2CancelToken? cancelToken,
+  }) async {
+    cancelToken?.throwIfCancelled();
+    final done = Completer<List<Smb2ShareInfo>>();
+    final port = RawReceivePort((Object? m) {
+      if (done.isCompleted) return;
+      switch (m) {
+        case List<Smb2ShareInfo>():
+          done.complete(m);
+        case Smb2Exception():
+          done.completeError(m);
+        case List<Object?>(:final first):
+          // onError: [error, stack].
+          done.completeError(
+            Smb2Exception(
+              'The share listing isolate failed: $first',
+              type: Smb2ErrorType.connection,
+              cause: first,
+            ),
+          );
+        default:
+          // onExit before a reply.
+          done.completeError(
+            const Smb2Exception(
+              'The share listing isolate exited',
+              type: Smb2ErrorType.connection,
+            ),
+          );
+      }
+    }, 'dart_smb2 listShares');
+    final unlink =
+        cancelToken?.register(() {
+          if (!done.isCompleted) {
+            done.completeError(cancelToken.cancelledException());
+          }
+        }) ??
+        () {};
+    Isolate? isolate;
+    try {
+      isolate = await Isolate.spawn(
+        _listShares,
+        (
+          port.sendPort,
+          host,
+          user,
+          password,
+          domain,
+          timeout,
+          seal,
+          signing,
+          version,
+        ),
+        onExit: port.sendPort,
+        onError: port.sendPort,
+        debugName: 'dart_smb2 listShares',
+      );
+      if (done.isCompleted) isolate.kill(priority: Isolate.immediate);
+      return await done.future;
+    } finally {
+      unlink();
+      // A cancelled listing's isolate goes; one that answered is exiting.
+      isolate?.kill(priority: Isolate.immediate);
+      port.close();
+    }
   }
 
   /// Opens [path], runs [body] with the open [Smb2File], and closes it on
@@ -281,3 +346,39 @@ final class Smb2Pool extends _PoolCore
 }
 
 void _noop() {}
+
+/// Entry point of the isolate of [Smb2Pool.listSharesOn]: sends the shares,
+/// or the [Smb2Exception] the listing failed with.
+void _listShares(
+  (
+    SendPort,
+    String,
+    String?,
+    String?,
+    String?,
+    Duration,
+    bool,
+    bool,
+    Smb2Version,
+  )
+  args,
+) {
+  final (reply, host, user, password, domain, timeout, seal, signing, version) =
+      args;
+  try {
+    reply.send(
+      Smb2Client.listShares(
+        host: host,
+        user: user,
+        password: password,
+        domain: domain,
+        timeout: timeout,
+        seal: seal,
+        signing: signing,
+        version: version,
+      ),
+    );
+  } on Smb2Exception catch (e) {
+    reply.send(e);
+  }
+}
