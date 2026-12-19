@@ -73,9 +73,40 @@ final _WsaPoll? _wsaPoll = Platform.isWindows
       ).lookupFunction<_WsaPollC, _WsaPoll>('WSAPoll')
     : null;
 
+/// Where the C library keeps this thread's `errno`: `__errno_location` on
+/// glibc and musl, `__errno` on bionic, `__error` on Darwin. Null on
+/// Windows, whose `WSAPoll` is not interrupted by signals.
+final Pointer<Int> Function()? _errnoLocation = () {
+  if (Platform.isWindows) return null;
+  final process = DynamicLibrary.process();
+  for (final name in ['__errno_location', '__errno', '__error']) {
+    if (process.providesSymbol(name)) {
+      return process
+          .lookupFunction<Pointer<Int> Function(), Pointer<Int> Function()>(
+            name,
+          );
+    }
+  }
+  return null;
+}();
+
+/// `EINTR`, 4 in every C library dart_smb2 runs on.
+const _eintr = 4;
+
+/// Whether the poll that just failed was cut short by a signal. The Dart
+/// VM's sampling profiler (on in a debug Flutter app with DevTools, or
+/// `dart --profiler`) sends one to every thread about once a millisecond,
+/// and `poll` is never restarted: such a poll found nothing, and is no
+/// failure.
+bool _interrupted() {
+  final location = _errnoLocation;
+  return location != null && location().value == _eintr;
+}
+
 /// Waits up to [timeoutMs] milliseconds (-1: no limit) for [events] on the
 /// socket [fd], and returns the events that happened: 0 when the time ran
-/// out, -1 when poll failed (EINTR included; the caller polls again).
+/// out or a signal cut the wait short (the caller polls again), -1 when
+/// poll failed.
 int pollSocket(int fd, int events, int timeoutMs) {
   if (_wsaPoll case final wsaPoll?) {
     final pfd = calloc<_WsaPollFd>();
@@ -95,7 +126,8 @@ int pollSocket(int fd, int events, int timeoutMs) {
       ..fd = fd
       ..events = events;
     final rc = _posixPoll!(pfd, 1, timeoutMs);
-    return rc < 0 ? -1 : (rc == 0 ? 0 : pfd.ref.revents & 0xFFFF);
+    if (rc < 0) return _interrupted() ? 0 : -1;
+    return rc == 0 ? 0 : pfd.ref.revents & 0xFFFF;
   } finally {
     calloc.free(pfd);
   }
@@ -103,9 +135,10 @@ int pollSocket(int fd, int events, int timeoutMs) {
 
 /// Waits up to [timeoutMs] milliseconds for [events] on the socket [fd] or
 /// for [wakeEvents] on [wakeFd], and returns the socket's events (0 when
-/// none, or when poll failed: EINTR included) and whether [wakeFd] is
-/// readable. A negative [fd], a context with no socket, is left out: only
-/// [wakeFd] is waited for then. `failed` is true when poll itself failed.
+/// none, or when poll failed) and whether [wakeFd] is readable. A negative
+/// [fd], a context with no socket, is left out: only [wakeFd] is waited for
+/// then. `failed` is true when poll itself failed; a wait a signal cut
+/// short is no failure, only a poll that found nothing.
 ({int revents, bool woke, bool failed}) pollSocketAndWake(
   int fd,
   int events,
@@ -194,7 +227,9 @@ int pollSocket(int fd, int events, int timeoutMs) {
     ..events = events
     ..revents = 0;
   final rc = _posixPoll!(p, withSocket ? 2 : 1, timeoutMs);
-  if (rc <= 0) return (revents: 0, woke: false, failed: rc < 0);
+  if (rc <= 0) {
+    return (revents: 0, woke: false, failed: rc < 0 && !_interrupted());
+  }
   return (
     revents: withSocket ? p[1].revents & 0xFFFF : 0,
     woke: p[0].revents != 0,

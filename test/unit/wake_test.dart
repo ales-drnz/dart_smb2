@@ -6,6 +6,8 @@
 /// on it beside a socket.
 library;
 
+import 'dart:io';
+
 import 'package:dart_smb2/src/ffi/poll.dart';
 import 'package:dart_smb2/src/ffi/wake.dart';
 import 'package:test/test.dart';
@@ -36,6 +38,30 @@ void main() {
     expect(WakeChannel.readTokens(wake.readFd), sent);
     expect(woke(wake), isFalse);
   });
+
+  test(
+    'a poll cut short by the profiler is no failure',
+    () async {
+      // The VM's sampling profiler signals each thread about once a
+      // millisecond, and poll() returns EINTR: a watch or a pipelined
+      // worker that counted those as failures gave up in ~100 ms.
+      final run = await Process.run(Platform.resolvedExecutable, [
+        '--profiler',
+        'test/_helpers/poll_under_profiler.dart',
+      ]);
+      expect(run.exitCode, 0, reason: '${run.stdout}${run.stderr}');
+      final m = RegExp(
+        r'early (\d+) failed (\d+)',
+      ).firstMatch(run.stdout as String);
+      expect(m, isNotNull, reason: '${run.stdout}${run.stderr}');
+      expect(int.parse(m![2]!), 0, reason: 'polls that said they failed');
+      // The signals came (the Linux profiler sends them; macOS suspends
+      // threads instead), so the check above saw them.
+      if (Platform.isLinux) expect(int.parse(m[1]!), greaterThan(10));
+    },
+    skip: Platform.isWindows ? 'WSAPoll is not interrupted by signals' : null,
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
 
   test('a poll without a signal waits out its timeout', () {
     final clock = Stopwatch()..start();

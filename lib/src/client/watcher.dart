@@ -27,8 +27,8 @@ final class Smb2Watcher {
   final List<Smb2ChangeEvent> _events = [];
   Smb2Exception? _failure;
 
-  /// The polls in a row that failed at once (EINTR is worth another; one
-  /// that keeps failing would spin forever).
+  /// The polls in a row that failed (one that keeps failing would spin
+  /// forever; a signal's EINTR is not counted, see `pollSocket`).
   int _pollFailures = 0;
 
   /// The share-relative path of the watched directory.

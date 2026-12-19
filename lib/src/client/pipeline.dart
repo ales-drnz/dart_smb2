@@ -246,8 +246,8 @@ final class Smb2Pipeline {
       timeoutMs,
     );
     if (polled.failed) {
-      // EINTR is worth another poll; a poll that keeps failing at once
-      // would spin until the requests time out.
+      // A poll that keeps failing at once would spin until the requests
+      // time out (a signal's EINTR is no failure, see pollSocketAndWake).
       if (++_pollFailures > 100) {
         _drop(ctx);
         throw const Smb2Exception(
