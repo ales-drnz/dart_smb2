@@ -303,6 +303,29 @@ void main() {
       );
     });
 
+    test('a cancelled share listing still logs off', () async {
+      // Its own user, so the sessions of the other tests do not count. The
+      // listing's isolate is in the connect when the token comes; once the
+      // server answers it lists, logs off and frees its context.
+      proxy.holdNewReplies = true;
+      final token = Smb2CancelToken();
+      final listing = Smb2Pool.listSharesOn(
+        host: proxy.host,
+        user: emptyPasswordUser,
+        password: '',
+        cancelToken: token,
+      );
+      await eventually(() => proxy.forwarded > 0);
+      token.cancel();
+      await expectLater(listing, throwsType(Smb2ErrorType.cancelled));
+      proxy
+        ..holdNewReplies = false
+        ..releaseReplies();
+      // A killed isolate would leave its session open from here on.
+      await Future<void>.delayed(const Duration(seconds: 2));
+      expect(await sessionsOf(emptyPasswordUser), 0);
+    });
+
     test('ends a call waiting for a reconnect at once', () async {
       final pool = await connectPool(
         workers: 1,

@@ -49,11 +49,11 @@ final secure = await Smb2Pool.connect(
 
 ## Choosing the settings
 
-The pool is safe to call from any isolate, with as many calls at once as you like: it queues them on its workers, and needs no lock of yours around it. A lock would serialize the calls the workers could serve side by side.
+The pool is safe to call concurrently, from the isolate that connected it, with as many calls at once as you like: it queues them on its workers, and needs no lock of yours around it. A lock would serialize the calls the workers could serve side by side.
 
 - `workers`: how many calls run at once. 4 suits most apps; 1 or 2 is enough for one stream at a time.
 - `interactiveWorkers: 1` keeps one worker for the short calls, so a listing or a `stat` answers while a stream or a download reads.
-- For a small part of a file (the tags, a cover), call `readFileRange`: one request opens, reads and closes, against four with `openFile`, `readFromHandle` and `closeHandle`.
+- For a small part of a file (the tags, a cover), call `readFileRange`: one request opens, reads and closes, against three with `openFile`, `readFromHandle` and `closeHandle`.
 - To play a file, call `streamFile` and seek with `start` and `end`. The open brings the first chunk, and the next one is read while the player decodes the current one.
 
 A media player, for example:

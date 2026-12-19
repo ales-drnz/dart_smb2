@@ -225,6 +225,10 @@ final class TcpProxy {
   /// What happens to the next connections.
   ProxyMode mode = ProxyMode.forward;
 
+  /// Whether the next connections start with their replies held, as after
+  /// [holdReplies].
+  bool holdNewReplies = false;
+
   TcpProxy._(this._server);
 
   /// A proxy on a free port of the loopback.
@@ -259,7 +263,9 @@ final class TcpProxy {
           client.destroy();
           return;
         }
-        _links.add(_Link(client, upstream));
+        final link = _Link(client, upstream);
+        if (holdNewReplies) link._down.pause();
+        _links.add(link);
     }
   }
 

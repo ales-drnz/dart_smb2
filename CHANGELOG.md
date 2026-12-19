@@ -12,7 +12,7 @@
 ### All platforms
 **Added**
 - `Smb2Pool.connect` and `Smb2Client.connect` take `connectTimeout`, which bounds the connections and the reconnects instead of the calls' `timeout`.
-- `Smb2Pool.connect` takes `idleCheck`: a worker idle for 30 s checks its line with an echo and reconnects before a call finds it dead.
+- `Smb2Pool.connect` takes `idleCheck`, on by default: a worker idle for 30 s checks its line with an echo and reconnects before a call finds it dead. `Duration.zero` turns it off.
 - `Smb2Pool.connect` and `Smb2Pool.listSharesOn` take a `cancelToken`, which ends them at once with a `cancelled` error.
 - `streamFile` takes `start` and `end`, to stream a part of a file from the point a player seeks to.
 - A pool handle opened for reading knows the `size` of its file, and every pool handle has `read`, `write` and `close`.
@@ -31,6 +31,7 @@
 
 **Fixed**
 - `Smb2Watcher.next` no longer spins when every poll of its socket fails: after 100 in a row the watch fails with `connection`.
+- A poll cut short by a signal, as the Dart VM's profiler does about once a millisecond in a debug app with DevTools, no longer counts as a failed poll: a pipelined worker dropped its connection after 100 of them.
 
 ## [0.6.0] - 15-12-2026
 

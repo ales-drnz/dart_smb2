@@ -126,7 +126,8 @@ final class Smb2Pool extends _PoolCore
   ///
   /// [cancelToken] ends the connect at once with a
   /// [Smb2ErrorType.cancelled] error: the workers' isolates are dropped,
-  /// and what libsmb2 is in the middle of ends within [timeout].
+  /// and what libsmb2 is in the middle of ends within [connectTimeout],
+  /// or [timeout] without it.
   static Future<Smb2Pool> connect({
     required String host,
     required String share,
@@ -207,8 +208,8 @@ final class Smb2Pool extends _PoolCore
   /// [seal], [signing] and [version] work as in [connect].
   ///
   /// [cancelToken] ends the call at once with a [Smb2ErrorType.cancelled]
-  /// error: the isolate is dropped, and what libsmb2 is in the middle of
-  /// ends within [timeout].
+  /// error. The isolate is left to finish, within [timeout], and to free
+  /// its connection; its answer is dropped.
   static Future<List<Smb2ShareInfo>> listSharesOn({
     required String host,
     String? user,
@@ -222,6 +223,8 @@ final class Smb2Pool extends _PoolCore
   }) async {
     cancelToken?.throwIfCancelled();
     final done = Completer<List<Smb2ShareInfo>>();
+    // A cancel completes it before a failed spawn could be awaited.
+    done.future.ignore();
     final port = RawReceivePort((Object? m) {
       if (done.isCompleted) return;
       switch (m) {
@@ -255,9 +258,8 @@ final class Smb2Pool extends _PoolCore
           }
         }) ??
         () {};
-    Isolate? isolate;
     try {
-      isolate = await Isolate.spawn(
+      await Isolate.spawn(
         _listShares,
         (
           port.sendPort,
@@ -274,12 +276,12 @@ final class Smb2Pool extends _PoolCore
         onError: port.sendPort,
         debugName: 'dart_smb2 listShares',
       );
-      if (done.isCompleted) isolate.kill(priority: Isolate.immediate);
       return await done.future;
     } finally {
       unlink();
-      // A cancelled listing's isolate goes; one that answered is exiting.
-      isolate?.kill(priority: Isolate.immediate);
+      // The isolate is not killed: a kill skips the finally that destroys
+      // its libsmb2 context, whose socket and session would stay open. A
+      // cancelled one finishes on its own and its answer finds no port.
       port.close();
     }
   }
