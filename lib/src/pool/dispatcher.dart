@@ -109,10 +109,12 @@ abstract class _PoolCore {
           (_) {},
           onError: (Object e) async {
             if (e is Smb2Exception && e.isNetworkFailure && !_closed) {
-              await _reconnect(
-                slot,
-                worker,
-              ).then<void>((_) {}, onError: (Object _) {});
+              await _reconnect(slot, worker).then<void>(
+                (_) {},
+                onError: (Object why) {
+                  if (why is Smb2Exception) slot.lost = (worker, why);
+                },
+              );
             }
           },
         );
@@ -259,16 +261,24 @@ abstract class _PoolCore {
         await _orCancel(_pickLater(request), cancelToken, path);
     // Each slot at most once: a slot picked again after a check is checked
     // in turn, as another worker's line may have died in the same pause.
+    var checked = false;
     for (var tries = 0; tries < _slots.length; tries++) {
       final check = _checkBeforeUse(slot, cancelToken, path);
       if (check == null) break;
       await check;
+      checked = true;
+      _ensureOpen(path);
       if (slot.worker.isUsable && slot.reconnecting == null) break;
       // The reconnect failed, or another call's is under way: a live
       // worker may take the call.
       slot =
           _pickNow(request) ??
           await _orCancel(_pickLater(request), cancelToken, path);
+    }
+    // The check found the line dead and could not reconnect, and no live
+    // worker is left: its failure is the call's, without a second wait.
+    if (checked) {
+      if (slot.lostOnProbe case final why?) throw why;
     }
     final worker = slot.worker;
     // A worker already dead never sends the request: repeating it is safe
@@ -331,6 +341,7 @@ abstract class _PoolCore {
       await check;
       _ensureOpen(path);
       _ensureHandleOpen(handle);
+      if (handle.slot.lostOnProbe case final why?) throw why;
     }
     final reconnecting = handle.slot.reconnecting;
     if (reconnecting != null) {

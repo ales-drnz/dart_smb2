@@ -278,14 +278,62 @@ final class Worker {
       return worker;
     }
 
-    isolate.kill(priority: Isolate.immediate);
-    port.close();
-    // A worker polls its channel, or has a call interrupted by it, only
-    // once it is Ready.
-    channel.close();
-    cancels.close();
+    if (identical(reply, _aborted)) {
+      _reap(isolate, port, channel, wake: wake != null, cancels: cancels);
+    } else {
+      isolate.kill(priority: Isolate.immediate);
+      port.close();
+      // A worker polls its channel, or has a call interrupted by it, only
+      // once it is Ready.
+      channel.close();
+      cancels.close();
+    }
     throw _notReady(reply, limit);
   }
+
+  /// Lets a worker whose spawn was aborted end on its own, instead of
+  /// killing it: a kill lands only once its connect returns, and then runs
+  /// nothing more, so a connect that succeeded would leave its socket, its
+  /// session on the server and its context behind. Once it is [Ready] it
+  /// is sent a [Close], which logs off; its channels are closed once it
+  /// has exited. One that has not exited within [reapLimit] is killed.
+  static void _reap(
+    Isolate isolate,
+    RawReceivePort port,
+    WakeChannel channel, {
+    required bool wake,
+    required WakeChannel cancels,
+  }) {
+    late final Timer limit;
+    void gone() {
+      limit.cancel();
+      port.close();
+      channel.close();
+      cancels.close();
+    }
+
+    limit = Timer(reapLimit, () {
+      isolate.kill(priority: Isolate.immediate);
+      gone();
+    });
+    port.handler = (Object? m) {
+      switch (m) {
+        case Ready(:final commands):
+          commands.send(const Call(0, Close()));
+          if (wake) channel.signal();
+        case null:
+          // onExit.
+          gone();
+        default:
+        // A Failure, or onError's [error, stack]: onExit follows.
+      }
+    };
+  }
+
+  /// How long a worker whose spawn was aborted has to end on its own: its
+  /// connect, bounded by its timeout, and its logoff.
+  @visibleForTesting
+  static Duration reapLimit = const Duration(seconds: 90);
 
   /// Why a worker that answered [reply] to its connect, instead of [Ready],
   /// is not one: [limit] is the wait [_spawn] gave it.

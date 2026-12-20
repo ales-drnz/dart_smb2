@@ -40,6 +40,19 @@ final class Slot {
   /// to, while there is one.
   Future<void>? probe;
 
+  /// The worker a [Probe] found dead, with why its reconnect then failed:
+  /// a call that waited for that probe fails with it instead of trying the
+  /// same reconnect again at once.
+  (Worker, Smb2Exception)? lost;
+
+  /// Why the reconnect of [worker] that a probe started failed, while
+  /// [worker] is still that dead one; null otherwise.
+  Smb2Exception? get lostOnProbe => switch (lost) {
+    (final dead, final why) when identical(dead, worker) && !dead.isUsable =>
+      why,
+    _ => null,
+  };
+
   /// Whether the slot is one of the pool's interactive workers, which
   /// serve the [Interactive] requests while the others serve the rest.
   final bool interactive;

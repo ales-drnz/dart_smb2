@@ -181,6 +181,69 @@ void main() {
       }
     });
 
+    test(
+      'a call whose check cannot reconnect fails without a second try',
+      () async {
+        Smb2Pool.debugIdleTimer = false;
+        addTearDown(() => Smb2Pool.debugIdleTimer = true);
+        final pool = await Smb2Pool.connect(
+          host: proxy.host,
+          share: server.share,
+          user: server.user,
+          password: server.password,
+          workers: 1,
+          timeout: const Duration(seconds: 20),
+          connectTimeout: const Duration(seconds: 2),
+          idleCheck: const Duration(seconds: 1),
+        );
+        try {
+          final handle = await pool.openFile(seedFile);
+          // The line dies and the server stops taking connections.
+          proxy.freeze();
+          proxy.mode = ProxyMode.blackhole;
+          await Future<void>.delayed(const Duration(milliseconds: 1200));
+          var spawns = Worker.debugSpawns;
+          final clock = Stopwatch()..start();
+          await expectLater(
+            pool.stat(seedFile),
+            throwsA(
+              isA<Smb2Exception>().having(
+                (e) => e.isNetworkFailure,
+                'net',
+                isTrue,
+              ),
+            ),
+          );
+          // One reconnect, the check's: the echo's 5 s, the logoff's 5 s at
+          // most and one connect of 2 s, not a second connect after them.
+          expect(Worker.debugSpawns - spawns, 1);
+          expect(clock.elapsed, lessThan(const Duration(seconds: 18)));
+          // A handle's call too.
+          proxy.mode = ProxyMode.forward;
+          await eventually(() => poolWorkers(pool).single.isUsable);
+          await pool.readFromHandle(handle, length: 16);
+          proxy.freeze();
+          proxy.mode = ProxyMode.blackhole;
+          await Future<void>.delayed(const Duration(milliseconds: 1200));
+          spawns = Worker.debugSpawns;
+          await expectLater(
+            pool.readFromHandle(handle, length: 16),
+            throwsA(
+              isA<Smb2Exception>().having(
+                (e) => e.isNetworkFailure,
+                'net',
+                isTrue,
+              ),
+            ),
+          );
+          expect(Worker.debugSpawns - spawns, 1);
+        } finally {
+          proxy.mode = ProxyMode.forward;
+          await pool.disconnect();
+        }
+      },
+    );
+
     test('an echo goes before a call only after that long idle', () async {
       Smb2Pool.debugIdleTimer = false;
       addTearDown(() => Smb2Pool.debugIdleTimer = true);
@@ -383,6 +446,30 @@ void main() {
         ..releaseReplies();
       // A killed isolate would leave its session open from here on.
       await Future<void>.delayed(const Duration(seconds: 2));
+      expect(await sessionsOf(emptyPasswordUser), 0);
+    });
+
+    test('a cancelled connect still logs its workers off', () async {
+      // As the share listing above: the workers are in their connect when
+      // the token comes, and connect once the server answers.
+      proxy.holdNewReplies = true;
+      final token = Smb2CancelToken();
+      final connecting = Smb2Pool.connect(
+        host: proxy.host,
+        share: server.share,
+        user: emptyPasswordUser,
+        password: '',
+        workers: 2,
+        cancelToken: token,
+      );
+      await eventually(() => proxy.forwarded >= 2);
+      token.cancel();
+      await expectLater(connecting, throwsType(Smb2ErrorType.cancelled));
+      proxy
+        ..holdNewReplies = false
+        ..releaseReplies();
+      // A killed isolate would leave its session open from here on.
+      await Future<void>.delayed(const Duration(seconds: 3));
       expect(await sessionsOf(emptyPasswordUser), 0);
     });
 
