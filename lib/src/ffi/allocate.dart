@@ -20,9 +20,13 @@ import '../smb2_exception.dart';
 /// package:ffi reports a failed allocation as an [ArgumentError], an
 /// [Error] the caller would not catch; it fails here as an
 /// [Smb2ErrorType.invalidParam], as a length too large to ask for does.
+///
+/// A size the platform's `size_t` does not hold, such as 4 GiB on a 32-bit
+/// device, fails the same way: `malloc` would get it cut to its low bits.
 @internal
 Pointer<Uint8> allocateBytes(int n, String what, [String? path]) {
   try {
+    if (!fitsNative(n, sizeOf<IntPtr>())) throw ArgumentError.value(n);
     return malloc<Uint8>(n);
     // ignore: avoid_catching_errors
   } on ArgumentError {
@@ -33,3 +37,10 @@ Pointer<Uint8> allocateBytes(int n, String what, [String? path]) {
     );
   }
 }
+
+/// Whether [n] bytes can be asked of `malloc` on a platform whose pointers
+/// are [wordBytes] long: on 32 bits, up to 2 GiB, which a Dart typed list
+/// over it can also cover.
+@visibleForTesting
+bool fitsNative(int n, int wordBytes) =>
+    n >= 0 && (wordBytes >= 8 || n <= 0x7FFFFFFF);
