@@ -151,7 +151,7 @@ def architecture(t):
     d.arrow('M330,95 L488,95'); d.text(409, 82, 'calls', size=11)
     d.band(20, 185, 860, 240, 'Worker isolates')
     for x, name in ((180, 'worker 1'), (450, 'worker 2'), (720, 'worker N')):
-        d.node(x, 265, 220, 60, name, 'Smb2Client, sync', role='lib')
+        d.node(x, 265, 220, 60, name, 'sync or pipelined', role='lib')
         d.node(x, 365, 220, 56, 'libsmb2 context', 'one per worker', role='neutral', mono=False)
         d.arrow(f'M{x},295 L{x},335', kind='sec')
     d.arrow('M640,125 L640,160 L180,160 L180,233')
@@ -192,12 +192,12 @@ def reconnect(t):
         d.arrow(f'M{a},{y} L{b + (8 if b < a else -8)},{y}', kind=kind)
         lx = (a + b) / 2 if abs(b - a) < 300 else (min(a, b) + 500) / 2 + 60
         d.text(lx, y - 12, label, mono='(' in label, color='label', size=12)
-    d.text(450, 440, 'mkdir, rmdir, deleteFile, rename: reconnect, but no second try', size=12)
+    d.text(450, 440, 'mkdir, rmdir, deleteFile, rename: the pool looks at the share, and sends them again only when not done', size=12)
     return d
 
 
 def streaming(t):
-    d = D('streaming', 900, 330, t, 'streamFile and downloadToFile: one chunk ahead, a part file renamed at the end')
+    d = D('streaming', 900, 330, t, 'streamFile and downloadToFile: reads kept ahead, a part file renamed at the end')
     d.band(20, 20, 860, 120, 'Worker')
     for x, lab in ((170, 'chunk 1'), (390, 'chunk 2'), (610, 'last chunk')):
         d.node(x, 85, 170, 54, lab, 'read', role='lib', mono=False, size=14)

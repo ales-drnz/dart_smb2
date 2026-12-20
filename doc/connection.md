@@ -30,7 +30,7 @@ The workers connect in parallel. When one of them cannot, the others are closed 
 | `pipelined` | `false` | Experimental: each worker keeps several reads, and the stats and echoes, in flight on its connection |
 | `timeout` | 30 s | Bounds every request, the connection included |
 | `connectTimeout` | `timeout` | Bounds the connections and reconnects instead, so a host that does not answer is given up sooner |
-| `idleCheck` | off | A worker idle this long (the device's sleep included) sends an echo that gives up after 5 s, on a timer and before its next call, and reconnects when its line is dead; `Duration.zero` turns it off |
+| `idleCheck` | off | A worker idle this long (the device's sleep included) sends an echo that gives up after 5 s, on a timer and before its next call, and reconnects when its line is dead; `Duration.zero` turns it off, and a value under a second is refused |
 | `seal` | `false` | Require SMB3 encryption: AES-128-GCM or AES-256-GCM on SMB 3.1.1, AES-128-CCM on 3.0 |
 | `signing` | `false` | Require signed messages |
 | `version` | `Smb2Version.any` | The dialect to negotiate, from `v202` to `v311` |
