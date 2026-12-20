@@ -549,7 +549,9 @@ external void smb2_set_domain(
 /// -ECANCELED and the connection stays up: the call's requests are left to
 /// complete without it. Other tokens are read and dropped. The descriptor
 /// stays the caller's, to close. A token of 0, or SMB2_INVALID_SOCKET,
-/// removes it. A connect is not interrupted.
+/// removes it. A connect is not interrupted. Every request queued when the
+/// token comes is taken as the call's: keep no async request of your own (a
+/// notify, a pipelined read) in flight on a context you interrupt.
 @ffi.Native<ffi.Int Function(ffi.Pointer<smb2_context>, ffi.Int, ffi.Uint64)>(
   isLeaf: true,
 )

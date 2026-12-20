@@ -107,19 +107,12 @@ mixin _PoolWatch on _PoolCore {
             unawaited(stop());
           });
         }
-        try {
-          wake = WakeChannel.open();
-        } catch (e) {
-          finish(
-            Smb2Exception(
-              'Cannot make the wake-up channel of a watch: $e',
-              type: Smb2ErrorType.state,
-              path: path,
-              cause: e,
-            ),
-          );
+        final (channel, refused) = _openWake(path);
+        if (channel == null) {
+          finish(refused);
           return;
         }
+        wake = channel;
         _watches.add(stop);
         port = RawReceivePort((Object? m) {
           switch (m) {
@@ -149,36 +142,64 @@ mixin _PoolWatch on _PoolCore {
               );
           }
         }, 'dart_smb2 watch');
-        try {
-          await Isolate.spawn(
-            watchMain,
-            WatchInit(
-              port!.sendPort,
-              _params,
-              path: path,
-              recursive: recursive,
-              filter: filter,
-              wakeFd: wake!.readFd,
-            ),
-            onExit: port!.sendPort,
-            onError: port!.sendPort,
-            debugName: 'dart_smb2 watch',
-          );
-        } catch (e) {
+        final failed = await _spawnWatch(
+          WatchInit(
+            port!.sendPort,
+            _params,
+            path: path,
+            recursive: recursive,
+            filter: filter,
+            wakeFd: wake!.readFd,
+          ),
+        );
+        if (failed != null) {
           gone();
-          finish(
-            Smb2Exception(
-              'Cannot spawn the watch isolate: $e',
-              type: Smb2ErrorType.state,
-              path: path,
-              cause: e,
-            ),
-          );
+          finish(failed);
         }
       },
       onCancel: stop,
     );
     return controller.stream;
+  }
+
+  /// The wake-up channel of a watch of [path], or why it cannot be made.
+  static (WakeChannel?, Smb2Exception?) _openWake(String path) {
+    try {
+      return (WakeChannel.open(), null);
+    } catch (e) {
+      return (
+        null,
+        Smb2Exception(
+          'Cannot make the wake-up channel of a watch: $e',
+          type: Smb2ErrorType.state,
+          path: path,
+          cause: e,
+        ),
+      );
+    }
+  }
+
+  /// Spawns the isolate of the watch [init] describes, its exit and its
+  /// errors sent to the watch's port too; the reason it could not, or
+  /// null.
+  static Future<Smb2Exception?> _spawnWatch(WatchInit init) async {
+    try {
+      await Isolate.spawn(
+        watchMain,
+        init,
+        onExit: init.replies,
+        onError: init.replies,
+        debugName: 'dart_smb2 watch',
+      );
+      return null;
+    } catch (e) {
+      return Smb2Exception(
+        'Cannot spawn the watch isolate: $e',
+        type: Smb2ErrorType.state,
+        path: init.path,
+        cause: e,
+      );
+    }
   }
 
   /// Why a watch of [path] with [filter] cannot start; null when it can.
