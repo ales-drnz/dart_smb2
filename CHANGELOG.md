@@ -12,7 +12,7 @@
 ### All platforms
 **Added**
 - `Smb2Pool.connect` and `Smb2Client.connect` take `connectTimeout`, which bounds the connections and the reconnects instead of the calls' `timeout`.
-- `Smb2Pool.connect` takes `idleCheck`, on by default: a worker idle for 30 s checks its line with an echo and reconnects before a call finds it dead. `Duration.zero` turns it off.
+- `Smb2Pool.connect` takes `idleCheck`, off by default: a worker idle that long, the device's sleep included, checks its line with an echo, on a timer and before its next call, and reconnects when it is dead, so the call does not wait out its timeout.
 - `Smb2Pool.connect` and `Smb2Pool.listSharesOn` take a `cancelToken`, which ends them at once with a `cancelled` error.
 - `streamFile` takes `start` and `end`, to stream a part of a file from the point a player seeks to.
 - A pool handle opened for reading knows the `size` of its file, and every pool handle has `read`, `write` and `close`.

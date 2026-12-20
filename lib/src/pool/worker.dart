@@ -61,12 +61,20 @@ final class Worker {
   final List<NativeChunk> _orphans = [];
   int _nextId = 1;
 
-  /// Since the last request or reply.
-  final Stopwatch _quiet = Stopwatch()..start();
+  /// When the last request was sent or the last reply came: by the wall
+  /// clock, which goes on while the device sleeps, as a monotonic clock
+  /// does not on every platform (Android, iOS).
+  DateTime _active = DateTime.now();
 
-  /// How long the worker has had nothing to do: zero while it has a
-  /// request.
-  Duration get idleFor => load == 0 ? _quiet.elapsed : Duration.zero;
+  /// How long the worker has had nothing to do, the device's sleep
+  /// included: zero while it has a request.
+  Duration get idleFor {
+    if (load != 0) return Duration.zero;
+    final idle = DateTime.now().difference(_active);
+    // A clock set back is no idleness.
+    return idle.isNegative ? Duration.zero : idle;
+  }
+
   bool _dead = false;
   bool _exited = false;
   Completer<void>? _closing;
@@ -358,7 +366,7 @@ final class Worker {
       return Future.error(_gone(path));
     }
     final id = _nextId++;
-    _quiet.reset();
+    _active = DateTime.now();
     final pending = _Pending<T>(request, path, chunk);
     _pending[id] = pending;
     if (cancelToken != null) {
@@ -396,7 +404,7 @@ final class Worker {
   void _receive(Object? message) {
     switch (message) {
       case Reply(:final id, :final value):
-        _quiet.reset();
+        _active = DateTime.now();
         final pending = _pending.remove(id);
         if (pending == null) {
           final abandoned = _abandoned.remove(id);
@@ -416,7 +424,7 @@ final class Worker {
           pending.complete(_unwrap(value));
         }
       case Failure(:final id):
-        _quiet.reset();
+        _active = DateTime.now();
         final abandoned = _abandoned.remove(id);
         abandoned?.chunk?.release();
         if (abandoned != null && message.toException().isNetworkFailure) {

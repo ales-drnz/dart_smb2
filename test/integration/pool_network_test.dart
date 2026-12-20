@@ -144,6 +144,67 @@ void main() {
       }
     });
 
+    test('a worker idle that long checks its line before a call', () async {
+      // Only the check before the call: the periodic one never runs.
+      Smb2Pool.debugIdleTimer = false;
+      addTearDown(() => Smb2Pool.debugIdleTimer = true);
+      final pool = await Smb2Pool.connect(
+        host: proxy.host,
+        share: server.share,
+        user: server.user,
+        password: server.password,
+        workers: 1,
+        timeout: const Duration(seconds: 20),
+        idleCheck: const Duration(seconds: 1),
+      );
+      try {
+        final handle = await pool.openFile(seedFile);
+        proxy.freeze();
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        final clock = Stopwatch()..start();
+        expect((await pool.stat(seedFile)).size, seedSize);
+        // The echo found the line dead in its 5 s and the worker was
+        // replaced (its logoff waits up to 5 s more): not the 20 s of the
+        // call's own timeout, then the same replacement.
+        const bound = Duration(seconds: 15);
+        expect(clock.elapsed, lessThan(bound));
+        // A handle's worker checks its line too, and the handle is opened
+        // again on the new one.
+        proxy.freeze();
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        clock.reset();
+        expect(await pool.readFromHandle(handle, length: 16), hasLength(16));
+        expect(clock.elapsed, lessThan(bound));
+        await pool.closeHandle(handle);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('an echo goes before a call only after that long idle', () async {
+      Smb2Pool.debugIdleTimer = false;
+      addTearDown(() => Smb2Pool.debugIdleTimer = true);
+      final pool = await Smb2Pool.connect(
+        host: proxy.host,
+        share: server.share,
+        user: server.user,
+        password: server.password,
+        workers: 1,
+        idleCheck: const Duration(seconds: 1),
+      );
+      try {
+        final probes = Smb2Pool.debugProbes;
+        await pool.stat(seedFile);
+        await pool.stat(seedFile);
+        expect(Smb2Pool.debugProbes, probes);
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        await pool.stat(seedFile);
+        expect(Smb2Pool.debugProbes, probes + 1);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
     test('a line that drops has the idle others checked', () async {
       final pool = await Smb2Pool.connect(
         host: proxy.host,
@@ -152,7 +213,6 @@ void main() {
         password: server.password,
         workers: 3,
         timeout: const Duration(seconds: 2),
-        idleCheck: Duration.zero,
       );
       try {
         final spawns = Worker.debugSpawns;

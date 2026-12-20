@@ -71,12 +71,15 @@ final class Smb2Pool extends _PoolCore
   /// when given, bounds the connections instead, the reconnects included,
   /// as in [Smb2Client.connect].
   ///
-  /// A worker that has had nothing to do for [idleCheck] sends an echo
-  /// that gives up after 5 seconds (or [timeout], when
-  /// shorter); one that fails reconnects the worker before a call finds
-  /// its connection dead, and when one line drops the other idle workers
-  /// are checked at once. [Duration.zero] turns the periodic checks
-  /// off; the other lines are still checked when one drops.
+  /// With [idleCheck], a worker that has had nothing to do for that long,
+  /// the device's sleep included, sends an echo that gives up after 5
+  /// seconds (or [timeout], when shorter): on a timer, and before its next
+  /// call. One that fails reconnects the worker, so a call after a long
+  /// pause (an app back from the background, a NAS that restarted) waits
+  /// for the echo rather than for its own [timeout] on a dead line. Off by
+  /// default ([Duration.zero]): an idle pool sends nothing. Whatever it is,
+  /// when one line drops the other idle workers are checked at once, and a
+  /// call on one of them waits for its check.
   ///
   /// After a network failure the pool reconnects the worker and repeats
   /// the call once, when repeating cannot change the outcome: reads,
@@ -138,7 +141,7 @@ final class Smb2Pool extends _PoolCore
     int interactiveWorkers = 0,
     Duration timeout = const Duration(seconds: 30),
     Duration? connectTimeout,
-    Duration idleCheck = const Duration(seconds: 30),
+    Duration idleCheck = Duration.zero,
     bool seal = false,
     bool signing = false,
     Smb2Version version = Smb2Version.any,
@@ -356,6 +359,16 @@ final class Smb2Pool extends _PoolCore
   /// tries again. Shortened by tests.
   @visibleForTesting
   static Duration debugRefusedRetry = const Duration(minutes: 5);
+
+  /// Whether a pool with [connect]'s `idleCheck` checks its idle workers
+  /// on a timer too, besides before a call. Turned off by tests of the
+  /// check before a call.
+  @visibleForTesting
+  static bool debugIdleTimer = true;
+
+  /// The [Probe]s sent so far, in this isolate. For tests.
+  @visibleForTesting
+  static int debugProbes = 0;
 
   /// Server-side copy requests answered so far, in this isolate. For
   /// tests.

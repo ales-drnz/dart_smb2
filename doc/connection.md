@@ -30,7 +30,7 @@ The workers connect in parallel. When one of them cannot, the others are closed 
 | `pipelined` | `false` | Experimental: each worker keeps several reads, and the stats and echoes, in flight on its connection |
 | `timeout` | 30 s | Bounds every request, the connection included |
 | `connectTimeout` | `timeout` | Bounds the connections and reconnects instead, so a host that does not answer is given up sooner |
-| `idleCheck` | 30 s | A worker idle this long sends an echo that gives up after 5 s, and reconnects when its line is dead; `Duration.zero` turns it off |
+| `idleCheck` | off | A worker idle this long (the device's sleep included) sends an echo that gives up after 5 s, on a timer and before its next call, and reconnects when its line is dead; `Duration.zero` turns it off |
 | `seal` | `false` | Require SMB3 encryption: AES-128-GCM or AES-256-GCM on SMB 3.1.1, AES-128-CCM on 3.0 |
 | `signing` | `false` | Require signed messages |
 | `version` | `Smb2Version.any` | The dialect to negotiate, from `v202` to `v311` |
@@ -55,6 +55,7 @@ The pool is safe to call concurrently, from the isolate that connected it, with 
 - `interactiveWorkers: 1` keeps one worker for the short calls, so a listing or a `stat` answers while a stream or a download reads.
 - For a small part of a file (the tags, a cover), call `readFileRange`: one request opens, reads and closes, against three with `openFile`, `readFromHandle` and `closeHandle`.
 - To play a file, call `streamFile` and seek with `start` and `end`. The open brings the first chunk, and the next one is read while the player decodes the current one.
+- `idleCheck` suits a pool kept open for long, idle between uses: after a pause, the first call waits a few seconds at most for a line that died meanwhile, instead of its `timeout`. Each idle worker then sends an echo every `idleCheck` or so; a minute or more keeps that small, on a phone too.
 
 A media player, for example:
 
@@ -67,6 +68,7 @@ final pool = await Smb2Pool.connect(
   workers: 3,
   interactiveWorkers: 1,
   connectTimeout: const Duration(seconds: 5),
+  idleCheck: const Duration(minutes: 1),
 );
 
 // Browsing, on the interactive worker, while a track plays.

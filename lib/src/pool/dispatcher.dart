@@ -61,37 +61,62 @@ abstract class _PoolCore {
   /// connection dead.
   void _startIdleChecks() {
     final every = _params.idleCheck;
-    if (every <= Duration.zero) return;
+    if (every <= Duration.zero || !Smb2Pool.debugIdleTimer) return;
     _idleChecks = Timer.periodic(every ~/ 2, (_) {
       for (final slot in _slots) {
-        if (slot.worker.idleFor >= every) _probe(slot);
+        if (slot.worker.idleFor >= every) _probe(slot).ignore();
       }
     });
   }
 
+  /// Checks [slot]'s line before a call on it: when its worker has been
+  /// idle for [ConnectParams.idleCheck] (an app back from the background,
+  /// whose line may have died meanwhile), or a [Probe] is on its way
+  /// already. A dead line is reconnected first, so the call waits for the
+  /// echo's few seconds rather than for its own timeout.
+  ///
+  /// Null when there is nothing to check: the call then goes on without
+  /// yielding, and a write still copies its bytes before the caller's
+  /// next statement, a close after it still finds it sent.
+  Future<void>? _checkBeforeUse(
+    Slot slot,
+    Smb2CancelToken? cancelToken,
+    String? path,
+  ) {
+    final every = _params.idleCheck;
+    if (slot.probe == null &&
+        (every <= Duration.zero || slot.worker.idleFor < every)) {
+      return null;
+    }
+    return _orCancel(_probe(slot), cancelToken, path);
+  }
+
   /// Sends a [Probe] to [slot]'s worker, if it is live and has none on its
   /// way, and reconnects the slot when it finds the connection dead.
-  void _probe(Slot slot) {
+  /// Completes, never with an error, once the line has answered or the
+  /// slot's reconnect has ended; a probe on its way is shared.
+  Future<void> _probe(Slot slot) {
+    final running = slot.probe;
+    if (running != null) return running;
     final worker = slot.worker;
-    if (_closed ||
-        slot.probing ||
-        slot.reconnecting != null ||
-        !worker.isUsable) {
-      return;
+    if (_closed || slot.reconnecting != null || !worker.isUsable) {
+      return Future.value();
     }
-    slot.probing = true;
-    worker
+    Smb2Pool.debugProbes++;
+    final probe = worker
         .call(const Probe(_probeSeconds))
         .then<void>(
           (_) {},
-          onError: (Object e) {
+          onError: (Object e) async {
             if (e is Smb2Exception && e.isNetworkFailure && !_closed) {
-              _reconnect(slot, worker).ignore();
+              await _reconnect(
+                slot,
+                worker,
+              ).then<void>((_) {}, onError: (Object _) {});
             }
           },
-        )
-        .whenComplete(() => slot.probing = false)
-        .ignore();
+        );
+    return slot.probe = probe.whenComplete(() => slot.probe = null);
   }
 
   /// Number of workers.
@@ -232,6 +257,19 @@ abstract class _PoolCore {
     Slot slot =
         _pickNow(request) ??
         await _orCancel(_pickLater(request), cancelToken, path);
+    // Each slot at most once: a slot picked again after a check is checked
+    // in turn, as another worker's line may have died in the same pause.
+    for (var tries = 0; tries < _slots.length; tries++) {
+      final check = _checkBeforeUse(slot, cancelToken, path);
+      if (check == null) break;
+      await check;
+      if (slot.worker.isUsable && slot.reconnecting == null) break;
+      // The reconnect failed, or another call's is under way: a live
+      // worker may take the call.
+      slot =
+          _pickNow(request) ??
+          await _orCancel(_pickLater(request), cancelToken, path);
+    }
     final worker = slot.worker;
     // A worker already dead never sends the request: repeating it is safe
     // whatever the call.
@@ -288,6 +326,12 @@ abstract class _PoolCore {
     _ensureOpen(path);
     _ensureHandleOpen(handle);
     cancelToken?.throwIfCancelled(path: path);
+    final check = _checkBeforeUse(handle.slot, cancelToken, path);
+    if (check != null) {
+      await check;
+      _ensureOpen(path);
+      _ensureHandleOpen(handle);
+    }
     final reconnecting = handle.slot.reconnecting;
     if (reconnecting != null) {
       await _orCancel(reconnecting, cancelToken, path);
@@ -383,7 +427,9 @@ abstract class _PoolCore {
     // network changed): the idle workers are checked at once.
     if (slot.failures == 0) {
       for (final other in _slots) {
-        if (!identical(other, slot) && other.worker.load == 0) _probe(other);
+        if (!identical(other, slot) && other.worker.load == 0) {
+          _probe(other).ignore();
+        }
       }
     }
     final done = future.then<void>(
