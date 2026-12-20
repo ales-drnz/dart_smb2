@@ -101,10 +101,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           // A chunk waits here while the listener holds the one before, and
           // no read is sent meanwhile: depth + 1 in memory at most.
           while (controller.isPaused && !stopped && !reads.isCancelled) {
-            await Future.any([
-              (resumed ??= Completer<void>()).future,
-              reads.whenCancelled,
-            ]);
+            await (resumed ??= Completer<void>()).future;
           }
           if (stopped) return;
           reads.throwIfCancelled(path: path);
@@ -142,6 +139,9 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
       resumed = null;
     }
 
+    // A cancel wakes a paused stream too: one registration for the whole
+    // stream, not a listener per pause.
+    reads.register(wake);
     controller.onListen = () => pumping = pump();
     controller.onResume = wake;
     controller.onCancel = () {
