@@ -521,6 +521,33 @@ void main() {
       }
     });
 
+    test('fails a mkdir it cannot look at after one connect', () async {
+      const connect = Duration(seconds: 2);
+      final pool = await connectPool(
+        workers: 1,
+        host: proxy.host,
+        connectTimeout: connect,
+      );
+      try {
+        proxy
+          ..mode = ProxyMode.blackhole
+          ..drop();
+        final clock = Stopwatch()..start();
+        await expectLater(
+          pool.mkdir(scratch.path('dead_mkdir')),
+          throwsA(
+            isA<Smb2Exception>().having((e) => e.isNetworkFailure, 'net', true),
+          ),
+        );
+        // The reconnect that failed is the only one: no worker is left to
+        // look at the share with, so the call does not try another.
+        expect(clock.elapsed, lessThan(connect * 1.75));
+      } finally {
+        proxy.mode = ProxyMode.forward;
+        await pool.disconnect();
+      }
+    });
+
     test('does not hold up disconnect while it connects', () async {
       final pool = await connectPool(
         workers: 1,

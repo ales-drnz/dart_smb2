@@ -99,7 +99,7 @@ mixin _PoolCalls on _PoolCore {
   /// at the share. True: the server did it before the connection dropped,
   /// and the call succeeds. False: it did not, and the request is sent
   /// again, once. Null, or a look that fails: the failure reaches the
-  /// caller.
+  /// caller, as it does at once when no worker is live to look with.
   Future<void> _verified(
     Request<void> request, {
     required String path,
@@ -115,6 +115,9 @@ mixin _PoolCalls on _PoolCore {
       );
     } on Smb2Exception catch (e) {
       if (!e.isNetworkFailure || _closed) rethrow;
+      // The slot's reconnect failed and no other worker is live: a look
+      // would only reconnect again, and wait as long once more.
+      if (!_slots.any((s) => s.worker.isUsable)) rethrow;
       final bool? outcome;
       try {
         outcome = await done();

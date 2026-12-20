@@ -96,6 +96,7 @@ Future<Smb2Pool> connectPool({
   int workers = 2,
   int interactiveWorkers = 0,
   Duration? timeout,
+  Duration? connectTimeout,
   String? host,
   bool? pipelined,
 }) => Smb2Pool.connect(
@@ -106,6 +107,7 @@ Future<Smb2Pool> connectPool({
   workers: workers,
   interactiveWorkers: interactiveWorkers,
   timeout: timeout ?? const Duration(seconds: 30),
+  connectTimeout: connectTimeout,
   pipelined: pipelined ?? pipelinedRun,
 );
 
