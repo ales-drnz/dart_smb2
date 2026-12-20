@@ -261,6 +261,53 @@ void main() {
     });
   });
 
+  // A server may answer a READ with fewer bytes than the file has there.
+  // The fake file is 300000 bytes and its first READ, the one in the
+  // compound with the open, gets 7: the call reads the rest instead of
+  // taking them for the end of the file.
+  group('a short first read', () {
+    for (final (op, expected) in const [
+      ('readfile', 300000),
+      ('readrange', 200000),
+      ('preadfile', 300000),
+      ('prange', 200000),
+      ('pstream', 300000),
+    ]) {
+      test('is not the end of the file ($op)', () async {
+        final r = await run('read_short_first', op);
+        printOnFailure('outcome=${r.outcome} ${r.error} ${r.result}');
+        expect(r.outcome, 'accepted');
+        expect(r.result, expected);
+      });
+    }
+  });
+
+  // A server of SMB 2.0.2 keeps MaxReadSize and MaxTransactSize at 64 KiB.
+  // The first read goes with the open all the same, as large as one
+  // request carries, and so does the next part's: two compounds.
+  group('MaxReadSize and MaxTransactSize of 64 KiB', () {
+    test('a whole file is read with its opens', () async {
+      final r = await run('neg_max_sizes_65536', 'pcompounds');
+      printOnFailure('outcome=${r.outcome} ${r.error} ${r.result}');
+      expect(r.outcome, 'accepted');
+      expect(r.result, [300000, 2]);
+    });
+
+    for (final (op, expected) in const [
+      ('readfile', 300000),
+      ('readrange', 200000),
+      ('prange', 200000),
+      ('pstream', 300000),
+    ]) {
+      test('$op reads all of it', () async {
+        final r = await run('neg_max_sizes_65536', op);
+        printOnFailure('outcome=${r.outcome} ${r.error} ${r.result}');
+        expect(r.outcome, 'accepted');
+        expect(r.result, expected);
+      });
+    }
+  });
+
   // What libsmb2-r12 did with these, and r13 no longer does.
   group('libsmb2-r13', () {
     // The acknowledgement of a break had no callback, and the reply to it

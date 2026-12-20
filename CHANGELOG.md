@@ -22,6 +22,7 @@
 - A call cancelled while it waits for its worker is skipped, and never reaches the server.
 - `readFile` of a file that two requests carry takes two round trips instead of four, and a larger one opens with its next part.
 - `readFileRange` past one request, and `streamFile`, open the file with their first part in the same request.
+- On a server whose MaxReadSize is under 1 MiB, as on one of SMB 2.0.2, the open still brings the first part, as much of it as one request carries.
 - `listDirectory` of a small directory takes one round trip instead of two, with the close sent in the same compound.
 - After a reconnect, `mkdir`, `rmdir`, `deleteFile` and `rename` look at the share: they succeed when done, and are sent again once when not.
 - When one worker's line drops, the pool checks the other idle workers at once instead of waiting for a call to fail on them.
@@ -31,6 +32,7 @@
 
 **Fixed**
 - `Smb2Watcher.next` no longer spins when every poll of its socket fails: after 100 in a row the watch fails with `connection`.
+- A server that answers the read sent with the open with fewer bytes than the file has there, as it may, no longer ends `readFile`, `readFileRange` and `streamFile` early: the rest is read through a handle.
 - A poll cut short by a signal, as the Dart VM's profiler does about once a millisecond in a debug app with DevTools, no longer counts as a failed poll: a pipelined worker dropped its connection after 100 of them.
 
 ## [0.6.0] - 15-12-2026

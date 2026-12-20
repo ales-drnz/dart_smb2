@@ -220,7 +220,13 @@ bool _stoppedOn(Pointer<smb2_context> ctx, int rc) =>
       malloc.free(buf);
       return null;
     }
-    final (n, size) = read;
+    var (n, size) = read;
+    // A server may answer a read with fewer bytes than the file has there
+    // (a legal short read): the rest comes through a handle.
+    final end = _clamp(length, size - offset);
+    if (n > 0 && n < end) {
+      n += _readOnHandle(client, path, buf + n, offset + n, end - n);
+    }
     // A first read of almost 1 MiB for a small file moves into a buffer of
     // its size.
     final (address, got) = _fitted(buf, n, length);
@@ -230,6 +236,48 @@ bool _stoppedOn(Pointer<smb2_context> ctx, int rc) =>
     rethrow;
   }
 }
+
+/// Reads up to [length] bytes of [path] at [offset] into [to] through a
+/// handle of its own, as far as the file goes, and returns the bytes read:
+/// what a short read in one request left.
+int _readOnHandle(
+  Smb2Client client,
+  String path,
+  Pointer<Uint8> to,
+  int offset,
+  int length,
+) {
+  final h = client.openFile(path);
+  try {
+    return readNativeInto(
+      client,
+      h,
+      to.address,
+      offset: offset,
+      length: length,
+    );
+  } finally {
+    client.closeHandle(h);
+  }
+}
+
+/// The most of [length] bytes one request reads with its open:
+/// [_firstRead], or less on a server whose MaxReadSize is smaller (64 KiB
+/// on one of SMB 2.0.2). Such a server keeps its MaxTransactSize as small,
+/// and libsmb2 leaves 4 KiB of it to the other replies of the compound.
+/// Past what the request carries, libsmb2 sends nothing and the open goes
+/// on its own: one more round trip.
+int _compoundRead(Smb2Client client, int length) {
+  final max = smb2_get_max_read_size(client._ctx);
+  final cap = max <= 0 || max >= _firstRead + _compoundRoom
+      ? _firstRead
+      : (max > 2 * _compoundRoom ? max - _compoundRoom : max);
+  return length < cap ? length : cap;
+}
+
+/// What libsmb2 keeps of a MaxTransactSize for the replies of a compound
+/// read other than its data.
+const int _compoundRoom = 4096;
 
 /// Reads up to [length] bytes of [path] at [offset] into [buf] with one
 /// request (CREATE, READ and CLOSE in a compound), and returns the bytes
@@ -320,7 +368,7 @@ bool _stoppedOn(Pointer<smb2_context> ctx, int rc) =>
   bool compound = true,
 }) {
   if (compound && length > 0) {
-    final first = length < _firstRead ? length : _firstRead;
+    final first = _compoundRead(client, length);
     final head = allocateBytes(first, 'the read', path);
     final (Smb2Handle, int, int)? opened;
     try {
@@ -339,7 +387,9 @@ bool _stoppedOn(Pointer<smb2_context> ctx, int rc) =>
       final (handle, n, size) = opened;
       try {
         final want = _clamp(length, size - offset);
-        if (n < first || n >= want) {
+        // Fewer bytes than asked are the end of the file only when the
+        // size says so: a short read goes on through the handle.
+        if (n == 0 || n >= want) {
           final (address, got) = _fitted(head, n, first);
           return (handle, address, got, size);
         }
@@ -498,7 +548,8 @@ const int _firstRead = 1024 * 1024 - 64 * 1024;
 /// sees it.
 @internal
 (int, int) readFileNative(Smb2Client client, String path) {
-  final once = readFileOnce(client, path, length: _firstRead);
+  final firstRead = _compoundRead(client, _firstRead);
+  final once = readFileOnce(client, path, length: firstRead);
   if (once == null) {
     return readOpenedNative(
       client,
@@ -508,7 +559,8 @@ const int _firstRead = 1024 * 1024 - 64 * 1024;
     );
   }
   final (address, n, size) = once;
-  if (n < _firstRead || size <= n) return (address, n);
+  // readFileOnce reads as far as the file goes: fewer bytes are its end.
+  if (n < firstRead || size <= n) return (address, n);
   final first = Pointer<Uint8>.fromAddress(address);
   final Pointer<Uint8> all;
   try {
@@ -520,43 +572,39 @@ const int _firstRead = 1024 * 1024 - 64 * 1024;
   all.asTypedList(n).setAll(0, first.asTypedList(n));
   malloc.free(first);
   try {
-    final rest = size - n;
-    final more = _readFileInto(client, path, all + n, n, rest);
-    if (more != null) return (all.address, n + more.$1);
-    final chunk = rest < _firstRead ? rest : _firstRead;
+    var got = n;
+    final more = _readFileInto(client, path, all + got, got, size - got);
+    if (more != null) {
+      got += more.$1;
+      // No bytes: the file ended first. Fewer than asked: a short read,
+      // whose rest comes through a handle.
+      if (more.$1 == 0 || got >= size) return (all.address, got);
+      got += _readOnHandle(client, path, all + got, got, size - got);
+      return (all.address, got);
+    }
     final opened = openReadInto(
       client,
       path,
-      (all + n).address,
-      offset: n,
-      length: chunk,
+      (all + got).address,
+      offset: got,
+      length: _compoundRead(client, size - got),
     );
     if (opened == null) {
-      final h = client.openFile(path);
-      try {
-        final got = readNativeInto(
-          client,
-          h,
-          (all + n).address,
-          offset: n,
-          length: rest,
-        );
-        return (all.address, n + got);
-      } finally {
-        client.closeHandle(h);
-      }
+      got += _readOnHandle(client, path, all + got, got, size - got);
+      return (all.address, got);
     }
     final (h, m, _) = opened;
     try {
-      if (m < chunk) return (all.address, n + m);
-      final got = readNativeInto(
+      got += m;
+      if (m == 0 || got >= size) return (all.address, got);
+      got += readNativeInto(
         client,
         h,
-        (all + n + m).address,
-        offset: n + m,
-        length: rest - m,
+        (all + got).address,
+        offset: got,
+        length: size - got,
       );
-      return (all.address, n + m + got);
+      return (all.address, got);
     } finally {
       client.closeHandle(h);
     }

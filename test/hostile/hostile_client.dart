@@ -11,8 +11,9 @@
 /// Prints one line of JSON: `{"result": ...}` or `{"error": {type,
 /// message, ntStatus, errno}}`, then `done`.
 ///
-/// The ops `pread`, `pstat` and `pecho` go through a pool of one pipelined
-/// worker, which reads and stats with libsmb2's async calls.
+/// The ops starting with `p` (`pread`, `pstat`, `pecho`, `preadfile`,
+/// `prange`, `pstream`, `pcompounds`) go through a pool of one pipelined worker, which
+/// reads handles and stats with libsmb2's async calls.
 library;
 
 import 'dart:convert';
@@ -20,6 +21,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
+import 'package:dart_smb2/src/pool/test_hooks.dart';
 
 Future<void> main(List<String> args) async {
   final host = '127.0.0.1:${args[0]}';
@@ -99,6 +101,8 @@ Future<void> main(List<String> args) async {
           result = 'ok';
         case 'readfile':
           result = client.readFile('dir/file.bin').length;
+        case 'readrange':
+          result = client.readFileRange('dir/file.bin', length: 200000).length;
         case 'watch':
           final w = client.watch('dir');
           try {
@@ -161,6 +165,26 @@ Future<Object?> _pipelined(String host, String op, Duration timeout) async {
           await pool.closeHandle(h);
         }
         return sizes;
+      case 'preadfile':
+        return (await pool.readFile('dir/file.bin')).length;
+      case 'pcompounds':
+        // The bytes, and the reads that went with their open.
+        final n = (await pool.readFile('dir/file.bin')).length;
+        return [n, await poolWorkers(pool).single.fileCompounds()];
+      case 'prange':
+        return (await pool.readFileRange(
+          'dir/file.bin',
+          length: 200000,
+        )).length;
+      case 'pstream':
+        var n = 0;
+        await for (final chunk in pool.streamFile(
+          'dir/file.bin',
+          chunkSize: 65536,
+        )) {
+          n += chunk.length;
+        }
+        return n;
       default:
         throw ArgumentError(op);
     }
