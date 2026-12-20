@@ -798,12 +798,16 @@ void main() {
         client
           ..stat('$dir/x')
           ..listDirectory(dir);
+        // Samba may report the write before the create, in a batch of its
+        // own: the create is looked for in every batch, not in the first.
+        const added = Smb2ChangeAction.added;
         final got = <Smb2ChangeEvent>[];
         final clock = Stopwatch()..start();
-        while (got.isEmpty && clock.elapsed < const Duration(seconds: 10)) {
+        while (!got.any((e) => e.action == added) &&
+            clock.elapsed < const Duration(seconds: 10)) {
           got.addAll(w.next(timeout: const Duration(seconds: 1)));
         }
-        expect(got.first, Smb2ChangeEvent(Smb2ChangeAction.added, '$dir/x'));
+        expect(got, contains(Smb2ChangeEvent(added, '$dir/x')));
       } finally {
         w.close();
       }
