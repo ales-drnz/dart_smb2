@@ -40,4 +40,4 @@ The wait does not count against the client's `timeout`. A client that has watche
 
 ## Requests in flight
 
-A call cannot be stopped once sent: the client waits in libsmb2 for the reply, on the isolate's only thread, so nothing can send the SMB2 CANCEL meanwhile. The pool's cancel tokens stop waiting for the reply instead, and the worker drops it when it comes.
+A call cannot be stopped once sent: the client waits in libsmb2 for the reply, on the isolate's only thread, so nothing can send the SMB2 CANCEL meanwhile. The pool's sync workers are interrupted instead, through libsmb2's interrupt descriptor, which an `Smb2Client` of your own does not expose.

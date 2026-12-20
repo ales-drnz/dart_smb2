@@ -64,7 +64,7 @@ await for (final chunk in stream) {
 }
 ```
 
-`start` and `end` stream a part of the file, from a seek of a player for example: `pool.streamFile(path, start: offset)`. The open brings the first chunk in the same request.
+`start` and `end` stream a part of the file, from a seek of a player for example: `pool.streamFile(path, start: offset)`. The open brings the first chunk, or its first part, in the same request.
 
 The stream keeps one file handle open and keeps the next two chunks on their way while you handle the current one, or the next one when the pool has a single worker that is not pipelined. It waits while its listener is paused, so at most three chunks (4 MiB each by default, see `chunkSize`) are in memory. Cancelling the subscription or the token closes the handle.
 

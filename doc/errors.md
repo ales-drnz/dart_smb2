@@ -2,7 +2,7 @@ Cancel calls, branch on the type of a failure and see what the pool does when a 
 
 ## Cancellation
 
-Every call on a connected pool takes an `Smb2CancelToken`, except `closeHandle` and `disconnect`. A cancelled call throws an `Smb2Exception` of type `cancelled` at once, also while it waits for a reconnect. A request the worker already sent finishes on the server and its result is dropped, and a file it opened is closed.
+Every call on a connected pool takes an `Smb2CancelToken`, except `closeHandle` and `disconnect`. A cancelled call throws an `Smb2Exception` of type `cancelled` at once, also while it waits for a reconnect. A call cancelled while it waits for its worker is never sent. On a sync worker, a read, write, listing, stat or open for reading in progress is interrupted, and the connection stays up: a cancelled `writeFile` or `writeFileRange` may leave part of its data written, as a dropped connection would. `uploadFile` writes to a temporary file and renames it into place only when complete, so a cancelled upload leaves the destination as it was. A change of the tree (`rename`, `deleteFile`, `mkdir`, `rmdir`) and a close run to their end. On a pipelined worker, a request already sent finishes on the server and its result is dropped. A file a cancelled call opened is closed.
 
 ```dart
 final token = Smb2CancelToken();

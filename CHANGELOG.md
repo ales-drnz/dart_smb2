@@ -11,14 +11,14 @@
 
 ### All platforms
 **Added**
-- `Smb2Pool.connect` and `Smb2Client.connect` take `connectTimeout`, which bounds the connections and the reconnects instead of the calls' `timeout`.
-- `Smb2Pool.connect` takes `idleCheck`, off by default: a worker idle that long, the device's sleep included, checks its line with an echo, on a timer and before its next call, and reconnects when it is dead, so the call does not wait out its timeout.
-- `Smb2Pool.connect` and `Smb2Pool.listSharesOn` take a `cancelToken`, which ends them at once with a `cancelled` error.
+- `Smb2Pool.connect` and `Smb2Client.connect` take `connectTimeout`, which bounds the connections, and the pool's reconnects, instead of the calls' `timeout`.
+- `Smb2Pool.connect` takes `idleCheck`, off by default: a worker idle that long, the device's sleep included, checks its line with an echo, on a timer and before its next call, and reconnects when it is dead, so the call does not wait out its timeout; when that reconnect fails and no other worker is live, the call fails with its error at once. A value under a second is refused.
+- `Smb2Pool.connect` and `Smb2Pool.listSharesOn` take a `cancelToken`, which ends them with a `cancelled` error.
 - `streamFile` takes `start` and `end`, to stream a part of a file from the point a player seeks to.
 - A pool handle opened for reading knows the `size` of its file, and every pool handle has `read`, `write` and `close`.
 
 **Changed**
-- Cancelling a call stops the sync worker at once: the read, write, listing or open in progress returns, and the connection stays up.
+- Cancelling a call stops the sync worker at once: the read, write, listing, stat or open for reading in progress returns, and the connection stays up. A cancelled `writeFile` or `writeFileRange` may leave part of its data written, as a dropped connection would; `uploadFile` still renames into place only when complete.
 - A call cancelled while it waits for its worker is skipped, and never reaches the server.
 - `readFile` of a file that two requests carry takes two round trips instead of four, and a larger one opens with its next part.
 - `readFileRange` past one request, and `streamFile`, open the file with their first part in the same request.
@@ -34,6 +34,8 @@
 **Fixed**
 - `Smb2Watcher.next` no longer spins when every poll of its socket fails: after 100 in a row the watch fails with `connection`.
 - A server that answers the read sent with the open with fewer bytes than the file has there, as it may, no longer ends `readFile`, `readFileRange` and `streamFile` early: the rest is read through a handle.
+- A cancelled `Smb2Pool.connect`, or a `disconnect` while a worker reconnects, no longer leaves a connection and a session open on the server: a worker still connecting logs off once it has connected, instead of being killed in its connect.
+- On a 32-bit device, reading a file of 4 GiB or more whole fails with `invalidParam` instead of overrunning its buffer.
 - A poll cut short by a signal, as the Dart VM's profiler does about once a millisecond in a debug app with DevTools, no longer counts as a failed poll: a pipelined worker dropped its connection after 100 of them.
 
 ## [0.6.0] - 15-12-2026

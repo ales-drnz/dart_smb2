@@ -54,7 +54,7 @@ The pool is safe to call concurrently, from the isolate that connected it, with 
 - `workers`: how many calls run at once. 4 suits most apps; 1 or 2 is enough for one stream at a time.
 - `interactiveWorkers: 1` keeps one worker for the short calls, so a listing or a `stat` answers while a stream or a download reads.
 - For a small part of a file (the tags, a cover), call `readFileRange`: one request opens, reads and closes, against three with `openFile`, `readFromHandle` and `closeHandle`.
-- To play a file, call `streamFile` and seek with `start` and `end`. The open brings the first chunk, and the next one is read while the player decodes the current one.
+- To play a file, call `streamFile` and seek with `start` and `end`. The open brings the first chunk, or its first part, and the next one is read while the player decodes the current one.
 - `idleCheck` suits a pool kept open for long, idle between uses: after a pause, the first call waits a few seconds at most for a line that died meanwhile, instead of its `timeout`. Each idle worker then sends an echo every `idleCheck` or so; a minute or more keeps that small, on a phone too.
 
 A media player, for example:

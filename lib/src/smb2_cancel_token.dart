@@ -16,9 +16,12 @@ import 'smb2_exception.dart';
 ///
 /// Pass one to any [Smb2Pool] call that takes a `cancelToken`. A cancelled
 /// call throws a [Smb2Exception] of type [Smb2ErrorType.cancelled] — not a
-/// failure, so it is safe to ignore. The call returns at once: a request
-/// the worker already sent to the server finishes there and its result is
-/// dropped, and a file it opened is closed.
+/// failure, so it is safe to ignore. The call returns at once. A sync
+/// worker stops the read, write, listing, stat or open for reading in
+/// progress, so a cancelled write may leave part of its data written; a
+/// change of the tree and a close run to their end. On a pipelined worker
+/// a request already sent finishes on the server and its result is
+/// dropped. A file a cancelled call opened is closed.
 ///
 /// One token can cancel any number of calls, but only once: after
 /// [cancel], every call that uses it fails immediately. Make a new token
