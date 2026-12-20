@@ -11,7 +11,6 @@
 /// released binary yet needs a run-time check that the libsmb2 loaded has
 /// it.
 ///
-/// Ahead of libsmb2-r19: smb2_set_interrupt_fd, what lets a cancellation
-/// interrupt the call of a sync worker, and smb2_open_read, a handle and
-/// its first bytes in one round trip.
-const libsmb2Ahead = <String>{'smb2_set_interrupt_fd', 'smb2_open_read'};
+/// None at libsmb2-r19: smb2_set_interrupt_fd and smb2_open_read, bound
+/// ahead of it, are in its list.
+const libsmb2Ahead = <String>{};
