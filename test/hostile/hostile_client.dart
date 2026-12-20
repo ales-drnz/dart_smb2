@@ -22,6 +22,7 @@ import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
 import 'package:dart_smb2/src/pool/test_hooks.dart';
+import 'package:dart_smb2/src/smb2_client.dart' show debugFileCompounds;
 
 Future<void> main(List<String> args) async {
   final host = '127.0.0.1:${args[0]}';
@@ -99,6 +100,10 @@ Future<void> main(List<String> args) async {
             client.closeHandle(h);
           }
           result = 'ok';
+        case 'rangecompounds':
+          // The bytes, and the reads that went with their open.
+          final n = client.readFileRange('dir/file.bin', length: 200000).length;
+          result = [n, debugFileCompounds];
         case 'readfile':
           result = client.readFile('dir/file.bin').length;
         case 'readrange':

@@ -573,7 +573,12 @@ const int _firstRead = 1024 * 1024 - 64 * 1024;
   malloc.free(first);
   try {
     var got = n;
-    final more = _readFileInto(client, path, all + got, got, size - got);
+    // The rest in one more request when one carries it: a count past that
+    // libsmb2 refuses, and one past 4 GiB would not reach it whole.
+    final rest = size - got;
+    final more = rest == _compoundRead(client, rest)
+        ? _readFileInto(client, path, all + got, got, rest)
+        : null;
     if (more != null) {
       got += more.$1;
       // No bytes: the file ended first. Fewer than asked: a short read,

@@ -293,6 +293,13 @@ void main() {
       expect(r.result, [300000, 2]);
     });
 
+    test('a range past one request is read with its open', () async {
+      final r = await run('neg_max_sizes_65536', 'rangecompounds');
+      printOnFailure('outcome=${r.outcome} ${r.error} ${r.result}');
+      expect(r.outcome, 'accepted');
+      expect(r.result, [200000, 1]);
+    });
+
     for (final (op, expected) in const [
       ('readfile', 300000),
       ('readrange', 200000),

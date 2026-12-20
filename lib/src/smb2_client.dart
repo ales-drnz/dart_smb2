@@ -469,19 +469,16 @@ final class Smb2Client implements Finalizable {
         case (final address, final n, _)?) {
       return _nativeList(address, n);
     }
-    final (handle, size) = openFileWithSize(path);
-    try {
-      // The size comes with the open: past it, a read would only cost a
-      // round trip to learn that the file ends.
-      final left = size - offset;
-      return readFromHandle(
-        handle,
-        offset: offset,
-        length: left <= 0 ? 0 : (length < left ? length : left),
-      );
-    } finally {
-      closeHandle(handle);
-    }
+    // Else the open brings the first part, and no read goes past the size
+    // it gave: one more would only learn that the file ends.
+    final (address, n) = readOpenedNative(
+      this,
+      path,
+      offset: offset,
+      length: length,
+      compound: !lastCompoundStoppedOnLink,
+    );
+    return _nativeList(address, n);
   }
 
   /// Reads the whole file at [path] into memory. For large files prefer

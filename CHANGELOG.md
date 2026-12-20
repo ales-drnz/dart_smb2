@@ -22,7 +22,8 @@
 - A call cancelled while it waits for its worker is skipped, and never reaches the server.
 - `readFile` of a file that two requests carry takes two round trips instead of four, and a larger one opens with its next part.
 - `readFileRange` past one request, and `streamFile`, open the file with their first part in the same request.
-- On a server whose MaxReadSize is under 1 MiB, as on one of SMB 2.0.2, the open still brings the first part, as much of it as one request carries.
+- On a server whose MaxReadSize is under 1 MiB, the open still brings the first part, as much of it as one request carries.
+- `Smb2Client.readFileRange` past one request opens the file with its first part in the same request, as the pool's does.
 - `listDirectory` of a small directory takes one round trip instead of two, with the close sent in the same compound.
 - After a reconnect, `mkdir`, `rmdir`, `deleteFile` and `rename` look at the share: they succeed when done, and are sent again once when not. When the reconnect fails and no other worker is live, the failure comes at once, without a second wait for a connection.
 - When one worker's line drops, the pool checks the other idle workers at once instead of waiting for a call to fail on them.
