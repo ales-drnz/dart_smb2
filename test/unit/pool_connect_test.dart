@@ -81,6 +81,21 @@ void main() {
       }
     });
 
+    test('idleCheck is off or at least a second', () async {
+      final spawns = Worker.debugSpawns;
+      for (final idle in [
+        const Duration(microseconds: 1),
+        const Duration(milliseconds: 999),
+      ]) {
+        await expectLater(
+          Smb2Pool.connect(host: '127.0.0.1:9', share: 's', idleCheck: idle),
+          throwsType(Smb2ErrorType.invalidParam),
+          reason: '$idle',
+        );
+      }
+      expect(Worker.debugSpawns, spawns);
+    });
+
     test('nothing is spawned for invalid arguments', () async {
       final spawns = Worker.debugSpawns;
       await connectTo(

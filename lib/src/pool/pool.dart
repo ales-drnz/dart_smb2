@@ -104,7 +104,8 @@ final class Smb2Pool extends _PoolCore
   /// Throws the first worker's [Smb2Exception] when one cannot connect
   /// (the others are closed): [Smb2ErrorType.auth] for bad credentials,
   /// [Smb2ErrorType.notFound] for a share that does not exist, a network
-  /// failure for a host that does not answer. [workers] below 1 throws
+  /// failure for a host that does not answer. [workers] below 1, and an
+  /// [idleCheck] above zero but under a second, throw
   /// [Smb2ErrorType.invalidParam].
   ///
   /// [interactiveWorkers] of the [workers] serve only the calls that take
@@ -157,6 +158,12 @@ final class Smb2Pool extends _PoolCore
     if (interactiveWorkers < 0 || interactiveWorkers >= workers) {
       throw const Smb2Exception(
         'interactiveWorkers must be at least 0 and less than workers',
+        type: Smb2ErrorType.invalidParam,
+      );
+    }
+    if (idleCheck > Duration.zero && idleCheck < const Duration(seconds: 1)) {
+      throw const Smb2Exception(
+        'idleCheck must be zero (off) or at least one second',
         type: Smb2ErrorType.invalidParam,
       );
     }
