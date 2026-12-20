@@ -50,7 +50,7 @@ A handle stays on the worker that opened it. If that worker reconnects, the hand
 
 ## Streaming and downloads
 
-<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/streaming.png" width="100%" alt="Streaming: the worker reads the next chunk while your isolate writes the current one to a part file, which is renamed to the destination at the end">
+<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/streaming.png" width="100%" alt="Reading a file in chunks: a loop of readFromHandle after openFile leaves the worker idle while you handle each chunk, while streamFile's open brings the first chunk and the next reads are kept queued, so the same chunks arrive sooner; downloadToFile reads the same way into a temporary file it renames at the end">
 
 ### Streaming a file
 

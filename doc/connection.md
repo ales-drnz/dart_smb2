@@ -2,9 +2,7 @@ Connect a pool to a share, list the shares of a server and disconnect.
 
 `Smb2Pool` is the entry point. It runs a few worker isolates, each with its own connection to the share and its own `Smb2Client`, the synchronous client over libsmb2. Your code calls the pool from any isolate. Each call goes to the least busy worker, and its result comes back without blocking the caller.
 
-<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/architecture.png" width="100%" alt="Architecture: your code calls Smb2Pool, which sends each request to one of its worker isolates; each worker runs an Smb2Client over a libsmb2 context of its own and holds a connection to the SMB server">
-
-<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/pool_lifecycle.png" width="100%" alt="Pool lifecycle: Smb2Pool.connect, calls, withFile and streamFile, disconnect">
+<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/architecture.png" width="100%" alt="Architecture: your code calls Smb2Pool, which sends each call to the least busy of its worker isolates (with interactiveWorkers, one of them takes the short calls); each worker runs an Smb2Client with its own connection to the SMB server, and a watch runs in an isolate of its own">
 
 ## Connecting a pool
 
@@ -19,6 +17,8 @@ final pool = await Smb2Pool.connect(
 ```
 
 The workers connect in parallel. When one of them cannot, the others are closed and `connect` throws that worker's `Smb2Exception`: `auth` for wrong credentials, `notFound` for a share that does not exist, a network failure for a host that does not answer.
+
+<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/pool_lifecycle.png" width="100%" alt="Pool lifecycle: connect starts the workers in parallel and throws when one fails, closing the others; calls come from any isolate; disconnect ends the watches, lets sent requests finish, closes the files and logs off, and kills a worker still busy after 5 seconds">
 
 ## Connection options
 
@@ -55,7 +55,12 @@ The pool is safe to call concurrently, from the isolate that connected it, with 
 - `interactiveWorkers: 1` keeps one worker for the short calls, so a listing or a `stat` answers while a stream or a download reads.
 - For a small part of a file (the tags, a cover), call `readFileRange`: one request opens, reads and closes, against three with `openFile`, `readFromHandle` and `closeHandle`.
 - To play a file, call `streamFile` and seek with `start` and `end`. The open brings the first chunk, or its first part, and the next one is read while the player decodes the current one.
-- `idleCheck` suits a pool kept open for long, idle between uses: after a pause, the first call waits a few seconds at most for a line that died meanwhile, instead of its `timeout`. Each idle worker then sends an echo every `idleCheck` or so; a minute or more keeps that small, on a phone too.
+
+<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/short_calls.png" width="100%" alt="A stat during a stream: with one worker, or every worker busy, it waits for the reads queued before it; with interactiveWorkers: 1 it is answered at once on a worker of its own; on a pipelined worker it is sent between the sub-reads in flight">
+
+`idleCheck` suits a pool kept open for long, idle between uses: after a pause, the first call waits a few seconds at most for a line that died meanwhile, instead of its `timeout`. Each idle worker then sends an echo every `idleCheck` or so; a minute or more keeps that small, on a phone too.
+
+<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/idle_check.png" width="100%" alt="The first call after a pause on a line that died silently: with idleCheck off it waits its timeout before the reconnect and the retry; with idleCheck an echo gives up within 5 seconds, then the worker reconnects and the call goes through">
 
 A media player, for example:
 
