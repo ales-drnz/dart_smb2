@@ -9,6 +9,7 @@
 /// left open on the workers or on the server. The resident memory and the
 /// open descriptors are printed every 15 s. Skipped unless CHAOS_SECONDS
 /// is set: it runs for minutes.
+@Tags(['integration'])
 library;
 
 import 'dart:async';
