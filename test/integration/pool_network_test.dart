@@ -1253,8 +1253,9 @@ void main() {
       final watch = Stopwatch()..start();
       await sub.cancel();
       expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
-      await w.handleCount();
-      expect(await w.handleCount(), 0);
+      // The close is not awaited by the cancel: a pipelined worker sends it
+      // after the reads still in flight come back.
+      await eventually(() async => await w.handleCount() == 0);
       expect(w.load, 0);
     });
 
