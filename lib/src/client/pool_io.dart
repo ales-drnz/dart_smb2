@@ -642,10 +642,10 @@ void echoWithin(Smb2Client client, int seconds) {
 /// requests complete without it.
 @internal
 T interruptible<T>(Smb2Client client, int fd, int token, T Function() body) {
-  smb2_set_interrupt_fd(client._ctx, fd, token);
+  smb2SetInterruptFd(client._ctx, fd, token);
   try {
     return body();
   } finally {
-    if (client._ctx != nullptr) smb2_set_interrupt_fd(client._ctx, -1, 0);
+    if (client._ctx != nullptr) smb2SetInterruptFd(client._ctx, -1, 0);
   }
 }

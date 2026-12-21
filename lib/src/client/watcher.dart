@@ -103,16 +103,12 @@ final class Smb2Watcher {
       final ctx = _client._ctx;
       final int revents;
       if (wakeFd == null) {
-        final polled = pollSocket(
-          smb2_get_fd(ctx),
-          smb2_which_events(ctx),
-          wait,
-        );
+        final polled = pollSocket(smb2GetFd(ctx), smb2_which_events(ctx), wait);
         _pollFailed(polled < 0);
         revents = polled < 0 ? 0 : polled;
       } else {
         final polled = pollSocketAndWake(
-          smb2_get_fd(ctx),
+          smb2GetFd(ctx),
           smb2_which_events(ctx),
           wakeFd,
           WakeChannel.pollEvents,

@@ -239,7 +239,7 @@ final class Smb2Pipeline {
     _client._ensureConnected();
     final ctx = _client._ctx;
     final polled = pollSocketAndWake(
-      smb2_get_fd(ctx),
+      smb2GetFd(ctx),
       smb2_which_events(ctx),
       wakeFd,
       wakeEvents,
