@@ -39,6 +39,41 @@ external ffi.Pointer<ffi.Char> nterror_to_str(int status);
 @ffi.Native<ffi.Int Function(ffi.Pointer<smb2_context>, ffi.Pointer<smb2fh>)>()
 external int smb2_close(ffi.Pointer<smb2_context> smb2, ffi.Pointer<smb2fh> fh);
 
+/// CLOSE
+@ffi.Native<
+  ffi.Int Function(
+    ffi.Pointer<smb2_context>,
+    ffi.Pointer<smb2fh>,
+    ffi.Pointer<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<smb2_context> smb2,
+          ffi.Int status,
+          ffi.Pointer<ffi.Void> command_data,
+          ffi.Pointer<ffi.Void> cb_data,
+        )
+      >
+    >,
+    ffi.Pointer<ffi.Void>,
+  )
+>()
+external int smb2_close_async(
+  ffi.Pointer<smb2_context> smb2,
+  ffi.Pointer<smb2fh> fh,
+  ffi.Pointer<
+    ffi.NativeFunction<
+      ffi.Void Function(
+        ffi.Pointer<smb2_context> smb2,
+        ffi.Int status,
+        ffi.Pointer<ffi.Void> command_data,
+        ffi.Pointer<ffi.Void> cb_data,
+      )
+    >
+  >
+  cb,
+  ffi.Pointer<ffi.Void> cb_data,
+);
+
 /// Close an SMB2 context
 @ffi.Native<ffi.Void Function(ffi.Pointer<smb2_context>)>()
 external void smb2_close_context(ffi.Pointer<smb2_context> smb2);
@@ -316,6 +351,45 @@ external ffi.Pointer<smb2fh> smb2_open2(
   int open2_flags,
 );
 
+/// Async open2(): smb2_open_async() with open2 flags.
+@ffi.Native<
+  ffi.Int Function(
+    ffi.Pointer<smb2_context>,
+    ffi.Pointer<ffi.Char>,
+    ffi.Int,
+    ffi.Uint32,
+    ffi.Pointer<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<smb2_context> smb2,
+          ffi.Int status,
+          ffi.Pointer<ffi.Void> command_data,
+          ffi.Pointer<ffi.Void> cb_data,
+        )
+      >
+    >,
+    ffi.Pointer<ffi.Void>,
+  )
+>()
+external int smb2_open2_async(
+  ffi.Pointer<smb2_context> smb2,
+  ffi.Pointer<ffi.Char> path,
+  int flags,
+  int open2_flags,
+  ffi.Pointer<
+    ffi.NativeFunction<
+      ffi.Void Function(
+        ffi.Pointer<smb2_context> smb2,
+        ffi.Int status,
+        ffi.Pointer<ffi.Void> command_data,
+        ffi.Pointer<ffi.Void> cb_data,
+      )
+    >
+  >
+  cb,
+  ffi.Pointer<ffi.Void> cb_data,
+);
+
 /// Sync open_read(). Returns the number of bytes read, or -errno. On success
 /// *fh is the open file, the caller's to close, and *size (when size is not
 /// NULL) the size of the file when it was opened.
@@ -342,6 +416,49 @@ external int smb2_open_read(
   ffi.Pointer<ffi.Uint64> size,
 );
 
+/// Async open_read().
+@ffi.Native<
+  ffi.Int Function(
+    ffi.Pointer<smb2_context>,
+    ffi.Pointer<ffi.Char>,
+    ffi.Uint32,
+    ffi.Uint64,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Uint32,
+    ffi.Pointer<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<smb2_context> smb2,
+          ffi.Int status,
+          ffi.Pointer<ffi.Void> command_data,
+          ffi.Pointer<ffi.Void> cb_data,
+        )
+      >
+    >,
+    ffi.Pointer<ffi.Void>,
+  )
+>()
+external int smb2_open_read_async(
+  ffi.Pointer<smb2_context> smb2,
+  ffi.Pointer<ffi.Char> path,
+  int flags,
+  int offset,
+  ffi.Pointer<ffi.Uint8> buf,
+  int count,
+  ffi.Pointer<
+    ffi.NativeFunction<
+      ffi.Void Function(
+        ffi.Pointer<smb2_context> smb2,
+        ffi.Int status,
+        ffi.Pointer<ffi.Void> command_data,
+        ffi.Pointer<ffi.Void> cb_data,
+      )
+    >
+  >
+  cb,
+  ffi.Pointer<ffi.Void> cb_data,
+);
+
 /// Sync opendir()
 @ffi.Native<
   ffi.Pointer<smb2dir> Function(
@@ -352,6 +469,40 @@ external int smb2_open_read(
 external ffi.Pointer<smb2dir> smb2_opendir(
   ffi.Pointer<smb2_context> smb2,
   ffi.Pointer<ffi.Char> path,
+);
+
+@ffi.Native<
+  ffi.Int Function(
+    ffi.Pointer<smb2_context>,
+    ffi.Pointer<ffi.Char>,
+    ffi.Pointer<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<smb2_context> smb2,
+          ffi.Int status,
+          ffi.Pointer<ffi.Void> command_data,
+          ffi.Pointer<ffi.Void> cb_data,
+        )
+      >
+    >,
+    ffi.Pointer<ffi.Void>,
+  )
+>()
+external int smb2_opendir_async(
+  ffi.Pointer<smb2_context> smb2,
+  ffi.Pointer<ffi.Char> path,
+  ffi.Pointer<
+    ffi.NativeFunction<
+      ffi.Void Function(
+        ffi.Pointer<smb2_context> smb2,
+        ffi.Int status,
+        ffi.Pointer<ffi.Void> command_data,
+        ffi.Pointer<ffi.Void> cb_data,
+      )
+    >
+  >
+  cb,
+  ffi.Pointer<ffi.Void> cb_data,
 );
 
 /// Sync pread() Use smb2_get_max_read_size to discover the maximum data size
@@ -433,6 +584,47 @@ external int smb2_pwrite(
   int offset,
 );
 
+/// PWRITE
+@ffi.Native<
+  ffi.Int Function(
+    ffi.Pointer<smb2_context>,
+    ffi.Pointer<smb2fh>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Uint32,
+    ffi.Uint64,
+    ffi.Pointer<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<smb2_context> smb2,
+          ffi.Int status,
+          ffi.Pointer<ffi.Void> command_data,
+          ffi.Pointer<ffi.Void> cb_data,
+        )
+      >
+    >,
+    ffi.Pointer<ffi.Void>,
+  )
+>()
+external int smb2_pwrite_async(
+  ffi.Pointer<smb2_context> smb2,
+  ffi.Pointer<smb2fh> fh,
+  ffi.Pointer<ffi.Uint8> buf,
+  int count,
+  int offset,
+  ffi.Pointer<
+    ffi.NativeFunction<
+      ffi.Void Function(
+        ffi.Pointer<smb2_context> smb2,
+        ffi.Int status,
+        ffi.Pointer<ffi.Void> command_data,
+        ffi.Pointer<ffi.Void> cb_data,
+      )
+    >
+  >
+  cb,
+  ffi.Pointer<ffi.Void> cb_data,
+);
+
 /// Sync read_file(). Returns the number of bytes read, or -errno. On success,
 /// *size (when size is not NULL) is the size of the file when it was opened:
 /// the read has the whole file when offset + the bytes read is *size.
@@ -453,6 +645,47 @@ external int smb2_read_file(
   ffi.Pointer<ffi.Uint8> buf,
   int count,
   ffi.Pointer<ffi.Uint64> size,
+);
+
+/// Async read_file(): read count bytes of path at offset.
+@ffi.Native<
+  ffi.Int Function(
+    ffi.Pointer<smb2_context>,
+    ffi.Pointer<ffi.Char>,
+    ffi.Uint64,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Uint32,
+    ffi.Pointer<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<smb2_context> smb2,
+          ffi.Int status,
+          ffi.Pointer<ffi.Void> command_data,
+          ffi.Pointer<ffi.Void> cb_data,
+        )
+      >
+    >,
+    ffi.Pointer<ffi.Void>,
+  )
+>()
+external int smb2_read_file_async(
+  ffi.Pointer<smb2_context> smb2,
+  ffi.Pointer<ffi.Char> path,
+  int offset,
+  ffi.Pointer<ffi.Uint8> buf,
+  int count,
+  ffi.Pointer<
+    ffi.NativeFunction<
+      ffi.Void Function(
+        ffi.Pointer<smb2_context> smb2,
+        ffi.Int status,
+        ffi.Pointer<ffi.Void> command_data,
+        ffi.Pointer<ffi.Void> cb_data,
+      )
+    >
+  >
+  cb,
+  ffi.Pointer<ffi.Void> cb_data,
 );
 
 /// readdir()
@@ -809,6 +1042,50 @@ external int smb2_write_file(
   ffi.Pointer<ffi.Uint8> buf,
   int count,
   ffi.Pointer<ffi.Uint64> size,
+);
+
+/// Async write_file(): write count bytes to path at offset; flags are
+/// SMB2_WRITE_FILE_*.
+@ffi.Native<
+  ffi.Int Function(
+    ffi.Pointer<smb2_context>,
+    ffi.Pointer<ffi.Char>,
+    ffi.Uint32,
+    ffi.Uint64,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Uint32,
+    ffi.Pointer<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<smb2_context> smb2,
+          ffi.Int status,
+          ffi.Pointer<ffi.Void> command_data,
+          ffi.Pointer<ffi.Void> cb_data,
+        )
+      >
+    >,
+    ffi.Pointer<ffi.Void>,
+  )
+>()
+external int smb2_write_file_async(
+  ffi.Pointer<smb2_context> smb2,
+  ffi.Pointer<ffi.Char> path,
+  int flags,
+  int offset,
+  ffi.Pointer<ffi.Uint8> buf,
+  int count,
+  ffi.Pointer<
+    ffi.NativeFunction<
+      ffi.Void Function(
+        ffi.Pointer<smb2_context> smb2,
+        ffi.Int status,
+        ffi.Pointer<ffi.Void> command_data,
+        ffi.Pointer<ffi.Void> cb_data,
+      )
+    >
+  >
+  cb,
+  ffi.Pointer<ffi.Void> cb_data,
 );
 
 const int SMB2_CHANGE_NOTIFY_FILE_NOTIFY_CHANGE_ATTRIBUTES = 4;

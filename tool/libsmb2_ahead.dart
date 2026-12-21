@@ -11,6 +11,16 @@
 /// released binary yet needs a run-time check that the libsmb2 loaded has
 /// it.
 ///
-/// None at libsmb2-r19: smb2_set_interrupt_fd and smb2_open_read, bound
-/// ahead of it, are in its list.
-const libsmb2Ahead = <String>{};
+/// At libsmb2-r19: the async calls of the pipelined workers' listings,
+/// opens, closes, whole-file reads and writes. Its binaries export them
+/// already (upstream's export list has them), so no run-time check is
+/// needed; r20 lists them.
+const libsmb2Ahead = <String>{
+  'smb2_opendir_async',
+  'smb2_open2_async',
+  'smb2_open_read_async',
+  'smb2_read_file_async',
+  'smb2_close_async',
+  'smb2_pwrite_async',
+  'smb2_write_file_async',
+};
