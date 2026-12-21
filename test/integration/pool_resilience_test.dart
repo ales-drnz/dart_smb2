@@ -324,6 +324,63 @@ void main() {
       expect((await stat.timeout(const Duration(seconds: 30))).size, seedSize);
     });
 
+    test('a second stat takes the other worker while it is idle', () async {
+      final [interactive, bulk] = poolWorkers(split);
+      await interactive.hangNext();
+      final first = split.stat(seedFile);
+      expect(interactive.load, 1);
+      final second = split.stat(seedFile);
+      expect(bulk.load, 1);
+      expect((await second.timeout(const Duration(seconds: 5))).size, seedSize);
+      interactive.killForTest();
+      expect((await first.timeout(const Duration(seconds: 30))).size, seedSize);
+    });
+
+    test('but not while it is in a transfer', () async {
+      final [interactive, bulk] = poolWorkers(split);
+      await bulk.hangNext();
+      final open = split.openFile(seedFile);
+      expect(bulk.inTransfer, isTrue);
+      // More of them than the other worker has calls.
+      final stats = [for (var i = 0; i < 4; i++) split.stat(seedFile)];
+      expect((interactive.load, bulk.load), (4, 1));
+      for (final s in await Future.wait(
+        stats,
+      ).timeout(const Duration(seconds: 5))) {
+        expect(s.size, seedSize);
+      }
+      bulk.killForTest();
+      await split.closeHandle(await open.timeout(const Duration(seconds: 30)));
+    });
+
+    test('a pool of no given size has four workers and one of them', () async {
+      Future<Smb2Pool> connect({int? workers, bool pipelined = false}) =>
+          Smb2Pool.connect(
+            host: server.host,
+            share: server.share,
+            user: server.user,
+            password: server.password,
+            workers: workers,
+            pipelined: pipelined,
+          );
+      for (final (pool, count, lanes) in [
+        (await connect(), 5, 4),
+        (await connect(workers: 1), 1, 1),
+        (await connect(pipelined: true), 4, 4),
+      ]) {
+        expect(pool.workerCount, count);
+        // As many opens at once as there are workers for them.
+        final handles = [
+          for (var i = 0; i < count; i++) pool.openFile(seedFile),
+        ];
+        expect(poolWorkers(pool).where((w) => w.load > 0), hasLength(lanes));
+        for (final h in await Future.wait(handles)) {
+          await pool.closeHandle(h);
+        }
+        await pool.disconnect();
+      }
+    });
+
     test('a stat goes to the other worker while its own is dead', () async {
       final [interactive, bulk] = poolWorkers(split);
       interactive.killForTest();

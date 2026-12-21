@@ -184,25 +184,24 @@ abstract class _PoolCore {
   /// `interactiveWorkers`).
   bool get _hasInteractive => _slots.any((s) => s.interactive);
 
-  /// How many slots serve [request]'s class: the interactive ones for an
-  /// [Interactive] request and the others for the rest, or all of them
-  /// when the pool has no interactive workers.
-  int _lanesFor(Request<Object?> request) {
-    if (!_hasInteractive) return _slots.length;
-    final interactive = request is Interactive;
-    return _slots.where((s) => s.interactive == interactive).length;
-  }
+  /// How many slots may serve [request]: every one for an [Interactive]
+  /// request, and those that are not interactive workers for the rest.
+  int _lanesFor(Request<Object?> request) => request is Interactive
+      ? _slots.length
+      : _slots.where((s) => !s.interactive).length;
 
   /// The least busy slot that is not reconnecting (round robin among
   /// equals), preferring live workers to ones whose reconnect failed; null
   /// when every slot is reconnecting.
   ///
-  /// With interactive workers, [request] takes a slot of its class while
-  /// one of them is live, and any other slot when none is.
+  /// With interactive workers, an [Interactive] [request] takes one of
+  /// them, or a less busy slot that is in no transfer; the rest take the
+  /// other slots. Any slot will do when none of those is live.
   Slot? _pickNow([Request<Object?>? request]) {
     if (request != null && _hasInteractive) {
-      final interactive = request is Interactive;
-      final own = _pickAmong((s) => s.interactive == interactive);
+      final own = request is Interactive
+          ? _pickAmong((s) => s.interactive || !s.worker.inTransfer)
+          : _pickAmong((s) => !s.interactive);
       if (own != null && own.worker.isUsable) return own;
     }
     return _pickAmong((_) => true);
@@ -222,7 +221,11 @@ abstract class _PoolCore {
   static bool _better(Slot a, Slot b) {
     final aLive = a.worker.isUsable, bLive = b.worker.isUsable;
     if (aLive != bLive) return aLive;
-    return a.worker.load < b.worker.load;
+    final byLoad = a.worker.load.compareTo(b.worker.load);
+    if (byLoad != 0) return byLoad < 0;
+    // Among equals an interactive one, which is only ever compared with
+    // the others for a short call: they stay free for the transfers.
+    return a.interactive && !b.interactive;
   }
 
   /// The first slot to finish reconnecting, for [request] as [_pickNow].

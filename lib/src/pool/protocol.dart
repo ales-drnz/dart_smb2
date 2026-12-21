@@ -59,8 +59,9 @@ abstract interface class Fills {
 /// A test-only fault injection, which the faults themselves do not touch.
 abstract interface class Injection {}
 
-/// A request that answers in one round trip or a few, which the pool's
-/// interactive workers serve, so that it does not wait behind a transfer
+/// A request that answers in one round trip or a few, the only kind the
+/// pool's interactive workers serve, so that it need not wait behind a
+/// transfer
 /// (the `interactiveWorkers` of `Smb2Pool.connect`).
 abstract interface class Interactive {}
 

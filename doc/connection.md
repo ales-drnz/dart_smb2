@@ -25,12 +25,12 @@ The workers connect in parallel. When one of them cannot, the others are closed 
 | Argument | Default | Description |
 | :--- | :--- | :--- |
 | `user`, `password`, `domain` | none | NTLM credentials. A null password, or no user and an empty password, means an anonymous logon, the one a share for guests takes; `password: ''` with a user logs on to an account without a password |
-| `workers` | 4 | Isolates, each with its own connection |
-| `interactiveWorkers` | 0 | Workers kept for the short calls (`stat`, listings, `mkdir`, ...), so they never wait behind a transfer |
+| `workers` | 4, and one interactive | Isolates, each with its own connection |
+| `interactiveWorkers` | 1 without `workers`, else 0 | How many of the `workers` are kept for the short calls (`stat`, listings, `mkdir`, ...), so they never wait behind a transfer; a `pipelined` pool has none by default |
 | `pipelined` | `false` | Experimental: each worker keeps several reads and writes through handles (streams, downloads and uploads too), and the listings, opens for reading, closes, small whole-file reads, stats and echoes, in flight on its connection |
 | `timeout` | 30 s | Bounds every request, the connection included |
 | `connectTimeout` | `timeout` | Bounds the connections and reconnects instead, so a host that does not answer is given up sooner |
-| `idleCheck` | off | A worker idle this long (the device's sleep included) sends an echo that gives up after 5 s, on a timer and before its next call, and reconnects when its line is dead; `Duration.zero` turns it off, and a value under a second is refused |
+| `idleCheck` | 1 min | A worker idle this long (the device's sleep included) sends an echo that gives up after 5 s, on a timer and before its next call, and reconnects when its line is dead; `Duration.zero` turns it off, and a value under a second is refused |
 | `seal` | `false` | Require SMB3 encryption: AES-128-GCM or AES-256-GCM on SMB 3.1.1, AES-128-CCM on 3.0 |
 | `signing` | `false` | Require signed messages |
 | `version` | `Smb2Version.any` | The dialect to negotiate, from `v202` to `v311` |
@@ -51,14 +51,14 @@ final secure = await Smb2Pool.connect(
 
 The pool is safe to call concurrently, from the isolate that connected it, with as many calls at once as you like: it queues them on its workers, and needs no lock of yours around it. A lock would serialize the calls the workers could serve side by side.
 
-- `workers`: how many calls run at once. 4 suits most apps; 1 or 2 is enough for one stream at a time.
-- `interactiveWorkers: 1` keeps one worker for the short calls, so a listing or a `stat` answers while a stream or a download reads.
+- `workers`: how many calls run at once. The default, four and a fifth for the short calls, suits most apps; 1 or 2 is enough for one stream at a time.
+- `interactiveWorkers: 1` keeps one worker for the short calls, so a listing or a `stat` answers while streams or downloads keep the others busy. The short calls use the others too while no transfer runs there. Set it with your own `workers`: `workers: 3` alone keeps none.
 - For a small part of a file (the tags, a cover), call `readFileRange`: one request opens, reads and closes, against three with `openFile`, `readFromHandle` and `closeHandle`.
 - To play a file, call `streamFile` and seek with `start` and `end`. The open brings the first chunk, or its first part, and the next one is read while the player decodes the current one.
 
 <img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/short_calls.png" width="100%" alt="A stat during a stream: with one worker, or every worker busy, it waits for the reads queued before it; with interactiveWorkers: 1 it is answered at once on a worker of its own; on a pipelined worker it is sent between the sub-reads in flight">
 
-`idleCheck` suits a pool kept open for long, idle between uses: after a pause, the first call waits a few seconds at most for a line that died meanwhile, instead of its `timeout`. Each idle worker then sends an echo every `idleCheck` or so; a minute or more keeps that small, on a phone too.
+With `idleCheck`, the first call after a pause waits a few seconds at most for a line that died meanwhile, instead of its `timeout`. Each idle worker sends a small echo every `idleCheck` or so, a minute by default, and a call after a pause that long waits one round trip more for its check. `Duration.zero` turns it off.
 
 <img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/idle_check.png" width="100%" alt="The first call after a pause on a line that died silently: with idleCheck off it waits its timeout before the reconnect and the retry; with idleCheck an echo gives up within 5 seconds, then the worker reconnects and the call goes through">
 

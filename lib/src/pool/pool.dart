@@ -76,10 +76,10 @@ final class Smb2Pool extends _PoolCore
   /// seconds (or [timeout], when shorter): on a timer, and before its next
   /// call. One that fails reconnects the worker, so a call after a long
   /// pause (an app back from the background, a NAS that restarted) waits
-  /// for the echo rather than for its own [timeout] on a dead line. Off by
-  /// default ([Duration.zero]): an idle pool sends no request, only the
-  /// system's TCP keepalive, a small packet a minute on each connection.
-  /// Whatever it is, when one line drops the other idle workers are checked
+  /// for the echo rather than for its own [timeout] on a dead line. A
+  /// minute by default; with [Duration.zero] it is off, and an idle pool
+  /// sends no request, only the system's TCP keepalive. [pauseChecks]
+  /// stops the timer while the app is in the background. Whatever it is, when one line drops the other idle workers are checked
   /// at once, and a call on one of them waits for its check.
   ///
   /// After a network failure the pool reconnects the worker and repeats
@@ -109,16 +109,22 @@ final class Smb2Pool extends _PoolCore
   /// [idleCheck] above zero but under a second, throw
   /// [Smb2ErrorType.invalidParam].
   ///
+  /// Without [workers] the pool has four, and a fifth kept for the short
+  /// calls ([interactiveWorkers]); a [pipelined] one has just the four.
+  /// With [workers], or [interactiveWorkers], it has what they say: 4 and
+  /// 0 for the one left out.
+  ///
   /// [interactiveWorkers] of the [workers] serve only the calls that take
   /// a round trip or a few: [stat], [exists], [listDirectory], [statvfs],
   /// [readlink], [echo], [mkdir], [rmdir], [deleteFile], [rename], [link],
   /// [symlink], [truncate] and [setFileTimes]. The others serve the opens,
-  /// the reads and writes and the tree walks. A worker serves its calls one
-  /// at a time, so without them a [stat] waits for the chunk of a transfer
-  /// sent before it; with one, it waits only for the calls of its kind.
-  /// When every worker of one kind is down, its calls go to the other kind
-  /// until it is back. It must be less than [workers]; the default, 0, lets
-  /// every worker serve every call.
+  /// the reads and writes and the tree walks, and the short calls too while
+  /// they are in none of those. A worker serves its calls one at a time, so
+  /// with a transfer on every worker a [stat] waits for the chunk sent
+  /// before it; with an interactive one, it waits only for the calls of its
+  /// kind. When every worker of one kind is down, its calls go to the other
+  /// kind until it is back. It must be less than [workers]; with 0 every
+  /// worker serves every call.
   ///
   /// With [pipelined] (experimental) each worker keeps several requests in
   /// flight on its connection, so that none waits for a whole chunk of a
@@ -157,17 +163,23 @@ final class Smb2Pool extends _PoolCore
     String? user,
     String? password,
     String? domain,
-    int workers = 4,
-    int interactiveWorkers = 0,
+    int? workers,
+    int? interactiveWorkers,
     Duration timeout = const Duration(seconds: 30),
     Duration? connectTimeout,
-    Duration idleCheck = Duration.zero,
+    Duration idleCheck = const Duration(minutes: 1),
     bool seal = false,
     bool signing = false,
     Smb2Version version = Smb2Version.any,
     bool pipelined = false,
     Smb2CancelToken? cancelToken,
   }) async {
+    if (workers == null && interactiveWorkers == null && !pipelined) {
+      workers = 5;
+      interactiveWorkers = 1;
+    }
+    workers ??= 4;
+    interactiveWorkers ??= 0;
     if (workers < 1) {
       throw const Smb2Exception(
         'A pool needs at least one worker',

@@ -54,7 +54,7 @@ final class Slot {
   };
 
   /// Whether the slot is one of the pool's interactive workers, which
-  /// serve the [Interactive] requests while the others serve the rest.
+  /// serve [Interactive] requests only.
   final bool interactive;
 
   /// A slot served by [worker].
