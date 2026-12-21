@@ -221,13 +221,13 @@ void main() {
       expect(rate, greaterThan(0.97 * link.bytesPerSecond));
     });
 
-    test('wan: 3 × bandwidth × round trip, grown from 1 MiB', () {
-      // 125 MB/s and 20 ms: 3 × 2.5 MB, in sub-reads of 512 KiB.
+    test('wan: 2 × bandwidth × round trip, grown from 1 MiB', () {
+      // 125 MB/s and 20 ms: 2 × 2.5 MB, in sub-reads of 512 KiB.
       final link = Link(125e6, 20000);
       final b = Bench(link);
       final rate = b.streamFor(5);
       expect(b.windows.first, pipelineReadWindow);
-      expect(b.w.window, inInclusiveRange(7000000, 7500000));
+      expect(b.w.window, inInclusiveRange(4500000, 5000000));
       expect(b.w.subRead, pipelineSubRead);
       expect(rate, greaterThan(0.97 * link.bytesPerSecond));
       // At most twice as large from one landing to the next.
@@ -255,7 +255,7 @@ void main() {
 
   test('a round trip measured late is bounded by the sub-reads', () {
     // An echo the worker itself was late to read, 1.4 s, on a slow link:
-    // 3 × bandwidth × that would keep 10 MB in flight, 4 s of the link
+    // 2 × bandwidth × that would keep 7 MB in flight, 3 s of the link
     // ahead of a stat. The first sub-read, 512 KiB, comes back in 220 ms.
     final b = Bench(Link(2.5e6, 10000));
     b.now = 1400000;

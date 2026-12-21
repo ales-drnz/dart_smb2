@@ -40,7 +40,7 @@ const int _samplesNeeded = 4;
 /// The window over bandwidth × round trip on a link where that is more
 /// than 1 MiB: room for the hold of the server and the hops, which grows
 /// with the bytes in flight, besides the link's own.
-const double _gain = 3;
+const double _gain = 2;
 
 /// The sub-reads in flight a window is split into at least, above the
 /// smallest sub-read: a server and the hops between answer a few large
@@ -78,12 +78,12 @@ const int _subReadsPerWindow = 6;
 ///
 /// From them, with bdp = bandwidth × round trip:
 ///
-///     window  = clamp(3 × bdp, lo, 16 MiB)
+///     window  = clamp(2 × bdp, lo, 16 MiB)
 ///     lo      = clamp(bandwidth × 200 ms, 256 KiB, 1 MiB)
 ///     subRead = clamp(pow2floor(window / 6), 64 KiB, 512 KiB)
 ///
 /// So 1 MiB on most links, from a loopback to a 100 Mbit link of 20 ms;
-/// 200 ms of a slower one; and 3 × bdp where that is more. The window then
+/// 200 ms of a slower one; and 2 × bdp where that is more. The window then
 /// stays under a quarter of what the link carries within the timeout
 /// (libsmb2 times a request from when it is queued, so the last of a
 /// window waits window / bandwidth), and above 64 KiB; it moves by a
@@ -93,7 +93,7 @@ const int _subReadsPerWindow = 6;
 ///
 /// A smaller window could measure a lower bandwidth and shrink again. At
 /// 200 ms of the link it is many times most round trips and keeps the link
-/// full, a longer round trip is covered by 3 × bdp, and the largest sample
+/// full, a longer round trip is covered by 2 × bdp, and the largest sample
 /// of 10 s holds the bandwidth against a dip.
 ///
 /// Until it has 4 bandwidth samples and a round trip, and again after
