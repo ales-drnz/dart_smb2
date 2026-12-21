@@ -38,6 +38,10 @@ abstract class _PoolCore {
   /// [ConnectParams.idleCheck]; null when it is off.
   Timer? _idleChecks;
 
+  /// Whether [_PoolCalls.pauseChecks] holds back the checks on a timer and
+  /// the retries of the slots that could not reconnect.
+  bool _paused = false;
+
   /// Cancelled on [Smb2Pool.disconnect], to abort the spawns of reconnects.
   final Smb2CancelToken _closing = Smb2CancelToken();
   int _next = 0;
@@ -67,6 +71,29 @@ abstract class _PoolCore {
         if (slot.worker.idleFor >= every) _probe(slot).ignore();
       }
     });
+  }
+
+  /// Stops the idle checks and the retries due.
+  void _stopChecks() {
+    _idleChecks?.cancel();
+    _idleChecks = null;
+    for (final slot in _slots) {
+      slot.retry?.cancel();
+      slot.retry = null;
+    }
+  }
+
+  /// Brings [slot] back to a live connection, or finds out that it cannot:
+  /// an idle worker gets a [Probe], a dead one a reconnect now, instead of
+  /// at its next retry. Completes, never with an error, when that is done.
+  Future<void> _restore(Slot slot) {
+    final worker = slot.worker;
+    if (slot.reconnecting == null && worker.isUsable) {
+      return slot.probe ?? (worker.load == 0 ? _probe(slot) : Future.value());
+    }
+    // Back to the first of the retries' intervals, should it fail again.
+    if (slot.reconnecting == null) slot.failures = 0;
+    return _reconnect(slot, worker).then<void>((_) {}, onError: (Object _) {});
   }
 
   /// Checks [slot]'s line before a call on it: when its worker has been
@@ -109,7 +136,7 @@ abstract class _PoolCore {
           (_) {},
           onError: (Object e) async {
             if (e is Smb2Exception && e.isNetworkFailure && !_closed) {
-              await _reconnect(slot, worker).then<void>(
+              await _reconnect(slot, worker, silent: true).then<void>(
                 (_) {},
                 onError: (Object why) {
                   if (why is Smb2Exception) slot.lost = (worker, why);
@@ -446,8 +473,9 @@ abstract class _PoolCore {
   }
 
   /// Replaces [failed], the worker of [slot], with a new connection — once
-  /// for any number of callers that saw it fail.
-  Future<Worker> _reconnect(Slot slot, Worker failed) {
+  /// for any number of callers that saw it fail. [silent] when a [Probe]
+  /// got no answer: see [_replace].
+  Future<Worker> _reconnect(Slot slot, Worker failed, {bool silent = false}) {
     if (!identical(slot.worker, failed)) return Future.value(slot.worker);
     final existing = slot.reconnecting;
     if (existing != null) return existing;
@@ -455,7 +483,7 @@ abstract class _PoolCore {
     if (refusal != null) return Future.error(refusal);
     slot.retry?.cancel();
     slot.retry = null;
-    final future = slot.reconnecting = _replace(slot, failed);
+    final future = slot.reconnecting = _replace(slot, failed, silent: silent);
     // A line that drops may not drop alone (the server restarted, the
     // network changed): the idle workers are checked at once.
     if (slot.failures == 0) {
@@ -483,8 +511,16 @@ abstract class _PoolCore {
     return future;
   }
 
-  Future<Worker> _replace(Slot slot, Worker failed) async {
-    await failed.close();
+  Future<Worker> _replace(
+    Slot slot,
+    Worker failed, {
+    required bool silent,
+  }) async {
+    // A line that left an echo unanswered would leave the logoff so too,
+    // for 5 seconds more. With a request in flight the logoff stays: on a
+    // line that is only slow, it is what makes sure that a write sent
+    // before does not land after those of the new connection.
+    await failed.close(logoff: !silent || failed.load != 0);
     _ensureOpen(null);
     final worker = await Worker.spawn(_params, abort: _closing);
     _watch(slot, worker);
@@ -501,7 +537,7 @@ abstract class _PoolCore {
   /// failure, 1, 2, 4, ... up to 32 seconds apart, until it succeeds or the
   /// pool closes.
   void _scheduleRetry(Slot slot) {
-    if (_closed) return;
+    if (_closed || _paused) return;
     final delay = Duration(seconds: 1 << min(slot.failures++, 5));
     slot.retry = Timer(delay, () {
       slot.retry = null;

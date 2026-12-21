@@ -366,14 +366,9 @@ final class Smb2Pool extends _PoolCore
   Future<void> _disconnect() async {
     _closed = true;
     _closing.cancel();
-    for (final slot in _slots) {
-      slot.retry?.cancel();
-      slot.retry = null;
-    }
+    _stopChecks();
     _refusalRetry?.cancel();
     _refusalRetry = null;
-    _idleChecks?.cancel();
-    _idleChecks = null;
     await Future.wait([for (final stop in _watches.toList()) stop()]);
     // Wait for the reconnects so nothing outlives this call.
     await Future.wait(_reconnects.toList());

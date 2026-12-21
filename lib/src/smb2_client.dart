@@ -272,20 +272,23 @@ final class Smb2Client implements Finalizable {
 
   /// Closes every open handle, logs off and frees the connection. Does
   /// nothing when not connected.
-  void disconnect() {
+  void disconnect() => _disconnect(logoff: true);
+
+  void _disconnect({required bool logoff}) {
     if (_ctx == nullptr) return;
     for (final w in _watchers.values.toList()) {
       w.close();
     }
     for (final h in _handles) {
-      smb2_close(_ctx, h._fh);
+      // Without a logoff the context frees them.
+      if (logoff) smb2_close(_ctx, h._fh);
       h._fh = nullptr;
     }
     _handles.clear();
     _finalizer.detach(this);
     _closeFinalizer.detach(this);
     _holdsDartCallbacks = false;
-    smb2_disconnect_share(_ctx);
+    if (logoff) smb2_disconnect_share(_ctx);
     // Calls the callbacks of requests still pending, a watch's included:
     // the notify callback must outlive it.
     smb2_destroy_context(_ctx);

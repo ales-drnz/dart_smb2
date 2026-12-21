@@ -48,6 +48,45 @@ mixin _PoolCalls on _PoolCore {
   Future<void> echo({Smb2CancelToken? cancelToken}) =>
       _run<void>(const Echo(), cancelToken: cancelToken);
 
+  /// Checks every connection now, and reconnects the ones that are lost:
+  /// for an app back in the foreground, or a device that changed network,
+  /// so that the next call does not find a dead line. Also ends a
+  /// [pauseChecks].
+  ///
+  /// Each idle worker sends an echo that gives up after 5 seconds (or the
+  /// pool's `timeout`, when shorter), and one that could not reconnect
+  /// tries again at once instead of at its next retry; a login the server
+  /// refused is not tried again before its five minutes. A worker in the
+  /// middle of a call is left to it.
+  ///
+  /// Completes with whether every worker has a connection, once each has
+  /// answered or its reconnect has ended. A connection that cannot be made
+  /// is no error; a closed pool is.
+  Future<bool> checkConnections({Smb2CancelToken? cancelToken}) async {
+    _ensureOpen(null);
+    cancelToken?.throwIfCancelled();
+    if (_paused) {
+      _paused = false;
+      _startIdleChecks();
+    }
+    await _orCancel(Future.wait(_slots.map(_restore)), cancelToken, null);
+    _ensureOpen(null);
+    return _slots.every((slot) => slot.worker.isUsable);
+  }
+
+  /// Stops what the pool does on its own while nobody calls it, until
+  /// [checkConnections]: the echoes of `idleCheck` on a timer, and the
+  /// retries of a worker that could not reconnect. For an app that goes to
+  /// the background. The connections stay open, and calls work as before,
+  /// with their check of an idle line and their reconnects. Only a login
+  /// the server refused is still tried once every five minutes. Does
+  /// nothing on a closed pool.
+  void pauseChecks() {
+    if (_closed) return;
+    _paused = true;
+    _stopChecks();
+  }
+
   /// Deletes the file [path]; a directory, or a link to one, fails with
   /// [Smb2ErrorType.isADirectory] (remove it with [Smb2Pool.rmdir]).
   ///
@@ -421,7 +460,19 @@ mixin _PoolCalls on _PoolCore {
   }
 
   /// Sends the close of [handle]'s file, if its worker still has it.
+  ///
+  /// After a long idle the worker's line is checked first, as before any
+  /// call: when it is dead the file went with it, and there is nothing to
+  /// wait the pool's timeout for.
   Future<void> _sendClose(Smb2PoolHandle handle) {
+    if (!_closed && !handle.isStale) {
+      final check = _checkBeforeUse(handle.slot, null, handle.path);
+      if (check != null) return check.then((_) => _closeNow(handle));
+    }
+    return _closeNow(handle);
+  }
+
+  Future<void> _closeNow(Smb2PoolHandle handle) {
     final target = handle.closeTarget;
     if (target == null) return Future.value();
     final (worker, id) = target;

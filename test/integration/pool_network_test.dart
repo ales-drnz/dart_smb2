@@ -192,9 +192,9 @@ void main() {
         final clock = Stopwatch()..start();
         expect((await pool.stat(seedFile)).size, seedSize);
         // The echo found the line dead in its 5 s and the worker was
-        // replaced (its logoff waits up to 5 s more): not the 20 s of the
-        // call's own timeout, then the same replacement.
-        const bound = Duration(seconds: 15);
+        // replaced at once, without the 5 s of a logoff nobody answers:
+        // not the 20 s of the call's own timeout, then the same.
+        const bound = Duration(seconds: 8);
         expect(clock.elapsed, lessThan(bound));
         // A handle's worker checks its line too, and the handle is opened
         // again on the new one.
@@ -242,10 +242,10 @@ void main() {
               ),
             ),
           );
-          // One reconnect, the check's: the echo's 5 s, the logoff's 5 s at
-          // most and one connect of 2 s, not a second connect after them.
+          // One reconnect, the check's: the echo's 5 s and one connect of
+          // 2 s, not a second connect after them.
           expect(Worker.debugSpawns - spawns, 1);
-          expect(clock.elapsed, lessThan(const Duration(seconds: 18)));
+          expect(clock.elapsed, lessThan(const Duration(seconds: 11)));
           // A handle's call too.
           proxy.mode = ProxyMode.forward;
           await eventually(() => poolWorkers(pool).single.isUsable);
@@ -271,6 +271,150 @@ void main() {
         }
       },
     );
+
+    test('a close after a pause does not wait on a dead line', () async {
+      Smb2Pool.debugIdleTimer = false;
+      addTearDown(() => Smb2Pool.debugIdleTimer = true);
+      final pool = await Smb2Pool.connect(
+        host: proxy.host,
+        share: server.share,
+        user: server.user,
+        password: server.password,
+        workers: 1,
+        timeout: const Duration(seconds: 20),
+        idleCheck: const Duration(seconds: 1),
+      );
+      try {
+        final handle = await pool.openFile(seedFile);
+        proxy.freeze();
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        final clock = Stopwatch()..start();
+        await pool.closeHandle(handle);
+        expect(clock.elapsed, lessThan(const Duration(seconds: 8)));
+        expect((await pool.stat(seedFile)).size, seedSize);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test(
+      'checkConnections replaces the dead lines, without idleCheck',
+      () async {
+        final pool = await Smb2Pool.connect(
+          host: proxy.host,
+          share: server.share,
+          user: server.user,
+          password: server.password,
+          workers: 3,
+          timeout: const Duration(seconds: 20),
+        );
+        try {
+          final handle = await pool.openFile(seedFile);
+          final spawns = Worker.debugSpawns;
+          expect(await pool.checkConnections(), isTrue);
+          expect(Worker.debugSpawns, spawns);
+          proxy.freeze();
+          final clock = Stopwatch()..start();
+          expect(await pool.checkConnections(), isTrue);
+          // The echo's 5 s for all of them together, and no logoff.
+          expect(clock.elapsed, lessThan(const Duration(seconds: 8)));
+          expect(Worker.debugSpawns, spawns + 3);
+          clock.reset();
+          expect((await pool.stat(seedFile)).size, seedSize);
+          expect(await pool.readFromHandle(handle, length: 16), hasLength(16));
+          expect(clock.elapsed, lessThan(const Duration(seconds: 2)));
+          await pool.closeHandle(handle);
+        } finally {
+          await pool.disconnect();
+        }
+        await expectLater(
+          pool.checkConnections(),
+          throwsA(
+            isA<Smb2Exception>().having(
+              (e) => e.type,
+              'type',
+              Smb2ErrorType.state,
+            ),
+          ),
+        );
+        pool.pauseChecks();
+      },
+    );
+
+    test('checkConnections leaves a worker in a call alone', () async {
+      final pool = await connectPool(workers: 1, host: proxy.host);
+      try {
+        final probes = Smb2Pool.debugProbes;
+        proxy.holdReplies();
+        final call = pool.stat(seedFile);
+        await eventually(() => poolWorkers(pool).single.load == 1);
+        expect(await pool.checkConnections(), isTrue);
+        expect(Smb2Pool.debugProbes, probes);
+        proxy.thaw();
+        expect((await call).size, seedSize);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('a cancel ends the wait of checkConnections', () async {
+      final pool = await connectPool(workers: 1, host: proxy.host);
+      try {
+        proxy.freeze();
+        final token = Smb2CancelToken();
+        final check = pool.checkConnections(cancelToken: token);
+        token.cancel();
+        await expectLater(
+          check,
+          throwsA(
+            isA<Smb2Exception>().having((e) => e.isCancelled, 'cancel', isTrue),
+          ),
+        );
+        proxy.thaw();
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('pauseChecks stops the echoes and the retries until '
+        'checkConnections', () async {
+      final pool = await Smb2Pool.connect(
+        host: proxy.host,
+        share: server.share,
+        user: server.user,
+        password: server.password,
+        workers: 1,
+        timeout: const Duration(seconds: 5),
+        idleCheck: const Duration(seconds: 1),
+      );
+      try {
+        pool.pauseChecks();
+        var probes = Smb2Pool.debugProbes;
+        await Future<void>.delayed(const Duration(milliseconds: 2500));
+        expect(Smb2Pool.debugProbes, probes);
+        // A call still works, after its own check.
+        expect((await pool.stat(seedFile)).size, seedSize);
+        // The server goes away: the call fails, and nothing retries.
+        proxy
+          ..mode = ProxyMode.refuse
+          ..drop();
+        await expectLater(pool.stat(seedFile), throwsA(isA<Smb2Exception>()));
+        await eventually(() => poolWorkers(pool).single.isDead);
+        final spawns = Worker.debugSpawns;
+        await Future<void>.delayed(const Duration(milliseconds: 2500));
+        expect(Worker.debugSpawns, spawns);
+        // Still away: said without an error. Back: reconnected at once.
+        expect(await pool.checkConnections(), isFalse);
+        proxy.mode = ProxyMode.forward;
+        expect(await pool.checkConnections(), isTrue);
+        // The echoes on a timer are back too.
+        probes = Smb2Pool.debugProbes;
+        await eventually(() => Smb2Pool.debugProbes > probes);
+      } finally {
+        proxy.mode = ProxyMode.forward;
+        await pool.disconnect();
+      }
+    });
 
     test('an echo goes before a call only after that long idle', () async {
       Smb2Pool.debugIdleTimer = false;

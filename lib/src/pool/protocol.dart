@@ -503,10 +503,15 @@ final class CloseHandle extends Request<void> {
   const CloseHandle(this.id);
 }
 
-/// Closes every handle and logs off.
+/// Closes every handle and logs off, or drops the connection.
 final class Close extends Request<void> {
+  /// Whether to close the handles and log off, which waits for the server;
+  /// otherwise the socket is closed at once, and the server closes the
+  /// session's files when it sees that.
+  final bool logoff;
+
   /// The end of the worker.
-  const Close();
+  const Close({this.logoff = true});
 }
 
 /// Stops what a pipelined worker has not sent yet of the call sent as

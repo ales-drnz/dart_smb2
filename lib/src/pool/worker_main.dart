@@ -452,11 +452,14 @@ final class _Server {
         client.echo();
       case Probe(:final seconds):
         echoWithin(client, seconds);
-      case Close():
+      case Close(logoff: true):
         // A handle must not close under a read in flight.
         async?.drain();
         handles.clear();
         client.disconnect();
+      case Close():
+        handles.clear();
+        dropConnection(client);
       case AbortCall():
         // Only a pipelined worker holds calls it has not sent.
         break;

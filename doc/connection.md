@@ -62,6 +62,15 @@ The pool is safe to call concurrently, from the isolate that connected it, with 
 
 <img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/idle_check.png" width="100%" alt="The first call after a pause on a line that died silently: with idleCheck off it waits its timeout before the reconnect and the retry; with idleCheck an echo gives up within 5 seconds, then the worker reconnects and the call goes through">
 
+An app that knows when it comes back, or when the network changed, need not wait for a call to find out: `checkConnections` checks every idle connection now, reconnects the dead ones and tells whether every worker has a connection. It works with `idleCheck` off too. `pauseChecks` stops the echoes on a timer, and the retries of a worker that could not reconnect, until the next `checkConnections`; calls work meanwhile. In a Flutter app:
+
+```dart
+final listener = AppLifecycleListener(
+  onHide: pool.pauseChecks,
+  onShow: () => pool.checkConnections().ignore(),
+);
+```
+
 A media player, for example:
 
 ```dart

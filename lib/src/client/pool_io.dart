@@ -650,6 +650,12 @@ void echoWithin(Smb2Client client, int seconds) {
   }
 }
 
+/// Closes [client]'s socket and frees the connection without a request to
+/// the server: for a line that answers nothing, where each would wait for
+/// its timeout.
+@internal
+void dropConnection(Smb2Client client) => client._disconnect(logoff: false);
+
 /// Runs [body] with [fd] able to interrupt the sync calls it makes: once
 /// [token] comes on [fd], the call in progress fails with a
 /// [Smb2ErrorType.cancelled] error and the connection stays up; its

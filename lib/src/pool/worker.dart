@@ -509,13 +509,16 @@ final class Worker {
   /// when the worker is killed fail with a [Smb2ErrorType.connection]
   /// error, and their buffers are freed once the isolate has exited. A read
   /// the worker was in the middle of when killed loses its buffer.
-  Future<void> close() async {
+  ///
+  /// Without [logoff] the worker only closes its socket: for a line that
+  /// answers nothing, where the logoff would wait for the 5 seconds.
+  Future<void> close({bool logoff = true}) async {
     if (_closing != null) return _closing!.future;
     final closing = _closing = Completer<void>();
     if (!_dead) {
       try {
         await _send(
-          const Close(),
+          Close(logoff: logoff),
           closing: true,
         ).timeout(const Duration(seconds: 5));
       } catch (_) {
