@@ -77,6 +77,9 @@ const _structs = {
   'smb2_srv_copychunk_resume_key',
   'smb2_srv_copychunk',
   'smb2_srv_copychunk_reply',
+  // What the callbacks of the pipelined workers' compound calls get.
+  'smb2_read_file_cb_data',
+  'smb2_open_read_cb_data',
 };
 
 Future<void> main() async {

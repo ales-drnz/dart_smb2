@@ -115,7 +115,7 @@ void main() {
             final t = token;
             Timer(Duration(milliseconds: r.nextInt(30)), t.cancel);
           }
-          final op = r.nextInt(10);
+          final op = r.nextInt(11);
           final name = [
             'readFile',
             'range',
@@ -127,6 +127,7 @@ void main() {
             'rename',
             'delete',
             'streamCancel',
+            'openClose',
           ][op];
           try {
             await () async {
@@ -234,6 +235,22 @@ void main() {
                     Duration(milliseconds: r.nextInt(40)),
                   );
                   await sub.cancel();
+                case 10:
+                  // The close goes behind the read in flight, unawaited, as
+                  // a player that skips to the next track does.
+                  final h = await pool.openFile(f(file), cancelToken: token);
+                  final len = min(size, 100000);
+                  final read = pool.readFromHandle(
+                    h,
+                    length: len,
+                    cancelToken: token,
+                  );
+                  final closed = pool.closeHandle(h);
+                  try {
+                    check(name, await read, file, 0, len);
+                  } finally {
+                    await closed;
+                  }
               }
             }().timeout(const Duration(seconds: 90));
             count('$name ok');
@@ -243,7 +260,7 @@ void main() {
             if (expected(e)) {
               count('$name ${e.isCancelled ? 'cancelled' : 'net'}');
               // A failed rename/write/delete leaves the lane's file unknown.
-              if (op >= 6) {
+              if (op >= 6 && op <= 8) {
                 try {
                   mineExists = await pool.exists(mine);
                   if (await pool.exists('$mine.r')) {
@@ -254,7 +271,7 @@ void main() {
                   mineExists = false;
                 }
               }
-            } else if (op >= 7 && e.isNotFound) {
+            } else if ((op == 7 || op == 8) && e.isNotFound) {
               // A verified rename/delete after a fault may find it moved.
               count('$name notFound-after-fault');
               mineExists = await pool.exists(mine).catchError((_) => false);

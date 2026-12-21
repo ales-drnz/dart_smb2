@@ -218,12 +218,14 @@ void main() {
     });
   });
 
-  // The same cases through a pipelined worker, whose reads, stats and
-  // echoes are libsmb2's async calls.
+  // The same cases through a pipelined worker, whose reads, listings,
+  // opens, closes, stats and echoes are libsmb2's async calls.
   group('a pipelined worker survives a hostile server', () {
     for (final (caseName, op) in const [
       ('none', 'pecho'),
       ('none', 'pread'),
+      ('none', 'plist'),
+      ('none', 'popen'),
       ('read_datalen_gt_asked_all_sent', 'pread'),
       ('read_datalen_asked_plus1', 'pread'),
       ('read_datalen_1m_for_100', 'pread'),

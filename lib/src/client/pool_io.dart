@@ -561,6 +561,20 @@ const int _firstRead = 1024 * 1024 - 64 * 1024;
   final (address, n, size) = once;
   // readFileOnce reads as far as the file goes: fewer bytes are its end.
   if (n < firstRead || size <= n) return (address, n);
+  return _readFileRest(client, path, address, n, size);
+}
+
+/// The rest of the whole file at [path], of [size] bytes when its first
+/// request saw it, after the [n] bytes of that request in the buffer at
+/// [address], which this takes over: freed, or moved into the buffer it
+/// returns, with the bytes read in all, as [readFileNative] does.
+(int, int) _readFileRest(
+  Smb2Client client,
+  String path,
+  int address,
+  int n,
+  int size,
+) {
   final first = Pointer<Uint8>.fromAddress(address);
   final Pointer<Uint8> all;
   try {

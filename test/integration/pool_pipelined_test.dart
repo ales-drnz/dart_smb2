@@ -5,7 +5,8 @@
 /// Pipelined workers (`Smb2Pool.connect(pipelined: true)`): reads split
 /// into sub-reads, short replies, closes and cancels with reads in flight,
 /// a connection that drops under them, and a stat that does not wait for a
-/// whole read.
+/// whole read; listings, opens, closes and whole-file reads in flight
+/// together, with the server's replies held back by a proxy.
 @Tags(['integration'])
 library;
 
@@ -27,13 +28,26 @@ void main() {
   const big = 12 * 1024 * 1024 + 4321;
   final bigData = pattern(big, 7);
   late String bigFile;
+  final smallData = pattern(5000, 3);
+  late String smallFile;
+  // A tree to walk: six directories with a file each.
+  late String tree;
+  const dirs = 6;
 
   setUpAll(() async {
     scratch.create();
     bigFile = scratch.path('big.bin');
+    smallFile = scratch.path('small.bin');
+    tree = scratch.path('tree');
     final p = await connectPool(workers: 1, pipelined: false);
     try {
       await p.writeFile(bigFile, bigData);
+      await p.writeFile(smallFile, smallData);
+      await p.mkdir(tree);
+      for (var i = 0; i < dirs; i++) {
+        await p.mkdir('$tree/d$i');
+        await p.writeFile('$tree/d$i/f', pattern(10, i));
+      }
     } finally {
       await p.disconnect();
     }
@@ -196,6 +210,92 @@ void main() {
       }
     });
 
+    test('a link opens and reads through', () async {
+      final data = pattern(3000, 4);
+      await pool.writeFile(scratch.path('ln_target'), data);
+      await pool.symlink('ln_target', scratch.path('ln_link'));
+      final link = scratch.path('ln_link');
+      expect(sameBytes(await pool.readFile(link), data), isTrue);
+      expect(
+        sameBytes(
+          await pool.readFileRange(link, offset: 10, length: 20),
+          data.sublist(10, 30),
+        ),
+        isTrue,
+      );
+      final streamed = await pool.streamFile(link, start: 7).toList();
+      expect(
+        sameBytes([for (final c in streamed) ...c], data.sublist(7)),
+        isTrue,
+      );
+      final (h, size) = await pool.openFileWithSize(link);
+      try {
+        expect(size, data.length);
+        expect(await pool.readFromHandle(h, length: 5), data.sublist(0, 5));
+      } finally {
+        await pool.closeHandle(h);
+      }
+      expect(await worker.handleCount(), 0);
+    });
+
+    test('whole-file reads and ranges come back whole', () async {
+      final reads = await Future.wait([
+        pool.readFile(smallFile),
+        pool.readFile(bigFile),
+        for (var i = 0; i < 8; i++)
+          pool.readFileRange(bigFile, offset: i * 100003, length: 70000),
+      ]);
+      expect(sameBytes(reads[0], smallData), isTrue);
+      expect(sameBytes(reads[1], bigData), isTrue);
+      for (var i = 0; i < 8; i++) {
+        expect(
+          sameBytes(
+            reads[2 + i],
+            bigData.sublist(i * 100003, i * 100003 + 70000),
+          ),
+          isTrue,
+        );
+      }
+      expect(await worker.handleCount(), 0);
+    });
+
+    test('a walk on one worker yields what a sync one does', () async {
+      final sync = await connectPool(workers: 1, pipelined: false);
+      try {
+        final expected = await sync
+            .streamDirectory(tree, recursive: true)
+            .map((e) => e.name)
+            .toList();
+        final got = await pool
+            .streamDirectory(tree, recursive: true)
+            .map((e) => e.name)
+            .toList();
+        expect(got, expected);
+        expect(got, hasLength(2 * dirs));
+      } finally {
+        await sync.disconnect();
+      }
+    });
+
+    test('a cancelled walk leaves nothing', () async {
+      final token = Smb2CancelToken();
+      final events = StreamIterator(
+        pool.streamDirectory(tree, recursive: true, cancelToken: token),
+      );
+      // Into the directories, with the listings ahead sent.
+      for (var i = 0; i < dirs + 1; i++) {
+        expect(await events.moveNext(), isTrue);
+      }
+      token.cancel();
+      await expectLater(() async {
+        while (await events.moveNext()) {}
+      }(), throwsType(Smb2ErrorType.cancelled));
+      await events.cancel();
+      await eventually(() async => worker.load == 0);
+      expect(await worker.inFlight(), 0);
+      expect(await worker.handleCount(), 0);
+    });
+
     test('a stat does not wait for a whole read', () async {
       final (h, _) = await pool.openFileWithSize(bigFile);
       try {
@@ -247,6 +347,209 @@ void main() {
     } finally {
       await pool.disconnect();
     }
+  });
+
+  // The server's replies held back by a proxy: what the worker keeps in
+  // flight shows, and a worker blocked in a sync call does not answer.
+  group('a pipelined worker whose replies are held', () {
+    late TcpProxy proxy;
+    late Smb2Pool pool;
+    late Worker w;
+    setUp(() async {
+      proxy = await TcpProxy.start();
+      pool = await connectPool(workers: 1, host: proxy.host, pipelined: true);
+      w = worker(pool);
+      // The echoes that measure the round trip as the worker starts are
+      // back: what is in flight is the test's.
+      await eventually(() async => await w.inFlight() == 0);
+    });
+    tearDown(() async {
+      proxy.releaseReplies();
+      await pool.disconnect();
+      await proxy.close();
+    });
+
+    /// The requests [w] has in flight; a worker blocked in a sync call,
+    /// which waits for the replies held, fails it.
+    Future<int> inFlight() => w.inFlight().timeout(
+      const Duration(seconds: 2),
+      onTimeout: () => fail('the worker is blocked in a sync call'),
+    );
+
+    test('a listing does not hold the worker', () async {
+      proxy.holdReplies();
+      final listing = pool.listDirectory(scratch.dir);
+      await eventually(() async => await inFlight() >= 1);
+      // A stat goes out beside it.
+      final stat = pool.stat(bigFile);
+      await eventually(() async => await inFlight() >= 2);
+      proxy.releaseReplies();
+      expect((await listing).map((e) => e.name), contains('big.bin'));
+      expect((await stat).size, big);
+    });
+
+    test('listings past the cap wait their turn', () async {
+      proxy.holdReplies();
+      final listings = [
+        for (var i = 0; i < pipelineMaxOps + 8; i++)
+          pool.listDirectory(scratch.dir),
+      ];
+      await eventually(() async => await inFlight() >= pipelineMaxOps);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(await inFlight(), pipelineMaxOps);
+      proxy.releaseReplies();
+      for (final l in await Future.wait(listings)) {
+        expect(l.map((e) => e.name), contains('big.bin'));
+      }
+      await eventually(() async => await inFlight() == 0);
+    });
+
+    test('a walk lists ahead on one pipelined worker', () async {
+      final events = StreamIterator(
+        pool.streamDirectory(tree, recursive: true),
+      );
+      final names = <String>[];
+      // The directories of the root, all of them in its one listing.
+      while (names.length < dirs) {
+        expect(await events.moveNext(), isTrue);
+        names.add(events.current.name);
+      }
+      proxy.holdReplies();
+      // On into the first directory: it is listed, and those after it too.
+      final next = events.moveNext();
+      await eventually(() async => await inFlight() >= 2);
+      proxy.releaseReplies();
+      if (await next) names.add(events.current.name);
+      while (await events.moveNext()) {
+        names.add(events.current.name);
+      }
+      expect(names, hasLength(2 * dirs));
+      expect(names.toSet(), {
+        for (var i = 0; i < dirs; i++) ...['d$i', 'd$i/f'],
+      });
+    });
+
+    test('a walk cancelled with listings in flight leaves nothing', () async {
+      final token = Smb2CancelToken();
+      final events = StreamIterator(
+        pool.streamDirectory(tree, recursive: true, cancelToken: token),
+      );
+      for (var i = 0; i < dirs; i++) {
+        expect(await events.moveNext(), isTrue);
+      }
+      proxy.holdReplies();
+      final next = events.moveNext();
+      await eventually(() async => await inFlight() >= 2);
+      token.cancel();
+      await expectLater(next, throwsType(Smb2ErrorType.cancelled));
+      proxy.releaseReplies();
+      await events.cancel();
+      await eventually(() async => w.load == 0 && await inFlight() == 0);
+      expect(await w.handleCount(), 0);
+    });
+
+    test('two small reads are in flight together', () async {
+      proxy.holdReplies();
+      final reads = [
+        pool.readFileRange(bigFile, offset: 11, length: 1000),
+        pool.readFileRange(bigFile, offset: 50000, length: 3000),
+      ];
+      await eventually(() async => await inFlight() >= 2);
+      proxy.releaseReplies();
+      final got = await Future.wait(reads);
+      expect(got[0], bigData.sublist(11, 1011));
+      expect(got[1], bigData.sublist(50000, 53000));
+    });
+
+    test(
+      'opens, a stream start and whole-file reads go out together',
+      () async {
+        proxy.holdReplies();
+        final opened = pool.openFileWithSize(bigFile);
+        final written = pool.openFileWrite(scratch.path('ow'), truncate: true);
+        final whole = pool.readFile(smallFile);
+        // Its first chunk is more than the open brings: the rest is read
+        // through the handle the open left.
+        final first = pool.streamFile(bigFile).first;
+        await eventually(() async => await inFlight() >= 4);
+        proxy.releaseReplies();
+        final (h, size) = await opened;
+        expect(size, big);
+        expect(
+          await pool.readFromHandle(h, length: 10),
+          bigData.sublist(0, 10),
+        );
+        await pool.closeHandle(h);
+        final wh = await written;
+        await pool.writeToHandle(wh, pattern(100, 1));
+        await pool.closeHandle(wh);
+        expect(await pool.readFile(scratch.path('ow')), pattern(100, 1));
+        expect(sameBytes(await whole, smallData), isTrue);
+        expect(sameBytes(await first, bigData.sublist(0, 4 << 20)), isTrue);
+        await eventually(() async => await w.handleCount() == 0);
+      },
+    );
+
+    test('an abandoned async open closes its file', () async {
+      final path = scratch.path('abandoned');
+      await pool.writeFile(path, pattern(100));
+      proxy.holdReplies();
+      final token = Smb2CancelToken();
+      final open = pool.openFile(path, cancelToken: token);
+      await eventually(() async => await inFlight() >= 1);
+      token.cancel();
+      await expectLater(open, throwsType(Smb2ErrorType.cancelled));
+      proxy.releaseReplies();
+      await eventually(() async => w.load == 0 && await w.handleCount() == 0);
+      await eventually(() async => await openCountOn(path) == 0);
+    });
+
+    test('a read sent after its close fails as closed', () async {
+      final h = await pool.openFile(bigFile);
+      final id = handleIdOf(h);
+      proxy.holdReplies();
+      final first = w.call(ReadHandle(id, 0, 1000));
+      await eventually(() async => await inFlight() >= 1);
+      // The close waits for the read before it; the read after it fails,
+      // as on a sync worker, where the close has run by then.
+      final closed = w.call(CloseHandle(id));
+      await expectLater(
+        w.call(ReadHandle(id, 0, 1000)),
+        throwsType(Smb2ErrorType.state),
+      );
+      proxy.releaseReplies();
+      expect(await first, bigData.sublist(0, 1000));
+      await closed;
+      expect(await w.handleCount(), 0);
+      // The pool's own close finds the file closed.
+      await pool.closeHandle(h);
+    });
+
+    test('a flush waits for the reads before it', () async {
+      final h = await pool.openFile(bigFile);
+      try {
+        proxy.holdReplies();
+        final read = pool.readFromHandle(h, length: 1000);
+        await eventually(() async => await inFlight() >= 1);
+        final before = await inFlight();
+        // Sync, it would block the worker until the replies come; it waits
+        // instead, unsent, behind the read.
+        final flush = pool
+            .fsyncHandle(h)
+            .then<Object?>((_) => null, onError: (Object e) => e);
+        expect(await inFlight(), before);
+        proxy.releaseReplies();
+        expect(await read, bigData.sublist(0, 1000));
+        // Whatever the server makes of a flush of a file open for reading.
+        final outcome = await flush;
+        if (outcome is Smb2Exception) {
+          expect(outcome.isNetworkFailure, isFalse, reason: '$outcome');
+        }
+      } finally {
+        await pool.closeHandle(h);
+      }
+      expect(await w.handleCount(), 0);
+    });
   });
 
   group('a pipelined worker whose connection drops', () {

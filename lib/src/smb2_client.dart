@@ -321,24 +321,7 @@ final class Smb2Client implements Finalizable {
       return d;
     });
     try {
-      final results = <Smb2DirEntry>[];
-      var self = 0, up = 0;
-      for (
-        var ent = smb2_readdir(_ctx, dir);
-        ent != nullptr;
-        ent = smb2_readdir(_ctx, dir)
-      ) {
-        // The entry is recycled by the next readdir: copy it now.
-        final name = _string(ent.ref.name);
-        if (name == '.') {
-          self = ent.ref.st.smb2_ino;
-        } else if (name == '..') {
-          up = ent.ref.st.smb2_ino;
-        } else {
-          results.add(Smb2DirEntry(name: name, stat: _stat(ent.ref.st)));
-        }
-      }
-      return (self, up, results);
+      return _entries(_ctx, dir);
     } finally {
       smb2_closedir(_ctx, dir);
     }
@@ -1042,6 +1025,33 @@ final class Smb2Client implements Finalizable {
   void _check(int rc, String what, {String? path}) {
     if (rc < 0) throw _error(_ctx, what, rc: rc, path: path);
   }
+}
+
+/// The entries of [dir], an open listing on [ctx], with the file ids of
+/// its `.` and `..` entries (0 when the server lists none). Reads what
+/// libsmb2 holds already: no request goes out.
+(int, int, List<Smb2DirEntry>) _entries(
+  Pointer<smb2_context> ctx,
+  Pointer<smb2dir> dir,
+) {
+  final results = <Smb2DirEntry>[];
+  var self = 0, up = 0;
+  for (
+    var ent = smb2_readdir(ctx, dir);
+    ent != nullptr;
+    ent = smb2_readdir(ctx, dir)
+  ) {
+    // The entry is recycled by the next readdir: copy it now.
+    final name = _string(ent.ref.name);
+    if (name == '.') {
+      self = ent.ref.st.smb2_ino;
+    } else if (name == '..') {
+      up = ent.ref.st.smb2_ino;
+    } else {
+      results.add(Smb2DirEntry(name: name, stat: _stat(ent.ref.st)));
+    }
+  }
+  return (self, up, results);
 }
 
 /// Opens [path] on [client] for writing, as [Smb2Client.openFileWrite]

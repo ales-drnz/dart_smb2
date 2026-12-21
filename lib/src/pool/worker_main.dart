@@ -131,32 +131,9 @@ final class _Server {
     return hit;
   }
 
-  /// The calls a cancellation interrupts, freeing the worker at once: the
-  /// ones that may take long (transfers, listings, a server-side copy)
-  /// and those that only read. A change of the share's tree (a rename, a
-  /// delete, ...) runs to its end, so the next call of the worker sees
-  /// its outcome; so do a close and what opens two handles at once.
-  static bool _interruptible(Request<Object?> r) => switch (r) {
-    ReadHandle() ||
-    ReadHandleInto() ||
-    WriteHandle() ||
-    ReadFile() ||
-    ReadRange() ||
-    WriteFile() ||
-    WriteRange() ||
-    CopyChunks() ||
-    FsyncHandle() ||
-    ListDirectory() ||
-    ListDirectoryIds() ||
-    Stat() ||
-    StatVfs() ||
-    Readlink() ||
-    Echo() ||
-    Open() ||
-    OpenWithSize() ||
-    OpenRead() => true,
-    _ => false,
-  };
+  /// The calls a cancellation interrupts, freeing the worker at once (see
+  /// [abortable]).
+  static bool _interruptible(Request<Object?> r) => abortable(r);
 
   void handle(Call c) {
     final r = c.request;
@@ -255,7 +232,7 @@ final class _Server {
     WriteFile() ||
     WriteRange() => _files(r, buffer),
     OpenCopy() || CopyChunks() => _copy(r),
-    Echo() || Probe() || Close() || AbortRead() => _control(r),
+    Echo() || Probe() || Close() || AbortCall() => _control(r),
     final Injection i => faults.serve(i),
   };
 
@@ -479,8 +456,8 @@ final class _Server {
         async?.drain();
         handles.clear();
         client.disconnect();
-      case AbortRead():
-        // Only a pipelined worker has reads to abort.
+      case AbortCall():
+        // Only a pipelined worker holds calls it has not sent.
         break;
       default:
         throw _misrouted(r);

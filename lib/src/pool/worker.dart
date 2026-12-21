@@ -422,11 +422,9 @@ final class Worker {
       pending.unregister = cancelToken.register(() {
         if (_pending.remove(id) == null) return;
         _abandoned[id] = _Abandoned(request, chunk);
-        // A pipelined worker stops the sub-reads it has not sent.
-        if (_wake != null &&
-            (request is ReadHandle || request is ReadHandleInto)) {
-          post(AbortRead(id));
-        }
+        // A pipelined worker stops what it has not sent of the call: the
+        // sub-reads of a read, or the call itself while it waits its turn.
+        if (_wake != null && abortable(request)) post(AbortCall(id));
         // The worker skips the call if it has not started it; a sync one
         // interrupts it if it is the call in progress (libsmb2 drops the
         // id of any other).

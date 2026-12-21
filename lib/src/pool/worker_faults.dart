@@ -75,7 +75,7 @@ final class _Faults {
   /// (or not). The injections and the aborts are never taken.
   bool intercept(Call c) {
     final r = c.request;
-    if (r is Injection || r is AbortRead) return false;
+    if (r is Injection || r is AbortCall) return false;
     if (_hangNext) {
       _hangNext = false;
       return true;

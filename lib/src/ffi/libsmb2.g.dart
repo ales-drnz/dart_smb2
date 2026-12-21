@@ -1309,6 +1309,72 @@ enum smb2_negotiate_version {
   };
 }
 
+/// OPEN_READ: CREATE + READ in one compound, the file left open: a handle and
+/// the first count bytes at offset in one round trip. Added by libsmb2-scripts.
+/// count and -E2BIG are as for smb2_read_file(), flags are the SMB2_OPEN_* of
+/// smb2_open2(), and the file is opened for reading, as smb2_open() opens it
+/// with O_RDONLY. A path that is a symbolic link fails with -ENOLINK:
+/// smb2_open() follows it.
+final class smb2_open_read_cb_data extends ffi.Struct {
+  /// The open file, the caller's to close with smb2_close(); NULL when the call
+  /// failed. Its offset is past the bytes read.
+  external ffi.Pointer<smb2fh> fh;
+
+  external ffi.Pointer<ffi.Uint8> buf;
+
+  @ffi.Uint32()
+  external int count;
+
+  @ffi.Uint64()
+  external int offset;
+
+  /// The size of the file when it was opened (the CREATE reply).
+  @ffi.Uint64()
+  external int end_of_file;
+
+  static ffi.Pointer<smb2_open_read_cb_data> $allocate(
+    ffi.Allocator $allocator, {
+    required ffi.Pointer<smb2fh> fh,
+    required ffi.Pointer<ffi.Uint8> buf,
+    required int count,
+    required int offset,
+    required int end_of_file,
+  }) => $allocator<smb2_open_read_cb_data>()
+    ..ref.fh = fh
+    ..ref.buf = buf
+    ..ref.count = count
+    ..ref.offset = offset
+    ..ref.end_of_file = end_of_file;
+}
+
+/// READ_FILE / WRITE_FILE: CREATE + READ or WRITE + CLOSE in one compound, a
+/// small file in one round trip. Added by libsmb2-scripts.
+final class smb2_read_file_cb_data extends ffi.Struct {
+  external ffi.Pointer<ffi.Uint8> buf;
+
+  @ffi.Uint32()
+  external int count;
+
+  @ffi.Uint64()
+  external int offset;
+
+  /// The size of the file when it was opened (the CREATE reply).
+  @ffi.Uint64()
+  external int end_of_file;
+
+  static ffi.Pointer<smb2_read_file_cb_data> $allocate(
+    ffi.Allocator $allocator, {
+    required ffi.Pointer<ffi.Uint8> buf,
+    required int count,
+    required int offset,
+    required int end_of_file,
+  }) => $allocator<smb2_read_file_cb_data>()
+    ..ref.buf = buf
+    ..ref.count = count
+    ..ref.offset = offset
+    ..ref.end_of_file = end_of_file;
+}
+
 /// Result of a share enumeration. share_info holds entries_read entries of the
 /// type selected by level; total_entries is the number of shares the server
 /// reported in total.

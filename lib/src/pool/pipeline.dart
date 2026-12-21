@@ -3,14 +3,21 @@
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
 /// The async side of a pipelined worker: reads split into sub-reads kept
-/// in flight within a window, stats, statvfs and echoes sent at once, and
-/// the event loop that completes them between the worker's messages.
+/// in flight within a window; listings, opens, closes, small whole-file
+/// reads, stats, statvfs and echoes sent at once; and the event loop that
+/// completes them between the worker's messages.
 part of 'worker_main.dart';
 
-/// Serves a pipelined worker's [ReadHandle]s, [Stat]s, [StatVfs]s and
-/// [Echo]es with libsmb2's async calls, so a stat does not wait for a whole
-/// chunk of a stream; every other request stays sync, and its wait serves
-/// the async ones too.
+/// Serves a pipelined worker's reads ([ReadHandle], [ReadHandleInto]),
+/// listings ([ListDirectory], [ListDirectoryIds]), opens ([Open],
+/// [OpenWithSize], [OpenWrite], [OpenRead]), small whole-file reads
+/// ([ReadFile], [ReadRange]), closes ([CloseHandle]), [Stat]s, [StatVfs]s
+/// and [Echo]es with libsmb2's async calls, so a stat does not wait for a
+/// whole chunk of a stream, nor for a listing or an open; every other
+/// request stays sync, and its wait serves the async ones too. The worker
+/// answers a call only once libsmb2 can no longer touch its buffers: after
+/// the callback of its last request, or once the connection is closed
+/// under them ([_break]).
 ///
 /// A read is split into sub-reads of [ReadWindow.subRead] bytes at most
 /// (the server's MaxReadSize caps it), which go out in the order the reads
@@ -22,9 +29,19 @@ part of 'worker_main.dart';
 /// back empty marks the end of the file. The read answers with the bytes
 /// up to it, in one buffer, as a sync read would.
 ///
-/// A handle closes only once its reads are back ([CloseHandle] waits), as
-/// a reply writes to the handle; [AbortRead] stops the sub-reads of a read
-/// whose caller gave up.
+/// The other requests go out at once, [pipelineMaxOps] at most; the next
+/// ones wait their turn, in order. A whole-file read that one request
+/// cannot carry, and what a request cannot finish (a link the compound
+/// stops on, the rest of a short read, the rest of a large file), go on
+/// sync, run outside libsmb2's callbacks ([_ready]): a callback must not
+/// make a sync call.
+///
+/// The calls on a handle keep their order where it matters ([_HandleIo]):
+/// a [CloseHandle], [FsyncHandle], [FtruncateHandle] or [WriteHandle] runs
+/// once the reads sent before it are back, as a reply writes to the
+/// handle, and the reads after it wait for it. I/O that comes after a
+/// close fails as on a sync worker: the handle is closed. [AbortCall]
+/// stops what was not sent of a call whose caller gave up.
 ///
 /// The event loop runs while something is in flight: it polls the socket
 /// and the wake-up channel, which the main isolate signals after each
@@ -42,17 +59,23 @@ final class _Async {
   /// Reads not finished yet, by call id.
   final Map<int, _Read> _reads = {};
 
-  /// The stats, statvfs and echoes not answered yet.
-  final Set<Call> _small = {};
+  /// The requests other than reads in flight, by a key of their own: a
+  /// close posted without a reply has the call id 0.
+  final Map<int, _Op> _ops = {};
+  int _nextOp = 1;
 
-  /// Reads not finished yet, by handle id.
-  final Map<int, int> _readsOf = {};
+  /// The requests other than reads that wait for one of those in flight
+  /// to end ([pipelineMaxOps]), oldest first.
+  final Queue<_Turn> _turns = Queue();
+  bool _turning = false;
 
-  /// [CloseHandle]s waiting for the reads of their handle, by handle id.
-  final Map<int, List<Call>> _closes = {};
+  /// The handles with reads in flight, or calls waiting on them, by
+  /// handle id.
+  final Map<int, _HandleIo> _io = {};
 
-  /// [CloseHandle]s whose reads are back, to run outside the callbacks.
-  final List<Call> _readyCloses = [];
+  /// Work that makes sync calls, run in order outside libsmb2's callbacks:
+  /// by [settle] after each message, and by the event loop.
+  final Queue<void Function()> _ready = Queue();
 
   /// Bytes of sub-reads in flight.
   int _inFlight = 0;
@@ -69,63 +92,132 @@ final class _Async {
 
   _Async(this.server, this.pipeline, this.wakeFd, this.window);
 
-  /// Takes [c] when it is served async, and returns whether it did; the
-  /// others are served sync. Throws like a sync call when [c] fails before
-  /// anything is queued.
+  /// Takes [c] when it is served async, or held to keep its order on its
+  /// handle, and returns whether it did; the others are served sync, at
+  /// once. Throws like a sync call when [c] fails before anything is
+  /// queued.
   bool serve(Call c) {
-    // A posted request (id 0) wants no answer: only a close is posted that
-    // may meet reads in flight (an abandoned open's), and the abort.
-    switch (c.request) {
+    final r = c.request;
+    // I/O after the close of its handle fails as on a sync worker, where
+    // the close has run by then.
+    if (_handleOf(r) case final id? when _io[id]?.closing ?? false) {
+      throw Smb2Exception(
+        'The handle is closed',
+        type: Smb2ErrorType.state,
+        path: server.handles[id]?.path,
+      );
+    }
+    // A posted request (id 0) wants no answer: only closes and aborts are
+    // posted.
+    switch (r) {
       case ReadHandle(:final id, :final offset, :final length)
           when c.id != 0 && offset >= 0 && length > 0:
-        _startRead(c, id, offset, length);
-        return true;
+        return _onHandle(c, id);
       case ReadHandleInto(:final id, :final offset, :final length)
           when c.id != 0 && offset >= 0 && length > 0 && c.buffer != null:
-        _startRead(c, id, offset, length, into: c.buffer);
+        return _onHandle(c, id);
+      case FsyncHandle(:final id) ||
+          FtruncateHandle(:final id) ||
+          WriteHandle(:final id):
+        return _onHandle(c, id);
+      case CloseHandle(:final id):
+        _close(c, id);
         return true;
       case Stat(:final path) when c.id != 0:
-        _send(c, (done) => pipeline.stat(path, done));
-        return true;
+        return _admit(
+          c,
+          () => _send(c, (done) => pipeline.stat(path, done), timed: true),
+        );
       case StatVfs(:final path) when c.id != 0:
-        _send(c, (done) => pipeline.statvfs(path, done));
-        return true;
+        return _admit(
+          c,
+          () => _send(c, (done) => pipeline.statvfs(path, done), timed: true),
+        );
       case Echo() when c.id != 0:
-        _send(c, (done) => pipeline.echo((e) => done(null, e)));
-        return true;
-      case CloseHandle(:final id) when (_readsOf[id] ?? 0) > 0:
-        if (_broken != null) {
-          // Its reads end only when the worker disconnects, which closes
-          // the handle after them: see [_break].
-          server.handles.remove(id);
-          server._reply(c, null);
-        } else {
-          (_closes[id] ??= []).add(c);
-        }
-        return true;
-      case AbortRead(:final id):
-        final r = _reads[id];
-        if (r != null) {
-          r.aborted = true;
-          _finish(r);
-        }
+        return _admit(
+          c,
+          () => _send(
+            c,
+            (done) => pipeline.echo((e) => done(null, e)),
+            timed: true,
+          ),
+        );
+      case ListDirectory(:final path) when c.id != 0:
+        return _admit(
+          c,
+          () => _send(
+            c,
+            (done) => pipeline.list(path, (got, e) => done(got?.$3, e)),
+          ),
+        );
+      case ListDirectoryIds(:final path) when c.id != 0:
+        return _admit(c, () => _send(c, (done) => pipeline.list(path, done)));
+      case Open(:final path) when c.id != 0:
+        return _admit(c, () => _open(c, path, withSize: false));
+      case OpenWithSize(:final path) when c.id != 0:
+        return _admit(c, () => _open(c, path, withSize: true));
+      case OpenWrite(:final path, :final truncate, :final temporary)
+          when c.id != 0:
+        return _admit(
+          c,
+          () => _open(
+            c,
+            path,
+            withSize: false,
+            write: true,
+            truncate: truncate,
+            shareDelete: temporary,
+          ),
+        );
+      case OpenRead(:final path, :final offset, :final length)
+          when c.id != 0 && offset >= 0 && length > 0:
+        return _admit(c, () => _openRead(c, path, offset, length));
+      case ReadFile(:final path) when c.id != 0:
+        return _admit(
+          c,
+          () => _bytes(c, (done) => pipeline.readFile(path, done, _ready.add)),
+        );
+      case ReadRange(:final path, :final offset, :final length)
+          when c.id != 0 && offset >= 0 && length > 0:
+        return _admit(
+          c,
+          () => _bytes(
+            c,
+            (done) =>
+                pipeline.readRange(path, offset, length, done, _ready.add),
+          ),
+        );
+      case AbortCall(:final id):
+        _abort(id);
         return true;
       default:
         return false;
     }
   }
 
-  /// After a message or a sync call: closes the handles whose reads are
-  /// back, and runs the event loop while something is in flight.
+  /// The handle of the I/O request [r]; null for the others.
+  static int? _handleOf(Request<Object?> r) => switch (r) {
+    ReadHandle(:final id) ||
+    ReadHandleInto(:final id) ||
+    WriteHandle(:final id) ||
+    FsyncHandle(:final id) ||
+    FtruncateHandle(:final id) => id,
+    _ => null,
+  };
+
+  /// After a message or a sync call: runs what waits outside the
+  /// callbacks, and the event loop while something is in flight.
   void settle() {
-    _runCloses();
+    _runReady();
     _kick();
   }
 
   /// Serves the connection until nothing is in flight, or it fails: before
   /// the worker closes its handles and logs off.
   void drain() {
-    while (pipeline.pending > 0 && _broken == null) {
+    while (true) {
+      _runReady();
+      if (pipeline.pending == 0 || _broken != null) break;
       try {
         if (pipeline.service(wakeFd, WakeChannel.pollEvents, 1000)) {
           WakeChannel.drain(wakeFd);
@@ -133,10 +225,446 @@ final class _Async {
       } on Smb2Exception catch (e) {
         _break(e);
       }
-      _runCloses();
     }
-    _runCloses();
+    _runReady();
   }
+
+  // ─── Handles ─────────────────────────────────────────────────────────────
+
+  /// Serves [c], a call on handle [id], or holds it behind what came
+  /// before it on the handle and is not done: a read waits only for a
+  /// barrier before it (reads go together), a barrier for everything.
+  /// Returns false for a call that runs sync at once: a flush, a
+  /// truncation or a write with nothing before it.
+  bool _onHandle(Call c, int id) {
+    final read = _isRead(c.request);
+    final io = _io[id];
+    if (io != null && (io.waiting.isNotEmpty || (!read && io.busy > 0))) {
+      if (_broken case final e?) throw e;
+      io.waiting.add(c);
+      return true;
+    }
+    if (!read) return false;
+    _read(c);
+    return true;
+  }
+
+  static bool _isRead(Request<Object?> r) =>
+      r is ReadHandle || r is ReadHandleInto;
+
+  /// Starts the read [c].
+  void _read(Call c) {
+    switch (c.request) {
+      case ReadHandle(:final id, :final offset, :final length):
+        _startRead(c, id, offset, length);
+      case ReadHandleInto(:final id, :final offset, :final length):
+        _startRead(c, id, offset, length, into: c.buffer);
+      default:
+        throw _misrouted(c.request);
+    }
+  }
+
+  /// Starts what waits on handle [id] once what came before it is done:
+  /// the reads up to the next barrier (a close, a flush, a truncation or a
+  /// write), then the barrier once nothing is in flight on the handle, then
+  /// what follows it once it has run. May run in a callback: a barrier that
+  /// is a sync call goes to [_ready].
+  void _advance(int id) {
+    final io = _io[id];
+    if (io == null) return;
+    while (io.waiting.isNotEmpty) {
+      final c = io.waiting.first;
+      if (_isRead(c.request)) {
+        io.waiting.removeFirst();
+        _guard(c, () => _read(c));
+        continue;
+      }
+      if (io.busy > 0) return;
+      io.waiting.removeFirst();
+      if (c.request is CloseHandle) {
+        _sendClose(c, id);
+        continue;
+      }
+      io.busy++;
+      _ready.add(() {
+        _serveNow(c);
+        io.busy--;
+        _advance(id);
+      });
+      return;
+    }
+    if (io.busy == 0 && !io.closing) _io.remove(id);
+  }
+
+  /// One read of handle [id] is back.
+  void _ioDone(int id) {
+    final io = _io[id];
+    if (io == null) return;
+    io.busy--;
+    _advance(id);
+  }
+
+  /// A [CloseHandle] of handle [id]: sent once the I/O sent before it is
+  /// back, as a reply writes to the handle the close frees. The I/O that
+  /// comes after it fails ([serve]).
+  void _close(Call c, int id) {
+    final io = _io[id];
+    if (io != null) {
+      io.closing = true;
+      if (!io.idle) {
+        io.waiting.add(c);
+        return;
+      }
+    }
+    _sendClose(c, id);
+  }
+
+  /// Sends the close of handle [id], whose I/O is back, and answers [c]
+  /// once the server has closed the file, as a sync close does. A failure
+  /// answers the same: a sync close does not report one either, and the
+  /// server lets the file go with the connection.
+  void _sendClose(Call c, int id) {
+    _io.remove(id);
+    final h = server.handles.remove(id);
+    // After a failure of the connection the handle stays the client's,
+    // which closes it when it disconnects.
+    if (h == null || _broken != null) {
+      server._reply(c, null);
+      return;
+    }
+    _admit(c, () {
+      final key = _track(c, close: true);
+      try {
+        pipeline.close(h, (_) {
+          if (_ops.remove(key) != null) server._reply(c, null);
+          _nextTurns();
+        });
+      } on Smb2Exception {
+        // Not queued: the client closes it when it disconnects.
+        if (_ops.remove(key) != null) server._reply(c, null);
+      }
+      return true;
+    }, close: true);
+  }
+
+  /// Closes handle [id] with nobody to answer: an open whose caller gave
+  /// up before it heard of the handle.
+  void _closeQuietly(int id) {
+    _io.remove(id);
+    final h = server.handles.remove(id);
+    if (h == null || _broken != null) return;
+    _closeNative(h);
+  }
+
+  /// Closes [h], a handle the worker does not keep, with nobody to answer.
+  void _closeNative(Smb2Handle h) {
+    try {
+      pipeline.close(h, (_) {});
+    } on Smb2Exception {
+      // The client closes it when it disconnects.
+    }
+  }
+
+  // ─── Requests other than reads ───────────────────────────────────────────
+
+  /// Starts [c] with [start] while fewer than [pipelineMaxOps] requests
+  /// other than reads are in flight and none waits before it; else [c]
+  /// waits its turn. Returns false when [start] does, having sent nothing:
+  /// the call goes sync.
+  bool _admit(Call c, bool Function() start, {bool close = false}) {
+    if (_broken case final e?) throw e;
+    if (_turns.isNotEmpty || _ops.length >= pipelineMaxOps) {
+      _turns.add(_Turn(c, start, close: close));
+      return true;
+    }
+    return start();
+  }
+
+  /// Starts the calls that wait their turn while there is room. Runs in
+  /// the callbacks too: one that has to go sync goes to [_ready].
+  void _nextTurns() {
+    if (_turning) return;
+    _turning = true;
+    try {
+      while (_turns.isNotEmpty &&
+          _ops.length < pipelineMaxOps &&
+          _broken == null) {
+        final t = _turns.removeFirst();
+        try {
+          if (!t.start()) _ready.add(() => _serveNow(t.call));
+        } on Smb2Exception catch (e) {
+          t.close ? server._reply(t.call, null) : server._fail(t.call, e);
+        } catch (e) {
+          server._fail(
+            t.call,
+            Smb2Exception('Unexpected worker error: $e', cause: e),
+          );
+        }
+      }
+    } finally {
+      _turning = false;
+    }
+  }
+
+  /// Registers [c] as in flight; returns its key in [_ops].
+  int _track(Call c, {bool close = false, bool timed = false}) {
+    final key = _nextOp++;
+    _ops[key] = _Op(c, close: close, timed: timed);
+    return key;
+  }
+
+  /// Whether a request sent now goes out with nothing ahead of it whose
+  /// reply takes longer than the round trip: no sub-read, and no listing,
+  /// open, close or whole-file read. Only then does its reply time the
+  /// link alone, and not a queue the window would grow to cover.
+  bool get _quiet => _inFlight == 0 && !_ops.values.any((o) => !o.timed);
+
+  /// Queues [c] with [queue], answering it from the callback. A [timed]
+  /// request, which the server answers at once, measures the round trip
+  /// when no sub-read is ahead of it.
+  bool _send(
+    Call c,
+    void Function(void Function(Object?, Smb2Exception?) done) queue, {
+    bool timed = false,
+  }) {
+    final key = _track(c, timed: timed);
+    final at = timed && _quiet ? window.now : null;
+    try {
+      queue((value, e) {
+        if (_ops.remove(key) == null) return;
+        if (at != null && e == null) window.latency(at);
+        e == null ? server._reply(c, value) : server._fail(c, e);
+        _nextTurns();
+      });
+    } catch (_) {
+      _ops.remove(key);
+      rethrow;
+    }
+    return true;
+  }
+
+  /// Queues the open [c] of [path], as [Smb2Pipeline.open], and answers
+  /// the id of the handle it keeps, [withSize] with the size of the file.
+  bool _open(
+    Call c,
+    String path, {
+    required bool withSize,
+    bool write = false,
+    bool truncate = false,
+    bool shareDelete = false,
+  }) {
+    final key = _track(c);
+    try {
+      pipeline.open(
+        path,
+        (h, size, e) {
+          final mine = _ops.remove(key) != null;
+          if (h != null && (!mine || _broken != null)) {
+            // Answered already: nobody else will close the file.
+            _closeNative(h);
+            if (mine) server._fail(c, _broken!);
+          } else if (mine) {
+            if (h == null) {
+              server._fail(c, e!);
+            } else {
+              final id = server._keep(h);
+              server._reply(c, withSize ? (id, size) : id);
+            }
+          }
+          _nextTurns();
+        },
+        write: write,
+        truncate: truncate,
+        shareDelete: shareDelete,
+      );
+    } catch (_) {
+      _ops.remove(key);
+      rethrow;
+    }
+    return true;
+  }
+
+  /// Queues the whole-file read [c] with [queue], which answers the bytes
+  /// in a buffer of the worker's own, and answers them; false when [queue]
+  /// sent nothing (the read goes sync).
+  bool _bytes(
+    Call c,
+    bool Function(void Function((int, int)?, Smb2Exception?) done) queue,
+  ) {
+    final key = _track(c);
+    final bool queued;
+    try {
+      queued = queue((bytes, e) {
+        if (_ops.remove(key) == null) {
+          if (bytes case (final address, _) when address != 0) {
+            malloc.free(Pointer<Uint8>.fromAddress(address));
+          }
+        } else if (bytes case (final address, final n)) {
+          server._reply(c, NativeBytes(address, n));
+        } else {
+          server._fail(c, e!);
+        }
+        _nextTurns();
+      });
+    } catch (_) {
+      _ops.remove(key);
+      rethrow;
+    }
+    if (!queued) _ops.remove(key);
+    return queued;
+  }
+
+  /// Queues the [OpenRead] [c], as [Smb2Pipeline.openRead]: answered from
+  /// the callback when the compound brought every byte asked for, else
+  /// once the rest is read through the handle, as a read of it.
+  bool _openRead(Call c, String path, int offset, int length) {
+    final key = _track(c);
+    final bool queued;
+    try {
+      queued = pipeline.openRead(path, offset, length, (opened, e) {
+        final mine = _ops.remove(key) != null;
+        _nextTurns();
+        if (opened == null) {
+          if (mine) server._fail(c, e!);
+          return;
+        }
+        if (!mine || _broken != null) {
+          // Answered already: nobody else will close the file.
+          if (opened.address != 0) {
+            malloc.free(Pointer<Uint8>.fromAddress(opened.address));
+          }
+          _closeNative(opened.handle);
+          if (mine) server._fail(c, _broken!);
+          return;
+        }
+        final id = server._keep(opened.handle);
+        if (opened.n >= opened.want) {
+          // A short read cuts the bytes the open brought, as on a sync
+          // worker.
+          server._reply(c, (
+            id,
+            NativeBytes(opened.address, server.faults.readLength(opened.n)),
+            opened.size,
+          ));
+          return;
+        }
+        // The rest through the handle, in sub-reads within the window, as
+        // any read of it.
+        _launch(
+          _Read(
+            c,
+            id,
+            opened.handle,
+            offset + opened.n,
+            opened.want - opened.n,
+            Pointer<Uint8>.fromAddress(opened.address) + opened.n,
+            owned: false,
+            then: (r) => _opened(r, id, opened),
+          ),
+        );
+      }, _ready.add);
+    } catch (_) {
+      _ops.remove(key);
+      rethrow;
+    }
+    if (!queued) _ops.remove(key);
+    return queued;
+  }
+
+  /// Answers the [OpenRead] whose rest [r] read into the buffer of
+  /// [opened], kept as handle [id]: the handle, the bytes and the size;
+  /// or, failed or abandoned, closes the file its caller never hears of.
+  void _opened(_Read r, int id, OpenedRead opened) {
+    final failure = r.error ?? (r.aborted ? _abandoned(r.handle.path) : null);
+    if (failure != null || r.answered) {
+      malloc.free(Pointer<Uint8>.fromAddress(opened.address));
+      _closeQuietly(id);
+      if (!r.answered) {
+        r.answered = true;
+        server._fail(r.call, failure!);
+      }
+      return;
+    }
+    r.answered = true;
+    final got = opened.n + r.end;
+    server._reply(r.call, (
+      id,
+      NativeBytes(opened.address, server.faults.readLength(got)),
+      opened.size,
+    ));
+  }
+
+  /// Stops what was not sent of the call sent as [id], whose caller gave
+  /// up: the sub-reads of a read, or the call itself while it waits its
+  /// turn or for its handle. A call of one request in flight answers with
+  /// its result, which the main isolate frees (an open's file is closed).
+  void _abort(int id) {
+    final r = _reads[id];
+    if (r != null) {
+      r.aborted = true;
+      _finish(r);
+      return;
+    }
+    final turn = _turns.where((t) => t.call.id == id && !t.close).firstOrNull;
+    if (turn != null) {
+      _turns.remove(turn);
+      server._fail(turn.call, _abandoned(null));
+      return;
+    }
+    for (final MapEntry(key: handle, value: io) in _io.entries.toList()) {
+      final c = io.waiting
+          .where((c) => c.id == id && c.request is! CloseHandle)
+          .firstOrNull;
+      if (c == null) continue;
+      io.waiting.remove(c);
+      server._fail(c, _abandoned(server.handles[handle]?.path));
+      // A barrier gone may let the reads after it start.
+      _advance(handle);
+      return;
+    }
+  }
+
+  static Smb2Exception _abandoned(String? path) => Smb2Exception(
+    'The call was abandoned',
+    type: Smb2ErrorType.cancelled,
+    path: path,
+  );
+
+  /// Serves [c] sync, outside the callbacks, and answers it.
+  void _serveNow(Call c) {
+    try {
+      server._reply(c, server._run(c.request, c.buffer));
+    } on Smb2Exception catch (e) {
+      server._fail(c, e);
+    } catch (e) {
+      server._fail(c, Smb2Exception('Unexpected worker error: $e', cause: e));
+    }
+  }
+
+  /// Runs [start] for [c], failing [c] with what it throws: in a callback,
+  /// where nothing may be thrown.
+  void _guard(Call c, void Function() start) {
+    try {
+      start();
+    } on Smb2Exception catch (e) {
+      server._fail(c, e);
+    } catch (e) {
+      server._fail(c, Smb2Exception('Unexpected worker error: $e', cause: e));
+    }
+  }
+
+  void _runReady() {
+    while (_ready.isNotEmpty) {
+      final work = _ready.removeFirst();
+      try {
+        work();
+      } catch (_) {
+        // Each piece answers its own call; this is the last guard.
+      }
+    }
+  }
+
+  // ─── Reads ───────────────────────────────────────────────────────────────
 
   /// Reads into a buffer of its own, or into the caller's at [into] (a
   /// [ReadHandleInto]), which it neither frees nor answers with.
@@ -151,12 +679,16 @@ final class _Async {
     final buf = into != null
         ? Pointer<Uint8>.fromAddress(into)
         : allocateBytes(n, 'the read', h.path);
-    final r = _Read(c, id, h, offset, n, buf, owned: into == null);
-    _reads[c.id] = r;
-    _readsOf[id] = (_readsOf[id] ?? 0) + 1;
+    _launch(_Read(c, id, h, offset, n, buf, owned: into == null));
+  }
+
+  /// Puts [r] in line for its sub-reads, as I/O in flight on its handle.
+  void _launch(_Read r) {
+    _reads[r.call.id] = r;
+    (_io[r.handleId] ??= _HandleIo()).busy++;
     _toSend.add(r);
     window.reading();
-    if (window.wantsRtt && !_seeding && _inFlight == 0) _seedRtt();
+    if (window.wantsRtt && !_seeding && _quiet) _seedRtt();
     _refill();
   }
 
@@ -177,13 +709,15 @@ final class _Async {
   /// after a long idle.
   void _seedRtt({int again = 0}) {
     final at = window.now;
+    final quiet = _quiet;
     _seeding = true;
     try {
       pipeline.echo((e) {
         _seeding = false;
         if (e != null) return;
-        window.latency(at);
-        if (again > 0 && _inFlight == 0 && _broken == null) {
+        // Behind a listing or an open, it times their replies too.
+        if (quiet) window.latency(at);
+        if (again > 0 && _quiet && _broken == null) {
           _seedRtt(again: again - 1);
         }
       });
@@ -278,13 +812,15 @@ final class _Async {
     if (r.finished || r.inFlight > 0 || r.sending) return;
     r.finished = true;
     _reads.remove(r.call.id);
-    final left = (_readsOf[r.handleId] ?? 1) - 1;
-    if (left > 0) {
-      _readsOf[r.handleId] = left;
-    } else {
-      _readsOf.remove(r.handleId);
-      final closes = _closes.remove(r.handleId);
-      if (closes != null) _readyCloses.addAll(closes);
+    _answer(r);
+    // After the answer: what waited on the handle may start, a close too.
+    _ioDone(r.handleId);
+  }
+
+  void _answer(_Read r) {
+    if (r.then case final then?) {
+      then(r);
+      return;
     }
     if (r.answered) {
       r.free();
@@ -314,41 +850,6 @@ final class _Async {
     }
   }
 
-  /// Queues [c] with [queue], answering it from the callback.
-  void _send(
-    Call c,
-    void Function(void Function(Object?, Smb2Exception?) done) queue,
-  ) {
-    if (_broken case final e?) throw e;
-    _small.add(c);
-    // Its time is the round trip only when no sub-read is ahead of it.
-    final at = _inFlight == 0 ? window.now : null;
-    try {
-      queue((value, e) {
-        if (!_small.remove(c)) return;
-        if (at != null && e == null) window.latency(at);
-        e == null ? server._reply(c, value) : server._fail(c, e);
-      });
-    } catch (_) {
-      _small.remove(c);
-      rethrow;
-    }
-  }
-
-  void _runCloses() {
-    while (_readyCloses.isNotEmpty) {
-      final c = _readyCloses.removeAt(0);
-      try {
-        server._run(c.request, null);
-        server._reply(c, null);
-      } on Smb2Exception catch (e) {
-        server._fail(c, e);
-      } catch (e) {
-        server._fail(c, Smb2Exception('Unexpected worker error: $e', cause: e));
-      }
-    }
-  }
-
   void _kick() {
     if (_scheduled || _broken != null || pipeline.pending == 0) return;
     _scheduled = true;
@@ -369,18 +870,20 @@ final class _Async {
       }
       // The message that signalled is queued before the timer below.
       if (woke) WakeChannel.drain(wakeFd);
-      _runCloses();
+      _runReady();
       if (woke || clock.elapsedMilliseconds >= 50) break;
     }
+    // What the last service left, a failure's too.
+    _runReady();
     _kick();
   }
 
   /// The connection failed under the event loop, which closed its socket:
-  /// everything in flight fails with [e]. libsmb2 still holds the
-  /// sub-reads' buffers, which no byte reaches any more; their callbacks
-  /// free the worker's own, with a shutdown at the latest when the worker
-  /// disconnects. A close waiting for them answers at once: the handle
-  /// stays the client's, which closes it when it disconnects.
+  /// everything in flight fails with [e], and so does what waits its turn.
+  /// libsmb2 still holds the sub-reads' buffers, which no byte reaches any
+  /// more; their callbacks free the worker's own, with a shutdown at the
+  /// latest when the worker disconnects. A close answers at once: the
+  /// handle stays the client's, which closes it when it disconnects.
   void _break(Smb2Exception e) {
     _broken = e;
     _toSend.clear();
@@ -391,18 +894,72 @@ final class _Async {
         server._fail(r.call, e);
       }
     }
-    for (final c in _small.toList()) {
-      server._fail(c, e);
+    final calls = [
+      for (final op in _ops.values) (op.call, op.close),
+      for (final t in _turns) (t.call, t.close),
+    ];
+    _ops.clear();
+    _turns.clear();
+    for (final (c, close) in calls) {
+      close ? server._reply(c, null) : server._fail(c, e);
     }
-    _small.clear();
-    for (final MapEntry(key: id, value: calls) in _closes.entries) {
-      server.handles.remove(id);
-      for (final c in calls) {
-        server._reply(c, null);
+    final io = _io.entries.toList();
+    _io.clear();
+    for (final MapEntry(key: id, value: h) in io) {
+      for (final c in h.waiting) {
+        if (c.request is CloseHandle) {
+          server.handles.remove(id);
+          server._reply(c, null);
+        } else {
+          server._fail(c, e);
+        }
       }
     }
-    _closes.clear();
   }
+}
+
+/// A request other than a read in flight on a pipelined worker.
+final class _Op {
+  final Call call;
+
+  /// Whether it is a close, which answers once the connection fails as if
+  /// it had closed the file: the server does, with the connection.
+  final bool close;
+
+  /// Whether the server answers it at once (a stat, a statvfs, an echo),
+  /// so that it may time the round trip.
+  final bool timed;
+
+  const _Op(this.call, {required this.close, this.timed = false});
+}
+
+/// A request other than a read waiting for room among those in flight.
+final class _Turn {
+  final Call call;
+
+  /// Sends the request; false when it has to go sync instead.
+  final bool Function() start;
+
+  /// Whether it is a close (see [_Op.close]).
+  final bool close;
+
+  const _Turn(this.call, this.start, {required this.close});
+}
+
+/// The I/O of one handle of a pipelined worker: what is in flight on it,
+/// and what waits to keep its order.
+final class _HandleIo {
+  /// Reads in flight on the handle, and a barrier running.
+  int busy = 0;
+
+  /// The calls held behind a barrier (a close, a flush, a truncation or a
+  /// write) or behind the reads before one, in the order they came.
+  final Queue<Call> waiting = Queue();
+
+  /// Whether its [CloseHandle] has come: the I/O after it fails.
+  bool closing = false;
+
+  bool get idle => busy == 0 && waiting.isEmpty;
 }
 
 /// One [ReadHandle] or [ReadHandleInto] of a pipelined worker, into one
@@ -418,6 +975,10 @@ final class _Read {
   /// Whether [buf] is this read's, to free when it is not handed over; a
   /// [ReadHandleInto]'s buffer is the caller's.
   final bool owned;
+
+  /// What answers the call once the read is done, in place of the read's
+  /// own answer: the rest of an [OpenRead] answers with the handle.
+  final void Function(_Read r)? then;
 
   /// The first byte not sent yet.
   int next = 0;
@@ -444,6 +1005,7 @@ final class _Read {
     this.length,
     this.buf, {
     required this.owned,
+    this.then,
   }) : end = length;
 
   void free() {

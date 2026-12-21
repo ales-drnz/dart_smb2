@@ -6,7 +6,7 @@ Every call on a connected pool takes an `Smb2CancelToken`, except `closeHandle` 
 
 | The call | Waiting for its worker | On a sync worker | On a pipelined worker |
 | :--- | :--- | :--- | :--- |
-| A read, listing, stat or open for reading | never sent | interrupted, the connection stays up | what is in flight finishes, its result dropped; a read's sub-reads not yet sent are not sent |
+| A read, listing, stat or open for reading | never sent | interrupted, the connection stays up | what is in flight finishes, its result dropped; a read's sub-reads not yet sent, and a call still waiting its turn on the worker, are not sent |
 | `writeFile`, `writeFileRange`, a write to a handle | never sent | interrupted: part of the data may be written | finishes on the server, its result dropped |
 | `mkdir`, `rmdir`, `rename`, `deleteFile` | never sent | runs to its end | runs to its end |
 

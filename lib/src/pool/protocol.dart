@@ -504,16 +504,48 @@ final class Close extends Request<void> {
   const Close();
 }
 
-/// Stops the sub-reads of the [ReadHandle] sent as [id] that a pipelined
-/// worker has not sent yet: its caller gave up. Sent without a reply; the
-/// read answers once its sub-reads in flight are back.
-final class AbortRead extends Request<void> {
-  /// The [Call.id] of the read.
+/// Stops what a pipelined worker has not sent yet of the call sent as
+/// [id], whose caller gave up: the sub-reads of a read, or the whole call
+/// while it waits for its turn (behind the other requests in flight, or
+/// behind a close or a flush on its handle). Sent without a reply. The
+/// call answers [Smb2ErrorType.cancelled] once nothing of it is in flight;
+/// a call of one request that is in flight answers with its result.
+final class AbortCall extends Request<void> {
+  /// The [Call.id] of the call.
   final int id;
 
-  /// Aborts the read sent as [id].
-  const AbortRead(this.id);
+  /// Aborts the call sent as [id].
+  const AbortCall(this.id);
 }
+
+/// Whether a cancellation stops [r] where it is: a sync worker interrupts
+/// it, and a pipelined one stops what it has not sent of it
+/// ([AbortCall]). The ones that may take long (transfers, listings, a
+/// server-side copy) and those that only read. A change of the share's
+/// tree (a rename, a delete, an open for writing, ...) runs to its end,
+/// so the next call sees its outcome; so do a close and what opens two
+/// handles at once.
+bool abortable(Request<Object?> r) => switch (r) {
+  ReadHandle() ||
+  ReadHandleInto() ||
+  WriteHandle() ||
+  ReadFile() ||
+  ReadRange() ||
+  WriteFile() ||
+  WriteRange() ||
+  CopyChunks() ||
+  FsyncHandle() ||
+  ListDirectory() ||
+  ListDirectoryIds() ||
+  Stat() ||
+  StatVfs() ||
+  Readlink() ||
+  Echo() ||
+  Open() ||
+  OpenWithSize() ||
+  OpenRead() => true,
+  _ => false,
+};
 
 /// Test only: the next [count] sub-reads of a pipelined worker ask libsmb2
 /// for half of their bytes, so their replies come back short, as libsmb2's
@@ -760,6 +792,13 @@ const int pipelineWindowFloor = 64 * 1024;
 /// which leaves room for the compound requests out of the 1024 libsmb2
 /// asks for.
 const int pipelineMaxWindow = 16 * 1024 * 1024;
+
+/// The requests other than reads a pipelined worker keeps in flight at
+/// most: listings, opens, closes, whole-file reads, stats. The next ones
+/// wait in turn, in the order they came. Reads are bounded by the read
+/// window instead. 32 opendir compounds charge 128 credits, an eighth of
+/// what libsmb2 asks for.
+const int pipelineMaxOps = 32;
 
 /// The worker's first message once connected.
 final class Ready {

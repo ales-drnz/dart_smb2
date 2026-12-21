@@ -125,11 +125,19 @@ final class Smb2Pool extends _PoolCore
   /// many bytes on the way as the link needs to stay busy, as each worker
   /// measures it (1 MiB until it has, from 256 KiB on a fast link down to
   /// 64 KiB on a very slow one, up to 16 MiB), and [stat], [exists],
-  /// [fileSize], [statvfs] and [echo], which go out at once instead of
-  /// waiting for a whole chunk: a stat waits behind those bytes only. The
-  /// other calls are still served in turn, and serve the ones in flight
-  /// while they wait. A stream then keeps its next chunk queued even on a
-  /// pool of one worker.
+  /// [fileSize], [statvfs], [echo], [listDirectory], the opens, the closes
+  /// and [readFile] and [readFileRange] of what one request carries, which
+  /// go out at once instead of waiting for a whole chunk or for each
+  /// other: a stat waits behind those bytes only, 32 of these calls at most
+  /// are in flight, and the next ones wait their turn. Calls on one handle
+  /// keep their order: a close, a flush or a truncation waits for the reads
+  /// of the handle sent before it. The changes to paths ([mkdir],
+  /// [rename], [deleteFile], ...), the writes and the other calls are still
+  /// served in turn, and serve the ones in flight while they wait; calls
+  /// you do not await may then end in another order than you made them,
+  /// as across workers. A stream keeps its next chunk queued, and a tree
+  /// walk ([streamDirectory]) lists four directories ahead, even on a pool
+  /// of one worker.
   ///
   /// [cancelToken] ends the connect at once with a
   /// [Smb2ErrorType.cancelled] error: the workers' isolates are dropped,

@@ -28,7 +28,7 @@ part of '../smb2_client.dart';
 final class Smb2Pipeline {
   final Smb2Client _client;
   late final NativeCallable<Smb2CommandCb> _callback;
-  final Map<int, void Function(Pointer<smb2_context>, int)> _waiting = {};
+  final Map<int, _Completion> _waiting = {};
   int _next = 1;
   int _pollFailures = 0;
 
@@ -66,11 +66,11 @@ final class Smb2Pipeline {
     // An exception may not leave a native callback: it would end the
     // isolate. The completions catch their own; this is the last guard.
     try {
-      done(ctx, status);
+      done(ctx, status, data);
     } catch (_) {}
   }
 
-  int _register(void Function(Pointer<smb2_context>, int) done) {
+  int _register(_Completion done) {
     final id = _next++;
     _waiting[id] = done;
     return id;
@@ -91,7 +91,7 @@ final class Smb2Pipeline {
     void Function(int n, Smb2Exception? error) done,
   ) {
     final fh = _client._live(handle);
-    final id = _register((ctx, status) {
+    final id = _register((ctx, status, _) {
       if (status < 0) {
         done(0, _replyError(ctx, 'Read failed', status, handle.path));
       } else if (status > count) {
@@ -122,7 +122,7 @@ final class Smb2Pipeline {
     final st = calloc<smb2_stat_64>();
     _queue(
       path,
-      (ctx, status) {
+      (ctx, status, _) {
         try {
           status < 0
               ? done(null, _replyError(ctx, 'Stat failed', status, path))
@@ -149,7 +149,7 @@ final class Smb2Pipeline {
     final out = calloc<Smb2StatVfsNative>();
     _queue(
       path,
-      (ctx, status) {
+      (ctx, status, _) {
         try {
           if (status < 0) {
             done(null, _replyError(ctx, 'Statvfs failed', status, path));
@@ -186,7 +186,7 @@ final class Smb2Pipeline {
   /// Queues an echo; [done] gets null or the failure.
   void echo(void Function(Smb2Exception?) done) {
     _client._ensureConnected();
-    final id = _register((ctx, status) {
+    final id = _register((ctx, status, _) {
       done(status < 0 ? _replyError(ctx, 'Echo failed', status, null) : null);
     });
     final rc = smb2_echo_async(
@@ -200,18 +200,24 @@ final class Smb2Pipeline {
     }
   }
 
-  void _queue(
+  /// Queues the request [send] makes for [path], with the name in an arena
+  /// (libsmb2 encodes it into the request as it queues it), and [done] for
+  /// its callback. [release] frees what the request was given when the
+  /// callback never runs. Throws when it cannot be queued; with [decline],
+  /// returns false instead when libsmb2 answers -E2BIG: one request cannot
+  /// carry the call, and nothing was sent.
+  bool _queue(
     String path,
-    void Function(Pointer<smb2_context>, int) done,
+    _Completion done,
     int Function(Pointer<Char> name, int id) send,
     void Function() release,
-    String what,
-  ) {
+    String what, {
+    bool decline = false,
+  }) {
     final int rc;
     final int id;
     try {
       (rc, id) = using((arena) {
-        // libsmb2 encodes the name into the request as it queues it.
         final name = _path(path, arena);
         final id = _register(done);
         return (send(name, id), id);
@@ -220,11 +226,461 @@ final class Smb2Pipeline {
       release();
       rethrow;
     }
-    if (rc < 0) {
-      // Not queued: the callback never runs, unless it already has.
-      if (_waiting.remove(id) != null) release();
-      throw _error(_client._ctx, what, rc: rc, path: path);
+    if (rc >= 0) return true;
+    // Not queued: the callback never runs, unless it already has.
+    if (_waiting.remove(id) != null) release();
+    if (decline && rc == -_e2big) return false;
+    throw _error(_client._ctx, what, rc: rc, path: path);
+  }
+
+  /// Queues the listing of the directory [path]; [done] gets it, with the
+  /// file ids of its `.` and `..` entries as [listDirectoryIds] has them,
+  /// or the failure. Throws when it cannot be queued, and [done] is never
+  /// called then.
+  ///
+  /// libsmb2 sends the open, the queries and the close in one compound,
+  /// and asks again by itself for a listing that does not fit: the callback
+  /// comes once, with the whole of it, which it reads and frees there. No
+  /// request goes out for that, and libsmb2 no longer touches the listing
+  /// once its callback runs.
+  void list(
+    String path,
+    void Function((int, int, List<Smb2DirEntry>)?, Smb2Exception?) done,
+  ) {
+    _client._ensureConnected();
+    _queue(
+      path,
+      (ctx, status, data) {
+        if (status < 0) {
+          done(null, _replyError(ctx, 'Cannot list directory', status, path));
+          return;
+        }
+        final dir = data.cast<smb2dir>();
+        final (int, int, List<Smb2DirEntry>) entries;
+        try {
+          entries = _entries(ctx, dir);
+        } catch (e) {
+          // A name that is not UTF-8, say: the answer must come all the
+          // same, as from a sync listing that throws it.
+          done(
+            null,
+            e is Smb2Exception
+                ? e
+                : Smb2Exception('Unexpected worker error: $e', cause: e),
+          );
+          return;
+        } finally {
+          smb2_closedir(ctx, dir);
+        }
+        done(entries, null);
+      },
+      (name, id) => smb2_opendir_async(
+        _client._ctx,
+        name,
+        _callback.nativeFunction,
+        Pointer<Void>.fromAddress(id),
+      ),
+      _noRelease,
+      'Cannot list directory',
+    );
+  }
+
+  /// Queues the open of [path]: for reading, or with [write] for writing,
+  /// created when missing and emptied first with [truncate], as
+  /// [Smb2Client.openFileWrite]; with [shareDelete] as
+  /// [openTemporaryWrite]. [done] gets the handle, a client's handle as one
+  /// [Smb2Client.openFile] returns, and the size of the file when it was
+  /// opened, which the reply carries; or the failure. libsmb2 follows a
+  /// link, as smb2_open() does. Throws when it cannot be queued, and [done]
+  /// is never called then.
+  void open(
+    String path,
+    void Function(Smb2Handle?, int, Smb2Exception?) done, {
+    bool write = false,
+    bool truncate = false,
+    bool shareDelete = false,
+  }) {
+    _client._ensureConnected();
+    final flags = write
+        ? _flags.wronly | _flags.creat | (truncate ? _flags.trunc : 0)
+        : _flags.rdonly;
+    _queue(
+      path,
+      (ctx, status, data) {
+        if (status < 0 || data == nullptr) {
+          done(null, 0, _replyError(ctx, 'Open failed', status, path));
+          return;
+        }
+        final handle = Smb2Handle._(_client, data.cast(), path);
+        _client._handles.add(handle);
+        // Local, as in openFileWithSize: the size of the CREATE reply.
+        final size = smb2_lseek(ctx, handle._fh, 0, _seekEnd, nullptr);
+        if (size < 0) {
+          final e = _error(ctx, 'Seek failed', rc: size, path: path);
+          _closeQuietly(handle);
+          done(null, 0, e);
+          return;
+        }
+        done(handle, size, null);
+      },
+      (name, id) => smb2_open2_async(
+        _client._ctx,
+        name,
+        flags,
+        shareDelete ? SMB2_OPEN_SHARE_DELETE : 0,
+        _callback.nativeFunction,
+        Pointer<Void>.fromAddress(id),
+      ),
+      _noRelease,
+      'Open failed',
+    );
+  }
+
+  /// Queues the close of [handle], which is closed from here on as after
+  /// [Smb2Client.closeHandle]: [Smb2Client.disconnect] no longer closes
+  /// it. [done] gets null once the server has closed the file, or the
+  /// failure; libsmb2 frees the native handle after it, either way. Throws
+  /// when it cannot be queued: the handle is then open again, and the
+  /// client's, which closes it when it disconnects.
+  ///
+  /// No read of [handle] may be in flight: its reply writes to the native
+  /// handle this frees.
+  void close(Smb2Handle handle, void Function(Smb2Exception?) done) {
+    final fh = _client._live(handle);
+    final ctx = _client._ctx;
+    final id = _register((ctx, status, _) {
+      done(
+        status < 0
+            ? _replyError(ctx, 'Close failed', status, handle.path)
+            : null,
+      );
+    });
+    handle._fh = nullptr;
+    _client._handles.remove(handle);
+    final rc = smb2_close_async(
+      ctx,
+      fh,
+      _callback.nativeFunction,
+      Pointer<Void>.fromAddress(id),
+    );
+    if (rc < 0 && _waiting.remove(id) != null) {
+      // Not queued: libsmb2 keeps the native handle as it was.
+      handle._fh = fh;
+      _client._handles.add(handle);
+      throw _error(ctx, 'Close failed', rc: rc, path: handle.path);
     }
+  }
+
+  /// Closes [handle] with nobody waiting for the reply: a file the caller
+  /// will never hear of. One that cannot be queued is the client's again.
+  void _closeQuietly(Smb2Handle handle) {
+    try {
+      close(handle, (_) {});
+    } on Smb2Exception {
+      // Closed when the client disconnects.
+    }
+  }
+
+  /// Queues CREATE, READ and CLOSE in one compound: [count] bytes of
+  /// [path] at [offset] into [buf]. [done] gets the bytes read and the size
+  /// of the file when it was opened, or the failure, or `link` when the
+  /// path is a symbolic link the compound stops on (which an open
+  /// follows). Returns false, with nothing sent, when one request cannot
+  /// carry the read; throws when it cannot be queued. [done] is never
+  /// called then, and [buf] is freed.
+  bool _readFileAsync(
+    String path,
+    int offset,
+    Pointer<Uint8> buf,
+    int count,
+    void Function(int n, int size, Smb2Exception? error, {bool link}) done,
+  ) => _queue(
+    path,
+    (ctx, status, data) {
+      if (status < 0) {
+        if (_stoppedOn(ctx, status)) {
+          done(0, 0, null, link: true);
+        } else {
+          done(0, 0, _replyError(ctx, 'Read failed', status, path));
+        }
+        return;
+      }
+      if (status > count) {
+        done(0, 0, _overrun('Read', status, count, path));
+        return;
+      }
+      debugFileCompounds++;
+      done(status, data.cast<smb2_read_file_cb_data>().ref.end_of_file, null);
+    },
+    (name, id) => smb2_read_file_async(
+      _client._ctx,
+      name,
+      offset,
+      buf,
+      count,
+      _callback.nativeFunction,
+      Pointer<Void>.fromAddress(id),
+    ),
+    () => malloc.free(buf),
+    'Read failed',
+    decline: true,
+  );
+
+  /// Queues the read of [length] bytes of [path] from [offset], as
+  /// [readFileOnce] makes it, into a buffer of its own: [done] gets its
+  /// address and the bytes read (fewer only when the file ends first; 0
+  /// and 0 for none), or the failure. Returns false, with nothing sent,
+  /// when one request cannot carry it (the caller reads it sync); throws
+  /// when it cannot be queued. [done] is never called then.
+  ///
+  /// What the compound cannot finish goes on sync, through a handle: a
+  /// link, and the rest of a short read. Those run in what [done] hands to
+  /// [later], outside libsmb2's callbacks, where a sync call may not run.
+  bool readRange(
+    String path,
+    int offset,
+    int length,
+    void Function((int, int)?, Smb2Exception?) done,
+    void Function(void Function() work) later,
+  ) {
+    _client._ensureConnected();
+    _checkRange(offset, length, path);
+    final max = maxReadSize;
+    if (length == 0 || (max > 0 && length > max)) return false;
+    final buf = allocateBytes(length, 'the read', path);
+    // Freed by the call when nothing is queued.
+    return _readFileAsync(path, offset, buf, length, (
+      n,
+      size,
+      e, {
+      link = false,
+    }) {
+      if (link) {
+        malloc.free(buf);
+        later(
+          () => _settle(
+            done,
+            () => readOpenedNative(
+              _client,
+              path,
+              offset: offset,
+              length: length,
+              compound: false,
+            ),
+          ),
+        );
+        return;
+      }
+      if (e != null) {
+        malloc.free(buf);
+        done(null, e);
+        return;
+      }
+      // A legal short read is not the end of the file: the rest comes
+      // through a handle, as in readFileOnce.
+      final end = _clamp(length, size - offset);
+      if (n > 0 && n < end) {
+        later(
+          () => _settle(done, () {
+            try {
+              final rest = _readOnHandle(
+                _client,
+                path,
+                buf + n,
+                offset + n,
+                end - n,
+              );
+              return _fitted(buf, n + rest, length);
+            } catch (_) {
+              malloc.free(buf);
+              rethrow;
+            }
+          }),
+        );
+        return;
+      }
+      done(_fitted(buf, n, length), null);
+    });
+  }
+
+  /// Queues the read of the whole file at [path], as [readFileNative]
+  /// makes it: [done] gets the address of a buffer of its own and the
+  /// bytes read (0 and 0 for an empty file), or the failure. Returns false,
+  /// with nothing sent, when one request cannot carry the first part;
+  /// throws when it cannot be queued. [done] is never called then.
+  ///
+  /// The first part goes async. A file it holds whole answers from the
+  /// callback; the rest of a larger one, a link and the rest of a short
+  /// read go on sync, in what [done] hands to [later], as [readRange].
+  bool readFile(
+    String path,
+    void Function((int, int)?, Smb2Exception?) done,
+    void Function(void Function() work) later,
+  ) {
+    _client._ensureConnected();
+    final first = _compoundRead(_client, _firstRead);
+    final buf = allocateBytes(first, 'the read', path);
+    // Freed by the call when nothing is queued.
+    return _readFileAsync(path, 0, buf, first, (n, size, e, {link = false}) {
+      if (link) {
+        malloc.free(buf);
+        later(
+          () => _settle(
+            done,
+            () => readOpenedNative(
+              _client,
+              path,
+              length: _maxLength,
+              compound: false,
+            ),
+          ),
+        );
+        return;
+      }
+      if (e != null) {
+        malloc.free(buf);
+        done(null, e);
+        return;
+      }
+      final end = _clamp(first, size);
+      final short = n > 0 && n < end;
+      // Fewer bytes than asked, and not short, are the end of the file.
+      if (!short && (n < first || size <= n)) {
+        done(_fitted(buf, n, first), null);
+        return;
+      }
+      later(
+        () => _settle(done, () {
+          var got = n;
+          if (short) {
+            try {
+              got += _readOnHandle(_client, path, buf + got, got, end - got);
+            } catch (_) {
+              malloc.free(buf);
+              rethrow;
+            }
+          }
+          if (got < first || size <= got) return _fitted(buf, got, first);
+          return _readFileRest(_client, path, buf.address, got, size);
+        }),
+      );
+    });
+  }
+
+  /// Queues the open of [path] for reading with [length] bytes of it from
+  /// [offset], the first part read in the same request (CREATE and READ
+  /// in a compound, the file left open), as [openReadNative] makes it.
+  ///
+  /// [done] gets the handle, a client's handle as one [Smb2Client.openFile]
+  /// returns; the address of a buffer of its own with the bytes read
+  /// first; their count, `n`; the size of the file when it was opened; and
+  /// `want`, the bytes the buffer is for: as many as [length], no further
+  /// than that size. With `n` short of `want`, the caller reads the rest
+  /// into the buffer after them, through the handle; else `want` is `n`.
+  /// Or the failure, with no file left open.
+  ///
+  /// Returns false, with nothing sent, when one request cannot carry the
+  /// first part; throws when it cannot be queued. [done] is never called
+  /// then. A link goes on sync, as [readRange].
+  bool openRead(
+    String path,
+    int offset,
+    int length,
+    void Function(OpenedRead?, Smb2Exception?) done,
+    void Function(void Function() work) later,
+  ) {
+    _client._ensureConnected();
+    _checkRange(offset, length, path);
+    if (length == 0) return false;
+    final first = _compoundRead(_client, length);
+    final head = allocateBytes(first, 'the read', path);
+    final queued = _queue(
+      path,
+      (ctx, status, data) {
+        if (status < 0) {
+          malloc.free(head);
+          if (_stoppedOn(ctx, status)) {
+            later(
+              () => _settle(done, () {
+                final (h, address, n, size) = openReadNative(
+                  _client,
+                  path,
+                  offset: offset,
+                  length: length,
+                  compound: false,
+                );
+                return (handle: h, address: address, n: n, size: size, want: n);
+              }),
+            );
+          } else {
+            done(null, _replyError(ctx, 'Open failed', status, path));
+          }
+          return;
+        }
+        final opened = data.cast<smb2_open_read_cb_data>().ref;
+        if (opened.fh == nullptr) {
+          malloc.free(head);
+          done(null, _replyError(ctx, 'Open failed', -1, path));
+          return;
+        }
+        final handle = Smb2Handle._(_client, opened.fh, path);
+        _client._handles.add(handle);
+        final size = opened.end_of_file;
+        if (status > first) {
+          malloc.free(head);
+          _closeQuietly(handle);
+          done(null, _overrun('Read', status, first, path));
+          return;
+        }
+        debugFileCompounds++;
+        // Fewer bytes than asked are the end of the file only when the size
+        // says so: a short read goes on through the handle.
+        final want = _clamp(length, size - offset);
+        if (status == 0 || status >= want) {
+          final (address, n) = _fitted(head, status, first);
+          done((
+            handle: handle,
+            address: address,
+            n: n,
+            size: size,
+            want: n,
+          ), null);
+          return;
+        }
+        final Pointer<Uint8> all;
+        try {
+          all = allocateBytes(want, 'the read', path);
+        } on Smb2Exception catch (e) {
+          malloc.free(head);
+          _closeQuietly(handle);
+          done(null, e);
+          return;
+        }
+        all.asTypedList(status).setAll(0, head.asTypedList(status));
+        malloc.free(head);
+        done((
+          handle: handle,
+          address: all.address,
+          n: status,
+          size: size,
+          want: want,
+        ), null);
+      },
+      (name, id) => smb2_open_read_async(
+        _client._ctx,
+        name,
+        0,
+        offset,
+        head,
+        first,
+        _callback.nativeFunction,
+        Pointer<Void>.fromAddress(id),
+      ),
+      () => malloc.free(head),
+      'Open failed',
+      decline: true,
+    );
+    return queued;
   }
 
   /// Waits up to [timeoutMs] milliseconds for the socket or for [wakeFd]
@@ -282,6 +738,39 @@ final class Smb2Pipeline {
     _waiting.clear();
     _callback.close();
   }
+}
+
+/// What a callback of [Smb2Pipeline] is given: the context, the status
+/// and the command's data.
+typedef _Completion =
+    void Function(Pointer<smb2_context> ctx, int status, Pointer<Void> data);
+
+/// What [Smb2Pipeline.openRead] opened and read.
+@internal
+typedef OpenedRead = ({
+  Smb2Handle handle,
+  int address,
+  int n,
+  int size,
+  int want,
+});
+
+void _noRelease() {}
+
+/// Runs [work], a sync call outside the callbacks, and hands [done] its
+/// result or its failure.
+void _settle<T>(void Function(T?, Smb2Exception?) done, T Function() work) {
+  final T value;
+  try {
+    value = work();
+  } on Smb2Exception catch (e) {
+    done(null, e);
+    return;
+  } catch (e) {
+    done(null, Smb2Exception('Unexpected worker error: $e', cause: e));
+    return;
+  }
+  done(value, null);
 }
 
 /// The failure an async callback reports with [status], a negative errno.

@@ -630,10 +630,13 @@ void main() {
         for (final c in calls) {
           await expectLater(c, throwsType(Smb2ErrorType.cancelled));
         }
-        // The first count is answered after every open: by then each
-        // abandoned reply has arrived and sent its close, which the worker
-        // runs before the second count.
+        // On a sync worker the first count is answered after every open:
+        // by then each abandoned reply has arrived and sent its close,
+        // which the worker runs before the second count. A pipelined
+        // worker answers the count beside the opens in flight, so the
+        // wait is for their answers.
         await w.handleCount();
+        await eventually(() async => w.load == 0);
         expect(await w.handleCount(), 0);
       } finally {
         await pool.disconnect();
@@ -651,8 +654,10 @@ void main() {
           await expectLater(read, throwsType(Smb2ErrorType.cancelled));
         }
         await w.handleCount();
+        // A pipelined worker answers a read sent before its cancel once
+        // libsmb2 is done with the buffer, which may be after the count.
+        await eventually(() async => w.load == 0);
         expect(w.debugHeldBuffers, 0);
-        expect(w.load, 0);
       } finally {
         await pool.disconnect();
       }
@@ -1404,7 +1409,9 @@ void main() {
       // The close is not awaited by the cancel: a pipelined worker sends it
       // after the reads still in flight come back.
       await eventually(() async => await w.handleCount() == 0);
-      expect(w.load, 0);
+      // On a pipelined worker the close itself is async: the file is gone
+      // from the worker's table before its reply.
+      await eventually(() async => w.load == 0);
     });
 
     test(

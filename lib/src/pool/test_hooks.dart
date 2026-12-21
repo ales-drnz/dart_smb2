@@ -9,12 +9,14 @@ library;
 import 'package:meta/meta.dart';
 
 import 'buffers.dart';
+import 'handle.dart';
 import 'pool.dart';
 import 'protocol.dart';
 import 'worker.dart';
 
 export 'buffers.dart' show ChunkPool;
-export 'protocol.dart' show Echo, Stat, WriteFile;
+export 'protocol.dart'
+    show CloseHandle, Echo, ReadHandle, Stat, WriteFile, pipelineMaxOps;
 export 'worker.dart' show Worker;
 
 /// The workers behind [pool], in slot order.
@@ -28,6 +30,11 @@ ChunkPool poolChunks(Smb2Pool pool) => pool.chunksForTest;
 /// Whether [pool] has given up on server-side copies.
 @internal
 bool serverCopyRefused(Smb2Pool pool) => pool.serverCopyRefusedForTest;
+
+/// The worker-local id of the file [handle] holds open, as the worker
+/// knows it.
+@internal
+int handleIdOf(Smb2PoolHandle handle) => handle.id;
 
 /// Test-only faults a worker can be told to simulate.
 @internal

@@ -440,8 +440,9 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
   /// server follows: it is yielded with `link` set and not entered.
   ///
   /// The directories next in line are listed ahead, as many at once as
-  /// there are workers, and their results taken in the same order: the
-  /// walk yields what one listing at a time would.
+  /// there are workers (times [_pipelinedLanes] on a pipelined pool), and
+  /// their results taken in the same order: the walk yields what one
+  /// listing at a time would.
   Stream<({String name, Smb2Stat? stat, bool link})> _walk(
     String root, {
     required bool recursive,
@@ -462,8 +463,11 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
       if (cancelToken.isCancelled) ahead.cancel(cancelToken.reason);
       unlink = cancelToken.register(() => ahead.cancel(cancelToken.reason));
     }
-    // As many listings at once as there are workers to serve them.
-    final lanes = _lanesFor(ListDirectoryIds(root));
+    // As many listings at once as there are workers to serve them, and
+    // a few on each pipelined worker, which keeps them in flight together.
+    final lanes =
+        _lanesFor(ListDirectoryIds(root)) *
+        (_params.pipelined ? _pipelinedLanes : 1);
     bool tooDeep(String rel) =>
         rel.isNotEmpty && '/'.allMatches(rel).length >= _maxTreeDepth;
     // A failure is observed here and received by the `await` that takes
@@ -515,6 +519,11 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     }
   }
 }
+
+/// The listings a tree walk keeps in flight on each pipelined worker:
+/// those after the first ahead of their turn, which a walk on one worker
+/// otherwise waits for one round trip each.
+const int _pipelinedLanes = 4;
 
 /// The deepest a tree walk goes, against link loops the file ids miss.
 const int _maxTreeDepth = 256;

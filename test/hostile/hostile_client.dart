@@ -11,9 +11,10 @@
 /// Prints one line of JSON: `{"result": ...}` or `{"error": {type,
 /// message, ntStatus, errno}}`, then `done`.
 ///
-/// The ops starting with `p` (`pread`, `pstat`, `pecho`, `preadfile`,
-/// `prange`, `pstream`, `pcompounds`) go through a pool of one pipelined worker, which
-/// reads handles and stats with libsmb2's async calls.
+/// The ops starting with `p` (`pread`, `pstat`, `pecho`, `plist`, `popen`,
+/// `preadfile`, `prange`, `pstream`, `pcompounds`) go through a pool of one
+/// pipelined worker, which reads handles, lists, opens, closes, reads small
+/// files and stats with libsmb2's async calls.
 library;
 
 import 'dart:convert';
@@ -153,6 +154,14 @@ Future<Object?> _pipelined(String host, String op, Duration timeout) async {
       case 'pstat':
         final s = await pool.stat('dir/file.bin');
         return [s.size, s.modified.millisecondsSinceEpoch];
+      case 'plist':
+        final entries = await pool.listDirectory('dir');
+        return [for (final e in entries.take(20)) e.name.length];
+      case 'popen':
+        // An open, its size, and the close, each async.
+        final (h, size) = await pool.openFileWithSize('dir/file.bin');
+        await pool.closeHandle(h);
+        return size;
       case 'pread':
         final h = await pool.openFile('dir/file.bin');
         final sizes = <int>[];
