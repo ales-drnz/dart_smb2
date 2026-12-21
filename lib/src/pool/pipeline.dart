@@ -763,7 +763,7 @@ final class _Async {
   }
 
   void _sendRead(_Read r, int start, int n) {
-    final sample = window.sent(n, alone: pipeline.pending == 0);
+    final sample = window.sent(n);
     r.inFlight++;
     _inFlight += n;
     try {

@@ -776,8 +776,9 @@ const int pipelineSubRead = 512 * 1024;
 
 /// The smallest sub-read of a pipelined worker sized to the link, but on a
 /// link so slow that its whole window is smaller: below it the cost of
-/// each request shows on a fast link.
-const int pipelineMinSubRead = 128 * 1024;
+/// each request shows on a fast link (at 64 KiB it does not, on a 1 Gbit
+/// one).
+const int pipelineMinSubRead = 64 * 1024;
 
 /// The smallest read window sized to the link, but on a link slower than
 /// it per second (see [pipelineWindowFloor]): short of it the per-request
