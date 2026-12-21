@@ -53,8 +53,18 @@ case ${1:-} in
       TCP-LISTEN:445,fork,reuseaddr,nodelay "TCP:$target,nodelay" >/dev/null ;;
   shape)
     set -- $(profile "$2")
-    docker exec "$name" tc qdisc replace dev eth0 root netem \
-      delay "$1" rate "$2" ;;
+    # A queue for each direction, as a link has: with one for both, the
+    # replies to an upload would wait behind the bytes still going up.
+    # What goes to the server's port 445 is the upstream.
+    docker exec "$name" sh -ec '
+      tc qdisc del dev eth0 root 2>/dev/null || true
+      tc qdisc add dev eth0 root handle 1: prio bands 2 \
+        priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+      tc qdisc add dev eth0 parent 1:1 netem delay "$1" rate "$2"
+      tc qdisc add dev eth0 parent 1:2 netem delay "$1" rate "$2"
+      tc filter add dev eth0 parent 1: protocol ip u32 \
+        match ip protocol 6 0xff match ip dport 445 0xffff flowid 1:2
+    ' relay "$1" "$2" ;;
   rtt)
     rtt "$2" ;;
   profiles)
