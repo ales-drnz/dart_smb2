@@ -122,10 +122,11 @@ final class Worker {
   @visibleForTesting
   static int debugSpawns = 0;
 
-  /// The bytes of reads a pipelined worker keeps in flight at most. For
-  /// tests and measurements.
+  /// The bytes of reads a pipelined worker keeps in flight at most, fixed;
+  /// null (the default) sizes them to the link. For tests and
+  /// measurements.
   @visibleForTesting
-  static int debugReadWindow = pipelineReadWindow;
+  static int? debugReadWindow;
 
   /// The largest sub-read of a pipelined worker. For tests and
   /// measurements.

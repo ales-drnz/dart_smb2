@@ -121,9 +121,12 @@ final class Smb2Pool extends _PoolCore
   ///
   /// With [pipelined] (experimental) each worker keeps several requests in
   /// flight on its connection: the reads of [readFromHandle], [streamFile]
-  /// and [downloadToFile], split into requests of up to 512 KiB with at most
-  /// 1 MiB on the way, and [stat], [exists], [fileSize], [statvfs] and
-  /// [echo], which go out at once instead of waiting for a whole chunk. The
+  /// and [downloadToFile], split into requests of 128 to 512 KiB, with as
+  /// many bytes on the way as the link needs to stay busy, as each worker
+  /// measures it (1 MiB until it has, from 256 KiB on a fast link down to
+  /// 64 KiB on a very slow one, up to 16 MiB), and [stat], [exists],
+  /// [fileSize], [statvfs] and [echo], which go out at once instead of
+  /// waiting for a whole chunk: a stat waits behind those bytes only. The
   /// other calls are still served in turn, and serve the ones in flight
   /// while they wait. A stream then keeps its next chunk queued even on a
   /// pool of one worker.

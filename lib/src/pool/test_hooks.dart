@@ -71,6 +71,11 @@ extension WorkerFaults on Worker {
   /// connection, this one excluded (it is sync).
   Future<int> inFlight() => call(const InjectInFlight());
 
+  /// The read window of a pipelined worker as it stands, and the size of
+  /// its sub-reads; null for a worker that is not pipelined.
+  Future<({int window, int subRead})?> readWindow() =>
+      call(const InjectWindow());
+
   /// The worker's isolate exits, as a crash would: the pool is not told.
   void crash() => post(const InjectExit());
 }

@@ -75,8 +75,32 @@ added each way, so the round trip is twice it:
 | lan | 0.25 ms | 1 Gbit/s | 0.5 ms |
 | wifi | 2.5 ms | 300 Mbit/s | 5 ms |
 | far | 10 ms | 100 Mbit/s | 20 ms |
+| slow | 5 ms | 20 Mbit/s | 10 ms |
+| wan | 10 ms | 1 Gbit/s | 20 ms |
 
-`loopback` in `PROFILES` measures the server without the relay.
+`loopback` in `PROFILES` measures the server without the relay. `run.sh`
+runs the first three unless `PROFILES` says otherwise: `slow` and `wan`
+are the links where the read window of the pipelined workers shows (a
+stat behind 1 MiB on `slow`, a stream held by it on `wan`), and the
+others keep it out of the way.
+
+## The read window
+
+Pipelined workers size the bytes of reads they keep in flight to the
+link (0.7.0 on); before, the window was 1 MiB. `--window fixed` brings
+back the 1 MiB of the releases before, `--window adaptive` asks for the
+sized one, and each line records which. Compare them on one build, with
+the same ref on both sides and the window of each in `BENCH_ARGS_BASE`
+and `BENCH_ARGS_NEW`:
+
+```sh
+PROFILES='lan wifi far slow wan' REPS=5 TESTS=seq_read,stream_vs_stat \
+  BENCH_ARGS='--pipelined' BENCH_ARGS_BASE='--window fixed' \
+  BENCH_ARGS_NEW='--window adaptive' benchmark/run.sh compare HEAD HEAD
+```
+
+The option reaches an internal setting, so it fails on a release without
+it.
 
 ## Tests
 

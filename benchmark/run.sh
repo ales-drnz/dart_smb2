@@ -24,7 +24,9 @@
 #
 # Other settings: PROFILES (lan wifi far; loopback is the server without
 # the relay), ROUNDS (2), REPS (10), TESTS (bench.dart's default), BENCH_ARGS
-# (more bench.dart options), OUT (the results directory, by default under
+# (more bench.dart options), BENCH_ARGS_BASE and BENCH_ARGS_NEW (more of
+# them for one build only: two settings of one ref against each other),
+# OUT (the results directory, by default under
 # .dart_tool/bench/), SAMBA_HOST (127.0.0.1, the server without the relay,
 # used to seed), and RELAY_NAME, RELAY_PORT, RELAY_IMAGE, BENCH_NETWORK of
 # netem/relay.sh.
@@ -37,6 +39,8 @@ ROUNDS=${ROUNDS:-2}
 REPS=${REPS:-10}
 TESTS=${TESTS:-}
 BENCH_ARGS=${BENCH_ARGS:-}
+BENCH_ARGS_BASE=${BENCH_ARGS_BASE:-}
+BENCH_ARGS_NEW=${BENCH_ARGS_NEW:-}
 SAMBA_HOST=${SAMBA_HOST:-127.0.0.1${SMB2_HOST_PORT:+:$SMB2_HOST_PORT}}
 SAMBA_CONTAINER=${SAMBA_CONTAINER:-dart-smb2-test}
 RELAY_PORT=${RELAY_PORT:-1445}
@@ -135,12 +139,16 @@ compare() {
       order='base new'
       [ $((round % 2)) -eq 1 ] || order='new base'
       for build in $order; do
-        if [ "$build" = base ]; then ref=$base_ref; else ref=$new_ref; fi
+        if [ "$build" = base ]; then
+          ref=$base_ref own=$BENCH_ARGS_BASE
+        else
+          ref=$new_ref own=$BENCH_ARGS_NEW
+        fi
         # shellcheck disable=SC2086 # BENCH_ARGS is a list of options
         (cd "$work/$build" && dart run benchmark/bench.dart --build "$build" \
           --ref "$ref" --label "$profile" --host "$host" \
           ${rtt:+--rtt-ms "$rtt"} --reps "$REPS" ${TESTS:+--tests "$TESTS"} \
-          --out "$results" $BENCH_ARGS)
+          --out "$results" $BENCH_ARGS $own)
       done
       round=$((round + 1))
     done

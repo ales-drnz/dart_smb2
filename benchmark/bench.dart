@@ -16,13 +16,15 @@
 /// before it is counted in round trips.
 ///
 /// Only the public API of the package is used, so the same file runs
-/// against every release it is compared with.
+/// against every release it is compared with; --window alone reaches an
+/// internal setting, through mirrors, and fails on a release without it.
 library;
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:mirrors';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
@@ -78,6 +80,9 @@ dart run benchmark/bench.dart [options]
   --share S         share (public); --user, --password (testuser, testpass)
   --workers N       pool workers (1); --interactive N (0)
   --pipelined       pipelined workers (releases that have them)
+  --window W        read window of the pipelined workers: fixed (1 MiB, as
+                    before 0.7.0) or adaptive (sized to the link); the
+                    build's own without it
   --mode M          plain | sign | seal (plain)
   --tests A,B       tests, or `all` (${_defaultTests.join(',')})
   --reps N          repetitions (10); per-call tests make --calls calls each
@@ -187,6 +192,7 @@ void _emit(
     'workers': _int('workers', 1),
     'interactive': _int('interactive', 0),
     'pipelined': _flag('pipelined'),
+    'window': ?_args['window'],
     'test': test,
     'unit': unit,
     'better': higherIsBetter ? 'higher' : 'lower',
@@ -352,6 +358,27 @@ Future<void> _seed(Smb2Pool pool) async {
   }
 }
 
+/// Sets the read window of the pipelined workers spawned from now on:
+/// `fixed` at 1 MiB with sub-reads of 512 KiB, the values of the releases
+/// before 0.7.0, or `adaptive`. The setting is internal
+/// (`Worker.debugReadWindow`), and missing from older releases, so it is
+/// reached through mirrors, for this file to compile against them all.
+void _setWindow(String mode) {
+  final Object? value = switch (mode) {
+    'fixed' => _mib,
+    'adaptive' => null,
+    _ => throw FormatException('fixed or adaptive, not $mode'),
+  };
+  final library = currentMirrorSystem()
+      .libraries[Uri.parse('package:dart_smb2/src/pool/worker.dart')];
+  final worker = library?.declarations[#Worker];
+  if (worker is! ClassMirror ||
+      worker.declarations[#debugReadWindow] is! VariableMirror) {
+    throw UnsupportedError('this build has no setting of the read window');
+  }
+  worker.setField(#debugReadWindow, value);
+}
+
 Future<Smb2Pool> _connect(String host) {
   final mode = _arg('mode', 'plain');
   if (!const {'plain', 'sign', 'seal'}.contains(mode)) {
@@ -399,6 +426,14 @@ Future<void> main(List<String> argv) async {
   for (final t in tests) {
     if (!_allTests.contains(t)) {
       stderr.writeln('Unknown test $t\n\n$_usage');
+      exit(64);
+    }
+  }
+  if (_args['window'] case final w?) {
+    try {
+      _setWindow(w);
+    } on Object catch (e) {
+      stderr.writeln('--window $w: $e');
       exit(64);
     }
   }

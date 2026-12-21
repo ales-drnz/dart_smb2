@@ -24,6 +24,7 @@ import '../smb2_client.dart';
 import '../smb2_error_type.dart';
 import '../smb2_exception.dart';
 import 'protocol.dart';
+import 'window.dart';
 
 part 'pipeline.dart';
 part 'worker_faults.dart';
@@ -69,13 +70,22 @@ void workerMain(Init init) {
   server.interruptFd = init.interruptFd;
   server.cancelFd = init.cancelFd;
   if (init.wakeFd case final wakeFd?) {
-    server.async = _Async(
-      server,
-      Smb2Pipeline.of(client),
-      wakeFd,
-      window: init.readWindow,
-      subRead: init.subRead,
-    );
+    final pipeline = Smb2Pipeline.of(client);
+    final maxRead = pipeline.maxReadSize;
+    final window = switch (init.readWindow) {
+      final fixed? => ReadWindow.fixed(
+        fixed,
+        init.subRead,
+        maxReadSize: maxRead,
+      ),
+      null => ReadWindow(
+        timeout: init.params.timeout,
+        maxSubRead: init.subRead,
+        maxReadSize: maxRead,
+      ),
+    };
+    final async = server.async = _Async(server, pipeline, wakeFd, window);
+    if (window.adaptive) async.seed();
   }
   replies.send(Ready(commands.sendPort));
   commands.listen((Object? message) => server.handle(message! as Call));

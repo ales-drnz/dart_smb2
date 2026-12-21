@@ -12,10 +12,12 @@ part of 'worker_main.dart';
 /// chunk of a stream; every other request stays sync, and its wait serves
 /// the async ones too.
 ///
-/// A read is split into sub-reads of [subRead] bytes at most (the server's
-/// MaxReadSize caps it), which go out in the order the reads came, with no
-/// more than [window] bytes in flight on the connection: the replies a
-/// stat's waits behind. libsmb2 may answer a sub-read short, sizing it to
+/// A read is split into sub-reads of [ReadWindow.subRead] bytes at most
+/// (the server's MaxReadSize caps it), which go out in the order the reads
+/// came, with no more than [ReadWindow.window] bytes in flight on the
+/// connection: the replies a stat's waits behind. Both follow the link as
+/// [window] measures it, from the sub-reads and the small requests that
+/// come back. libsmb2 may answer a sub-read short, sizing it to
 /// the credits it holds; the rest is asked again, and a sub-read that comes
 /// back empty marks the end of the file. The read answers with the bytes
 /// up to it, in one buffer, as a sync read would.
@@ -32,8 +34,7 @@ final class _Async {
   final _Server server;
   final Smb2Pipeline pipeline;
   final int wakeFd;
-  final int window;
-  final int subRead;
+  final ReadWindow window;
 
   /// Reads with bytes still to send, oldest first.
   final Queue<_Read> _toSend = Queue();
@@ -55,6 +56,9 @@ final class _Async {
 
   /// Bytes of sub-reads in flight.
   int _inFlight = 0;
+
+  /// Whether an echo that measures the round trip is in flight.
+  bool _seeding = false;
   bool _scheduled = false;
   bool _refilling = false;
   bool _again = false;
@@ -63,18 +67,7 @@ final class _Async {
   /// requests in flight have failed with it, and new async ones do.
   Smb2Exception? _broken;
 
-  late final int _size = () {
-    final max = pipeline.maxReadSize;
-    return max > 0 ? min(subRead, max) : subRead;
-  }();
-
-  _Async(
-    this.server,
-    this.pipeline,
-    this.wakeFd, {
-    required this.window,
-    required this.subRead,
-  });
+  _Async(this.server, this.pipeline, this.wakeFd, this.window);
 
   /// Takes [c] when it is served async, and returns whether it did; the
   /// others are served sync. Throws like a sync call when [c] fails before
@@ -162,7 +155,42 @@ final class _Async {
     _reads[c.id] = r;
     _readsOf[id] = (_readsOf[id] ?? 0) + 1;
     _toSend.add(r);
+    window.reading();
+    if (window.wantsRtt && !_seeding && _inFlight == 0) _seedRtt();
     _refill();
+  }
+
+  /// Measures the round trip as the worker starts, before the window has
+  /// one to size itself with: five echoes, one after the other, of which
+  /// the window keeps the fastest. The first ones also carry the warm-up
+  /// of the worker's own code, milliseconds where the loopback's round
+  /// trip is a tenth of one.
+  void seed() {
+    _seedRtt(again: 4);
+    _kick();
+  }
+
+  /// Measures the round trip with an echo, which the server answers at
+  /// once, so it costs the round trip alone; [again] more follow, one
+  /// after the other, unless sub-reads went out meanwhile. Also ahead of
+  /// the sub-reads of a read that finds the window with no round trip,
+  /// after a long idle.
+  void _seedRtt({int again = 0}) {
+    final at = window.now;
+    _seeding = true;
+    try {
+      pipeline.echo((e) {
+        _seeding = false;
+        if (e != null) return;
+        window.latency(at);
+        if (again > 0 && _inFlight == 0 && _broken == null) {
+          _seedRtt(again: again - 1);
+        }
+      });
+    } on Smb2Exception {
+      // The requests that follow meet the failure, if it lasts.
+      _seeding = false;
+    }
   }
 
   /// Sends sub-reads, oldest read first, while the window has room; always
@@ -177,20 +205,23 @@ final class _Async {
     try {
       do {
         _again = false;
+        var full = false;
         while (_toSend.isNotEmpty) {
           final r = _toSend.first;
-          final range = r.take(_size);
+          final range = r.take(window.subRead);
           if (range == null) {
             _toSend.removeFirst();
             continue;
           }
           final (start, n) = range;
-          if (_inFlight > 0 && _inFlight + n > window) {
+          if (_inFlight > 0 && _inFlight + n > window.window) {
             r.retries.add(range);
+            full = true;
             break;
           }
           _sendRead(r, start, n);
         }
+        window.passEnded(full: full);
       } while (_again);
     } finally {
       _refilling = false;
@@ -198,6 +229,7 @@ final class _Async {
   }
 
   void _sendRead(_Read r, int start, int n) {
+    final sample = window.sent(n, alone: pipeline.pending == 0);
     r.inFlight++;
     _inFlight += n;
     try {
@@ -206,18 +238,26 @@ final class _Async {
         r.buf + start,
         server.faults.subReadLength(n),
         r.offset + start,
-        (got, e) => _landed(r, start, n, got, e),
+        (got, e) => _landed(r, start, n, sample, got, e),
       );
     } on Smb2Exception catch (e) {
-      _landed(r, start, n, 0, e);
+      _landed(r, start, n, sample, 0, e);
     }
   }
 
-  /// The reply to the sub-read of [n] bytes at [start] of [r]: [got] bytes,
-  /// or [e].
-  void _landed(_Read r, int start, int n, int got, Smb2Exception? e) {
+  /// The reply to the sub-read of [n] bytes at [start] of [r], sent as
+  /// [sample]: [got] bytes, or [e].
+  void _landed(
+    _Read r,
+    int start,
+    int n,
+    ReadSample sample,
+    int got,
+    Smb2Exception? e,
+  ) {
     r.inFlight--;
     _inFlight -= n;
+    window.landed(sample, e == null ? got : 0);
     if (e != null) {
       r.error ??= e;
     } else if (got == 0) {
@@ -281,9 +321,12 @@ final class _Async {
   ) {
     if (_broken case final e?) throw e;
     _small.add(c);
+    // Its time is the round trip only when no sub-read is ahead of it.
+    final at = _inFlight == 0 ? window.now : null;
     try {
       queue((value, e) {
         if (!_small.remove(c)) return;
+        if (at != null && e == null) window.latency(at);
         e == null ? server._reply(c, value) : server._fail(c, e);
       });
     } catch (_) {
@@ -414,12 +457,16 @@ final class _Read {
       (next < end || retries.any((range) => range.$1 < end));
 
   /// The next range to send, of [size] bytes at most; null when none is
-  /// left.
+  /// left. A range to ask again is cut to [size] too: the sub-reads may
+  /// have shrunk since it was first sent.
   (int, int)? take(int size) {
     if (error != null || aborted) return null;
     while (retries.isNotEmpty) {
       final (start, n) = retries.removeLast();
-      if (start < end) return (start, min(n, end - start));
+      if (start >= end) continue;
+      final m = min(min(n, end - start), size);
+      if (m < n) retries.add((start + m, n - m));
+      return (start, m);
     }
     if (next >= end) return null;
     final start = next;

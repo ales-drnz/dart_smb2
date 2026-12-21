@@ -533,6 +533,14 @@ final class InjectInFlight extends Request<int> implements Injection {
   const InjectInFlight();
 }
 
+/// Test only: answers the read window of a pipelined worker as it stands,
+/// and the size of its sub-reads; null for a worker that is not pipelined.
+final class InjectWindow extends Request<({int window, int subRead})?>
+    implements Injection {
+  /// Reads the window.
+  const InjectWindow();
+}
+
 /// Test only: the next requests fail with a connection error.
 final class InjectFailures extends Request<void> implements Injection {
   /// How many requests fail.
@@ -688,11 +696,13 @@ final class Init {
   /// main isolate signals after each request; null when not pipelined.
   final int? wakeFd;
 
-  /// The bytes of reads a pipelined worker keeps in flight at most.
-  final int readWindow;
+  /// The bytes of reads a pipelined worker keeps in flight at most, fixed;
+  /// null to size them to the link as it measures it (window.dart).
+  final int? readWindow;
 
   /// The size of the sub-reads a pipelined worker splits a read into, at
-  /// most: the server's MaxReadSize caps it.
+  /// most: the server's MaxReadSize caps it. With [readWindow] null it is
+  /// also the size they start at.
   final int subRead;
 
   /// The read end of the channel that interrupts the calls of a sync
@@ -714,21 +724,42 @@ final class Init {
     this.exitBeforeConnect = false,
     this.neverReady = false,
     this.wakeFd,
-    this.readWindow = pipelineReadWindow,
+    this.readWindow,
     this.subRead = pipelineSubRead,
     this.interruptFd,
     this.cancelFd,
   });
 }
 
-/// The bytes of reads a pipelined worker keeps in flight at most: a small
-/// call waits behind no more than this. Measured on one worker, 1 MiB keeps
-/// a stream's throughput and halves the wait of a stat on a 20 ms link,
+/// The bytes of reads a pipelined worker keeps in flight until it has
+/// measured the link, and again after a long pause: a small call waits
+/// behind no more than this. Measured on one worker, 1 MiB keeps a
+/// stream's throughput and halves the wait of a stat on a 20 ms link,
 /// against 2 MiB.
 const int pipelineReadWindow = 1024 * 1024;
 
-/// The largest sub-read of a pipelined worker.
+/// The largest sub-read of a pipelined worker, and its size until the link
+/// is measured.
 const int pipelineSubRead = 512 * 1024;
+
+/// The smallest sub-read of a pipelined worker sized to the link, but on a
+/// link so slow that its whole window is smaller: below it the cost of
+/// each request shows on a fast link.
+const int pipelineMinSubRead = 128 * 1024;
+
+/// The smallest read window sized to the link, but on a link slower than
+/// it per second (see [pipelineWindowFloor]): short of it the per-request
+/// costs and the hiccups of the server leave a fast link idle.
+const int pipelineMinWindow = 256 * 1024;
+
+/// The read window on a link so slow that a second of it is less than
+/// [pipelineMinWindow]: where a stat would wait seconds behind the window.
+const int pipelineWindowFloor = 64 * 1024;
+
+/// The largest read window sized to the link: 256 credits of 64 KiB,
+/// which leaves room for the compound requests out of the 1024 libsmb2
+/// asks for.
+const int pipelineMaxWindow = 16 * 1024 * 1024;
 
 /// The worker's first message once connected.
 final class Ready {

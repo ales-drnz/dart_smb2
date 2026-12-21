@@ -4,7 +4,7 @@
 #
 #   relay.sh build              build the image from this directory
 #   relay.sh up                 start it on 127.0.0.1:$RELAY_PORT
-#   relay.sh shape <profile>    apply a profile: lan, wifi or far
+#   relay.sh shape <profile>    apply a profile: lan, wifi, far, slow, wan
 #   relay.sh rtt <profile>      print the profile's round trip in ms
 #   relay.sh profiles           list the profiles
 #   relay.sh clear              no shaping
@@ -22,13 +22,19 @@ network=${BENCH_NETWORK:-integration_default}
 target=${SAMBA_TARGET:-samba:445}
 
 # The profiles, in one place: the delay each way and the rate of the link.
-# The round trip is twice the delay.
+# The round trip is twice the delay. slow and wan are the two links where
+# the read window of the pipelined workers matters, which the first three
+# keep well under 1 MiB of rate × round trip: a poor Wi-Fi, where 1 MiB
+# is 420 ms behind which a stat waits, and a fast link with a long round
+# trip, which 1 MiB would hold to half its rate.
 profile() {
   case $1 in
     lan) echo '0.25ms 1gbit' ;;
     wifi) echo '2.5ms 300mbit' ;;
     far) echo '10ms 100mbit' ;;
-    *) echo "relay.sh: unknown profile $1 (lan, wifi, far)" >&2; exit 64 ;;
+    slow) echo '5ms 20mbit' ;;
+    wan) echo '10ms 1gbit' ;;
+    *) echo "relay.sh: unknown profile $1 (lan, wifi, far, slow, wan)" >&2; exit 64 ;;
   esac
 }
 
@@ -52,7 +58,7 @@ case ${1:-} in
   rtt)
     rtt "$2" ;;
   profiles)
-    for p in lan wifi far; do
+    for p in lan wifi far slow wan; do
       echo "$p: $(profile "$p"), round trip $(rtt "$p") ms"
     done ;;
   clear)

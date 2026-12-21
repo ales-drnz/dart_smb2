@@ -215,6 +215,23 @@ void main() {
     });
   });
 
+  test('on loopback the window settles below 1 MiB', () async {
+    final pool = await connectPool(workers: 1, pipelined: true);
+    try {
+      final w = worker(pool);
+      // It starts at the fixed window's values.
+      expect(await w.readWindow(), (window: 1024 * 1024, subRead: 512 * 1024));
+      await for (final _ in pool.streamFile(bigFile, end: 8 * 1024 * 1024)) {}
+      // A loopback's bandwidth × round trip is far below 1 MiB: a stat
+      // waits behind less.
+      final after = (await w.readWindow())!;
+      expect(after.window, lessThan(1024 * 1024));
+      expect(after.subRead, lessThanOrEqualTo(512 * 1024));
+    } finally {
+      await pool.disconnect();
+    }
+  });
+
   test('a stat waits for a whole read on a worker that is not', () async {
     final pool = await connectPool(workers: 1, pipelined: false);
     try {

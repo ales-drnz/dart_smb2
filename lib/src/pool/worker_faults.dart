@@ -52,6 +52,11 @@ final class _Faults {
         return debugFileCompounds;
       case InjectInFlight():
         return server.async?.pipeline.pending ?? 0;
+      case InjectWindow():
+        if (server.async?.window case final w?) {
+          return (window: w.window, subRead: w.subRead);
+        }
+        return null;
       case InjectLoseReply():
         _loseReply = true;
       case InjectBusy(:final milliseconds):
