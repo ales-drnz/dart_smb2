@@ -220,11 +220,14 @@ mixin _PoolCalls on _PoolCore {
     String path,
     Uint8List data, {
     Smb2CancelToken? cancelToken,
-  }) => _run(
-    WriteFile(path, data.length),
-    buffer: () => _native(data),
-    path: path,
-    cancelToken: cancelToken,
+  }) => _withCopy(
+    data,
+    (buffer) => _run(
+      WriteFile(path, data.length),
+      buffer: buffer,
+      path: path,
+      cancelToken: cancelToken,
+    ),
   );
 
   /// Writes [data] to [path] at [offset], creating the file if it does not
@@ -235,11 +238,14 @@ mixin _PoolCalls on _PoolCore {
     Uint8List data, {
     int offset = 0,
     Smb2CancelToken? cancelToken,
-  }) => _run(
-    WriteRange(path, data.length, offset),
-    buffer: () => _native(data),
-    path: path,
-    cancelToken: cancelToken,
+  }) => _withCopy(
+    data,
+    (buffer) => _run(
+      WriteRange(path, data.length, offset),
+      buffer: buffer,
+      path: path,
+      cancelToken: cancelToken,
+    ),
   );
 
   /// Opens [path] for reading on one worker. Read it with
@@ -357,11 +363,14 @@ mixin _PoolCalls on _PoolCore {
     Uint8List data, {
     int offset = 0,
     Smb2CancelToken? cancelToken,
-  }) => _onHandle(
-    handle,
-    (id) => WriteHandle(id, data.length, offset),
-    buffer: () => _native(data),
-    cancelToken: cancelToken,
+  }) => _withCopy(
+    data,
+    (buffer) => _onHandle(
+      handle,
+      (id) => WriteHandle(id, data.length, offset),
+      buffer: buffer,
+      cancelToken: cancelToken,
+    ),
   );
 
   /// Flushes the writes on [handle] to the server's disk.
@@ -426,6 +435,24 @@ mixin _PoolCalls on _PoolCore {
   /// cancelled, whose close may queue behind a read stuck on the network. A
   /// later delete, rename or write of the same path waits for the close.
   void _closeLater(Smb2PoolHandle handle) => unawaited(closeHandle(handle));
+}
+
+/// Runs [send], a call that writes [data], with one copy of it made now:
+/// the call sends the bytes it was given, though it waits before it is sent
+/// (the check of an idle line, a reconnect) or is repeated after a network
+/// failure, and the caller has changed [data] meanwhile. Each attempt takes
+/// a hold of its own: the worker only reads the copy, so a repeat may share
+/// it with one a dead worker has not let go of.
+Future<void> _withCopy(
+  Uint8List data,
+  Future<void> Function(NativeChunk Function() buffer) send,
+) async {
+  final chunk = _native(data);
+  try {
+    await send(() => chunk..hold());
+  } finally {
+    chunk.release();
+  }
 }
 
 /// A copy of [data] in a `malloc` buffer for a write request. The copy is

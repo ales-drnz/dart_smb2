@@ -328,11 +328,10 @@ abstract class _PoolCore {
   /// after a network failure.
   ///
   /// With nothing to wait for, the request is sent before the caller's
-  /// next statement. A call that has to wait first takes its [buffer] at
-  /// once, so a write sends the bytes it was given; and one that waits for
-  /// the check of its worker's line ([_checkBeforeUse]) is still sent
-  /// before a [Smb2Pool.closeHandle] that comes meanwhile, which waits for
-  /// it, as it would be without the check.
+  /// next statement. One that waits for the check of its worker's line
+  /// ([_checkBeforeUse]) is still sent before a [Smb2Pool.closeHandle] that
+  /// comes meanwhile, which waits for it, as it would be without the
+  /// check. [buffer] gives each attempt a buffer, or a hold of one.
   Future<T> _onHandle<T>(
     Smb2PoolHandle handle,
     Request<T> Function(int id) request, {
@@ -344,11 +343,6 @@ abstract class _PoolCore {
     _ensureHandleOpen(handle);
     cancelToken?.throwIfCancelled(path: path);
     final check = _checkBeforeUse(handle.slot, cancelToken, path);
-    // Held until the request takes it; released if it is never sent.
-    NativeChunk? chunk;
-    if (check != null || handle.slot.reconnecting != null || handle.isStale) {
-      chunk = buffer?.call();
-    }
     // A close that comes while the call waits for the check is sent after
     // it. Not while it waits for a reconnect: the file goes with the old
     // worker, and the call would fail all the same once the handle closed.
@@ -371,17 +365,12 @@ abstract class _PoolCore {
       if (handle.isStale) await _reopen(handle, cancelToken);
       worker = handle.slot.worker;
       _ensureCurrent(handle, startedBeforeClose: sent != null);
-      final taken = chunk;
-      chunk = null;
       first = worker.call(
         request(handle.id),
-        chunk: taken ?? buffer?.call(),
+        chunk: buffer?.call(),
         cancelToken: cancelToken,
         path: path,
       );
-    } catch (_) {
-      chunk?.release();
-      rethrow;
     } finally {
       sent?.call();
     }

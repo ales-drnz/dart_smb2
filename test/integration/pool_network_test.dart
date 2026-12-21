@@ -79,6 +79,34 @@ void main() {
           .fold<int>(0, (a, b) => a + b);
       expect(bytes, seedSize);
     });
+
+    test('repeats a write with the bytes it was given', () async {
+      final file = scratch.path('repeated.bin');
+      final range = scratch.path('repeated_range.bin');
+      final byHandle = scratch.path('repeated_handle.bin');
+      final given = Uint8List(4096)..fillRange(0, 4096, 1);
+      Future<void> check(
+        String path,
+        Future<void> Function(Uint8List data) write,
+      ) async {
+        final data = Uint8List.fromList(given);
+        proxy.holdReplies();
+        final sent = proxy.sentBytes;
+        final written = write(data);
+        await eventually(() => proxy.sentBytes > sent);
+        // The caller reuses its buffer, then the line drops: the repeat.
+        data.fillRange(0, data.length, 2);
+        proxy.drop();
+        await written;
+        expect(await pool.readFile(path), given);
+      }
+
+      await check(file, (data) => pool.writeFile(file, data));
+      await check(range, (data) => pool.writeFileRange(range, data));
+      final handle = await pool.openFileWrite(byHandle, truncate: true);
+      await check(byHandle, (data) => pool.writeToHandle(handle, data));
+      await pool.closeHandle(handle);
+    });
   });
 
   group('connection checks', () {
@@ -301,6 +329,20 @@ void main() {
         await write;
         await handle.close();
         expect(await pool.readFile(file), Uint8List(64)..fillRange(0, 64, 1));
+      });
+
+      test('nor does a whole-file write send those', () async {
+        final probes = Smb2Pool.debugProbes;
+        final data = Uint8List(64)..fillRange(0, 64, 1);
+        final write = pool.writeFile('$file.whole', data);
+        expect(Smb2Pool.debugProbes, probes + 1);
+        data.fillRange(0, 64, 2);
+        await write;
+        await handle.close();
+        expect(
+          await pool.readFile('$file.whole'),
+          Uint8List(64)..fillRange(0, 64, 1),
+        );
       });
 
       test('is sent before a close that follows it at once', () async {
