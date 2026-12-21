@@ -11,6 +11,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
@@ -22,6 +23,14 @@ import '_fixture.dart';
 
 /// The single worker of [pool].
 Worker worker(Smb2Pool pool) => poolWorkers(pool).single;
+
+/// The address space of the process, in KiB: it grows with a buffer that is
+/// never freed even when nothing was written into it.
+int _virtualKib() => int.parse(
+  RegExp(
+    r'VmSize:\s+(\d+)',
+  ).firstMatch(File('/proc/self/status').readAsStringSync())!.group(1)!,
+);
 
 void main() {
   final scratch = Scratch('pipelined');
@@ -413,6 +422,50 @@ void main() {
       await eventually(() async => await inFlight() == 0);
     });
 
+    test('a change to a path keeps its order past the cap', () async {
+      final dir = scratch.path('after_the_cap');
+      proxy.holdReplies();
+      final listings = [
+        for (var i = 0; i < pipelineMaxOps; i++)
+          pool.listDirectory(scratch.dir),
+      ];
+      await eventually(() async => await inFlight() >= pipelineMaxOps);
+      // Waits its turn, and the mkdir behind it: the directory is not there.
+      final before = pool.exists(dir);
+      final made = pool.mkdir(dir);
+      final after = pool.exists(dir);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      proxy.releaseReplies();
+      expect(await before, isFalse);
+      await made;
+      expect(await after, isTrue);
+      await Future.wait(listings);
+    });
+
+    test('a dropped line frees the reads that waited for the window', () async {
+      final (h, _) = await pool.openFileWithSize(bigFile);
+      // One read fills the window; the buffers of the others, 12 MiB each,
+      // are allocated and nothing of them is sent.
+      Future<void> round() async {
+        proxy.holdReplies();
+        final reads = [
+          for (var i = 0; i < 4; i++) pool.readFromHandle(h, length: big),
+        ];
+        await eventually(() async => await worker(pool).inFlight() > 0);
+        proxy.drop();
+        await Future.wait(reads);
+      }
+
+      await round();
+      final before = _virtualKib();
+      for (var i = 0; i < 10; i++) {
+        await round();
+      }
+      // 36 MiB leaked per round would be 360.
+      expect(_virtualKib() - before, lessThan(200 * 1024));
+      await pool.closeHandle(h);
+    }, testOn: 'linux');
+
     test('a walk lists ahead on one pipelined worker', () async {
       final events = StreamIterator(
         pool.streamDirectory(tree, recursive: true),
@@ -475,12 +528,11 @@ void main() {
       () async {
         proxy.holdReplies();
         final opened = pool.openFileWithSize(bigFile);
-        final written = pool.openFileWrite(scratch.path('ow'), truncate: true);
         final whole = pool.readFile(smallFile);
         // Its first chunk is more than the open brings: the rest is read
         // through the handle the open left.
         final first = pool.streamFile(bigFile).first;
-        await eventually(() async => await inFlight() >= 4);
+        await eventually(() async => await inFlight() >= 3);
         proxy.releaseReplies();
         final (h, size) = await opened;
         expect(size, big);
@@ -489,10 +541,6 @@ void main() {
           bigData.sublist(0, 10),
         );
         await pool.closeHandle(h);
-        final wh = await written;
-        await pool.writeToHandle(wh, pattern(100, 1));
-        await pool.closeHandle(wh);
-        expect(await pool.readFile(scratch.path('ow')), pattern(100, 1));
         expect(sameBytes(await whole, smallData), isTrue);
         expect(sameBytes(await first, bigData.sublist(0, 4 << 20)), isTrue);
         await eventually(() async => await w.handleCount() == 0);

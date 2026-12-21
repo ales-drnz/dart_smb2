@@ -285,25 +285,13 @@ final class Smb2Pipeline {
     );
   }
 
-  /// Queues the open of [path]: for reading, or with [write] for writing,
-  /// created when missing and emptied first with [truncate], as
-  /// [Smb2Client.openFileWrite]; with [shareDelete] as
-  /// [openTemporaryWrite]. [done] gets the handle, a client's handle as one
-  /// [Smb2Client.openFile] returns, and the size of the file when it was
-  /// opened, which the reply carries; or the failure. libsmb2 follows a
+  /// Queues the open of [path] for reading. [done] gets the handle, a
+  /// client's handle as one [Smb2Client.openFile] returns, and the size of
+  /// the file when it was opened, which the reply carries; or the failure. libsmb2 follows a
   /// link, as smb2_open() does. Throws when it cannot be queued, and [done]
   /// is never called then.
-  void open(
-    String path,
-    void Function(Smb2Handle?, int, Smb2Exception?) done, {
-    bool write = false,
-    bool truncate = false,
-    bool shareDelete = false,
-  }) {
+  void open(String path, void Function(Smb2Handle?, int, Smb2Exception?) done) {
     _client._ensureConnected();
-    final flags = write
-        ? _flags.wronly | _flags.creat | (truncate ? _flags.trunc : 0)
-        : _flags.rdonly;
     _queue(
       path,
       (ctx, status, data) {
@@ -326,8 +314,8 @@ final class Smb2Pipeline {
       (name, id) => smb2_open2_async(
         _client._ctx,
         name,
-        flags,
-        shareDelete ? SMB2_OPEN_SHARE_DELETE : 0,
+        _flags.rdonly,
+        0,
         _callback.nativeFunction,
         Pointer<Void>.fromAddress(id),
       ),

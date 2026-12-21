@@ -69,6 +69,10 @@ final class _Async {
   final Queue<_Turn> _turns = Queue();
   bool _turning = false;
 
+  /// Whether the call whose turn came goes sync, and waits in [_ready]:
+  /// those after it wait until it is served.
+  bool _syncTurn = false;
+
   /// The handles with reads in flight, or calls waiting on them, by
   /// handle id.
   final Map<int, _HandleIo> _io = {};
@@ -156,19 +160,6 @@ final class _Async {
         return _admit(c, () => _open(c, path, withSize: false));
       case OpenWithSize(:final path) when c.id != 0:
         return _admit(c, () => _open(c, path, withSize: true));
-      case OpenWrite(:final path, :final truncate, :final temporary)
-          when c.id != 0:
-        return _admit(
-          c,
-          () => _open(
-            c,
-            path,
-            withSize: false,
-            write: true,
-            truncate: truncate,
-            shareDelete: temporary,
-          ),
-        );
       case OpenRead(:final path, :final offset, :final length)
           when c.id != 0 && offset >= 0 && length > 0:
         return _admit(c, () => _openRead(c, path, offset, length));
@@ -190,6 +181,23 @@ final class _Async {
       case AbortCall(:final id):
         _abort(id);
         return true;
+      // What changes a path is served sync, an open for writing too, which
+      // creates the file or empties it. It keeps its order with the calls
+      // sent before it that still wait their turn, as on a sync worker.
+      case OpenWrite() ||
+              WriteFile() ||
+              WriteRange() ||
+              OpenCopy() ||
+              Mkdir() ||
+              Rmdir() ||
+              DeleteFile() ||
+              Rename() ||
+              Link() ||
+              Symlink() ||
+              Truncate() ||
+              SetFileTimes()
+          when c.id != 0 && _turns.isNotEmpty:
+        return _admit(c, () => false);
       default:
         return false;
     }
@@ -339,7 +347,7 @@ final class _Async {
           if (_ops.remove(key) != null) server._reply(c, null);
           _nextTurns();
         });
-      } on Smb2Exception {
+      } catch (_) {
         // Not queued: the client closes it when it disconnects.
         if (_ops.remove(key) != null) server._reply(c, null);
       }
@@ -381,9 +389,10 @@ final class _Async {
   }
 
   /// Starts the calls that wait their turn while there is room. Runs in
-  /// the callbacks too: one that has to go sync goes to [_ready].
+  /// the callbacks too: one that has to go sync goes to [_ready], and the
+  /// ones behind it start once it is served.
   void _nextTurns() {
-    if (_turning) return;
+    if (_turning || _syncTurn) return;
     _turning = true;
     try {
       while (_turns.isNotEmpty &&
@@ -391,7 +400,15 @@ final class _Async {
           _broken == null) {
         final t = _turns.removeFirst();
         try {
-          if (!t.start()) _ready.add(() => _serveNow(t.call));
+          if (!t.start()) {
+            _syncTurn = true;
+            _ready.add(() {
+              _serveNow(t.call);
+              _syncTurn = false;
+              _nextTurns();
+            });
+            break;
+          }
         } on Smb2Exception catch (e) {
           t.close ? server._reply(t.call, null) : server._fail(t.call, e);
         } catch (e) {
@@ -445,38 +462,25 @@ final class _Async {
 
   /// Queues the open [c] of [path], as [Smb2Pipeline.open], and answers
   /// the id of the handle it keeps, [withSize] with the size of the file.
-  bool _open(
-    Call c,
-    String path, {
-    required bool withSize,
-    bool write = false,
-    bool truncate = false,
-    bool shareDelete = false,
-  }) {
+  bool _open(Call c, String path, {required bool withSize}) {
     final key = _track(c);
     try {
-      pipeline.open(
-        path,
-        (h, size, e) {
-          final mine = _ops.remove(key) != null;
-          if (h != null && (!mine || _broken != null)) {
-            // Answered already: nobody else will close the file.
-            _closeNative(h);
-            if (mine) server._fail(c, _broken!);
-          } else if (mine) {
-            if (h == null) {
-              server._fail(c, e!);
-            } else {
-              final id = server._keep(h);
-              server._reply(c, withSize ? (id, size) : id);
-            }
+      pipeline.open(path, (h, size, e) {
+        final mine = _ops.remove(key) != null;
+        if (h != null && (!mine || _broken != null)) {
+          // Answered already: nobody else will close the file.
+          _closeNative(h);
+          if (mine) server._fail(c, _broken!);
+        } else if (mine) {
+          if (h == null) {
+            server._fail(c, e!);
+          } else {
+            final id = server._keep(h);
+            server._reply(c, withSize ? (id, size) : id);
           }
-          _nextTurns();
-        },
-        write: write,
-        truncate: truncate,
-        shareDelete: shareDelete,
-      );
+        }
+        _nextTurns();
+      });
     } catch (_) {
       _ops.remove(key);
       rethrow;
@@ -914,6 +918,12 @@ final class _Async {
           server._fail(c, e);
         }
       }
+    }
+    // A read with nothing in flight gets no callback any more: free its
+    // buffer here (or, for a stream's start, its first chunk's), now that
+    // _io is empty and nothing is left to advance.
+    for (final r in _reads.values.toList()) {
+      if (r.inFlight == 0) _finish(r);
     }
   }
 }
