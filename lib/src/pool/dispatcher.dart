@@ -326,6 +326,13 @@ abstract class _PoolCore {
   /// Runs [request] on [handle]'s worker, reopening the file first when the
   /// worker was replaced, and reconnecting, reopening and repeating once
   /// after a network failure.
+  ///
+  /// With nothing to wait for, the request is sent before the caller's
+  /// next statement. A call that has to wait first takes its [buffer] at
+  /// once, so a write sends the bytes it was given; and one that waits for
+  /// the check of its worker's line ([_checkBeforeUse]) is still sent
+  /// before a [Smb2Pool.closeHandle] that comes meanwhile, which waits for
+  /// it, as it would be without the check.
   Future<T> _onHandle<T>(
     Smb2PoolHandle handle,
     Request<T> Function(int id) request, {
@@ -337,28 +344,49 @@ abstract class _PoolCore {
     _ensureHandleOpen(handle);
     cancelToken?.throwIfCancelled(path: path);
     final check = _checkBeforeUse(handle.slot, cancelToken, path);
-    if (check != null) {
-      await check;
-      _ensureOpen(path);
-      _ensureHandleOpen(handle);
-      if (handle.slot.lostOnProbe case final why?) throw why;
+    // Held until the request takes it; released if it is never sent.
+    NativeChunk? chunk;
+    if (check != null || handle.slot.reconnecting != null || handle.isStale) {
+      chunk = buffer?.call();
     }
-    final reconnecting = handle.slot.reconnecting;
-    if (reconnecting != null) {
-      await _orCancel(reconnecting, cancelToken, path);
-      _ensureOpen(path);
-      _ensureHandleOpen(handle);
-    }
-    if (handle.isStale) await _reopen(handle, cancelToken);
-    final worker = handle.slot.worker;
-    _ensureCurrent(handle);
+    // A close that comes while the call waits for the check is sent after
+    // it. Not while it waits for a reconnect: the file goes with the old
+    // worker, and the call would fail all the same once the handle closed.
+    final sent = check == null ? null : handle.started();
+    final Worker worker;
+    final Future<T> first;
     try {
-      return await worker.call(
+      if (check != null) {
+        await check;
+        _ensureOpen(path);
+        if (handle.slot.lostOnProbe case final why?) throw why;
+      }
+      final reconnecting = handle.slot.reconnecting;
+      if (reconnecting != null) {
+        await _orCancel(reconnecting, cancelToken, path);
+        _ensureOpen(path);
+        if (sent == null) _ensureHandleOpen(handle);
+      }
+      // A handle closed meanwhile is not opened again: [_reopen] fails.
+      if (handle.isStale) await _reopen(handle, cancelToken);
+      worker = handle.slot.worker;
+      _ensureCurrent(handle, startedBeforeClose: sent != null);
+      final taken = chunk;
+      chunk = null;
+      first = worker.call(
         request(handle.id),
-        chunk: buffer?.call(),
+        chunk: taken ?? buffer?.call(),
         cancelToken: cancelToken,
         path: path,
       );
+    } catch (_) {
+      chunk?.release();
+      rethrow;
+    } finally {
+      sent?.call();
+    }
+    try {
+      return await first;
     } on Smb2Exception catch (e) {
       if (!e.isNetworkFailure || _closed || handle.isClosed) rethrow;
       await _orCancel(_reconnect(handle.slot, worker), cancelToken, path);
@@ -401,9 +429,14 @@ abstract class _PoolCore {
   }
 
   /// Fails when [handle] was closed, or could not be opened again, while
-  /// the call waited for its reopen: its id would name another file.
-  void _ensureCurrent(Smb2PoolHandle handle) {
-    _ensureHandleOpen(handle);
+  /// the call waited for its reopen: its id would name another file. A
+  /// call [startedBeforeClose] goes on although the handle is closed now:
+  /// the close waits for it.
+  void _ensureCurrent(
+    Smb2PoolHandle handle, {
+    bool startedBeforeClose = false,
+  }) {
+    if (!startedBeforeClose) _ensureHandleOpen(handle);
     if (handle.isStale) {
       throw Smb2Exception(
         'The handle could not be opened again after a reconnect',

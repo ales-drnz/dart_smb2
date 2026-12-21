@@ -268,6 +268,67 @@ void main() {
       }
     });
 
+    group('a handle call that waits for the check', () {
+      late Smb2Pool pool;
+      late Smb2PoolHandle handle;
+      late String file;
+      setUp(() async {
+        // Only the check before the call: the periodic one never runs.
+        Smb2Pool.debugIdleTimer = false;
+        addTearDown(() => Smb2Pool.debugIdleTimer = true);
+        pool = await Smb2Pool.connect(
+          host: proxy.host,
+          share: server.share,
+          user: server.user,
+          password: server.password,
+          workers: 1,
+          idleCheck: const Duration(seconds: 1),
+          pipelined: pipelinedRun,
+        );
+        file = scratch.path('checked_${Random().nextInt(1 << 30)}.bin');
+        handle = await pool.openFileWrite(file, truncate: true);
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+      });
+      tearDown(() => pool.disconnect());
+
+      test('sends the bytes it was given, not those changed after', () async {
+        final probes = Smb2Pool.debugProbes;
+        final data = Uint8List(64)..fillRange(0, 64, 1);
+        final write = handle.write(data);
+        // The write waits for an echo: the caller reuses its buffer.
+        expect(Smb2Pool.debugProbes, probes + 1);
+        data.fillRange(0, 64, 2);
+        await write;
+        await handle.close();
+        expect(await pool.readFile(file), Uint8List(64)..fillRange(0, 64, 1));
+      });
+
+      test('is sent before a close that follows it at once', () async {
+        final probes = Smb2Pool.debugProbes;
+        final data = Uint8List.fromList(List.generate(64, (i) => i));
+        var written = false;
+        final write = handle.write(data).then((_) => written = true);
+        expect(Smb2Pool.debugProbes, probes + 1);
+        final close = handle.close();
+        // A call after the close still fails at once.
+        await expectLater(
+          handle.write(data),
+          throwsA(
+            isA<Smb2Exception>().having(
+              (e) => e.type,
+              'type',
+              Smb2ErrorType.state,
+            ),
+          ),
+        );
+        await close;
+        // The close completes after the write it waited for.
+        expect(written, isTrue);
+        await write;
+        expect(await pool.readFile(file), data);
+      });
+    });
+
     test('a line that drops has the idle others checked', () async {
       final pool = await Smb2Pool.connect(
         host: proxy.host,

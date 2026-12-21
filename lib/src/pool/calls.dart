@@ -387,13 +387,14 @@ mixin _PoolCalls on _PoolCore {
   /// nothing, and a close that fails is not reported: the server drops the
   /// handle with the connection anyway.
   Future<void> closeHandle(Smb2PoolHandle handle) async {
-    final target = handle.markClosed();
-    if (target == null) return;
-    final (worker, id) = target;
-    final done = worker
-        .call(CloseHandle(id))
-        // The worker is gone or reconnecting; its handles went with it.
-        .catchError((Object _) {}, test: (e) => e is Smb2Exception);
+    final started = handle.markClosed();
+    if (started == null) return;
+    // The calls started before, still waiting to be sent (the check of the
+    // worker's line), go first: none is, usually, and the close is sent
+    // now, after the calls the caller made before it.
+    final done = started.isEmpty
+        ? _sendClose(handle)
+        : Future.wait(started).then((_) => _sendClose(handle));
     final key = _pathKey(handle.path);
     final before = _pendingCloses[key];
     final pending = before == null
@@ -408,6 +409,17 @@ mixin _PoolCalls on _PoolCore {
       }),
     );
     await done;
+  }
+
+  /// Sends the close of [handle]'s file, if its worker still has it.
+  Future<void> _sendClose(Smb2PoolHandle handle) {
+    final target = handle.closeTarget;
+    if (target == null) return Future.value();
+    final (worker, id) = target;
+    return worker
+        .call(CloseHandle(id))
+        // The worker is gone or reconnecting; its handles went with it.
+        .catchError((Object _) {}, test: (e) => e is Smb2Exception);
   }
 
   /// Closes [handle] without waiting: for a call that failed or was

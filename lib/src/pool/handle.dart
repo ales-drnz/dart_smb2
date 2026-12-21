@@ -101,6 +101,10 @@ final class Smb2PoolHandle {
   bool _closed = false;
   Future<void>? _reopening;
 
+  /// The calls started before a close and not sent yet (see
+  /// [Smb2PoolHandleInternal.started]).
+  final Set<Completer<void>> _started = {};
+
   Smb2PoolHandle._(
     this._pool,
     this._slot,
@@ -189,13 +193,31 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
   /// Whether the slot's worker was replaced since the file was opened.
   bool get isStale => _generation != _slot.generation;
 
-  /// Marks the handle closed and returns the worker and id to close it
-  /// on, or null when it was closed already.
-  (Worker, int)? markClosed() {
+  /// Marks the handle closed and returns the calls started before, which
+  /// the close waits for to be sent (see [started]); null when it was
+  /// closed already.
+  List<Future<void>>? markClosed() {
     if (_closed) return null;
     _closed = true;
     Smb2PoolHandle._finalizer.detach(this);
-    return isStale ? null : (_slot.worker, _id);
+    return [for (final c in _started) c.future];
+  }
+
+  /// The worker and id to close the file on, once the calls started
+  /// before the close are sent; null when the worker was replaced, and the
+  /// file went with it.
+  (Worker, int)? get closeTarget => isStale ? null : (_slot.worker, _id);
+
+  /// Registers a call that has to wait before it is sent (the check of
+  /// its worker's line): a close that comes meanwhile is sent after it, as
+  /// it would be had the call not waited. Call the function returned once
+  /// the call is sent or has given up; calling it again does nothing.
+  void Function() started() {
+    final call = Completer<void>();
+    _started.add(call);
+    return () {
+      if (_started.remove(call)) call.complete();
+    };
   }
 
   /// Opens the file again on the slot's current worker, once for any
