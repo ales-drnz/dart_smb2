@@ -77,9 +77,10 @@ final class Smb2Pool extends _PoolCore
   /// call. One that fails reconnects the worker, so a call after a long
   /// pause (an app back from the background, a NAS that restarted) waits
   /// for the echo rather than for its own [timeout] on a dead line. Off by
-  /// default ([Duration.zero]): an idle pool sends nothing. Whatever it is,
-  /// when one line drops the other idle workers are checked at once, and a
-  /// call on one of them waits for its check.
+  /// default ([Duration.zero]): an idle pool sends no request, only the
+  /// system's TCP keepalive, a small packet a minute on each connection.
+  /// Whatever it is, when one line drops the other idle workers are checked
+  /// at once, and a call on one of them waits for its check.
   ///
   /// After a network failure the pool reconnects the worker and repeats
   /// the call once, when repeating cannot change the outcome: reads,
