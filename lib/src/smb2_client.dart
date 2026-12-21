@@ -812,6 +812,10 @@ final class Smb2Client implements Finalizable {
     _watchers[watcher._id] = watcher;
     try {
       _arm(watcher);
+      // The server keeps the changes from when it has the request, which
+      // may still be on its way: it has it once it answers an echo sent
+      // after it.
+      _check(smb2_echo(_ctx), 'Watch failed', path: path);
     } catch (_) {
       _watchers.remove(watcher._id);
       smb2_close(_ctx, fh);

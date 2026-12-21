@@ -1564,7 +1564,11 @@ void main() {
         } finally {
           writer.cancel();
         }
-        proxy.drop();
+        // The other connection is faster than the new one of the watch: the
+        // overflow must not come before the server has its request.
+        proxy
+          ..requestDelay = const Duration(milliseconds: 200)
+          ..drop();
         final got = await collect(
           events,
           (got) => got.any((e) => e.action == Smb2ChangeAction.overflow),

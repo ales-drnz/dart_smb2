@@ -231,6 +231,9 @@ final class TcpProxy {
   /// [holdReplies].
   bool holdNewReplies = false;
 
+  /// How late the requests of the next connections reach the server.
+  Duration requestDelay = Duration.zero;
+
   TcpProxy._(this._server);
 
   /// A proxy on a free port of the loopback.
@@ -265,7 +268,7 @@ final class TcpProxy {
           client.destroy();
           return;
         }
-        final link = _Link(client, upstream);
+        final link = _Link(client, upstream, requestDelay);
         if (holdNewReplies) link._down.pause();
         _links.add(link);
     }
@@ -330,14 +333,18 @@ final class _Link {
   /// Bytes passed from the client to the server.
   int sent = 0;
 
-  _Link(this.client, this.upstream) {
+  _Link(this.client, this.upstream, Duration delay) {
     // A cut connection fails its pending writes: nobody waits for them.
     client.done.ignore();
     upstream.done.ignore();
     _up = client.listen(
       (data) {
         sent += data.length;
-        _send(upstream, data);
+        if (delay == Duration.zero) {
+          _send(upstream, data);
+        } else {
+          Timer(delay, () => _send(upstream, data));
+        }
       },
       onDone: close,
       onError: (Object _) => close(),
