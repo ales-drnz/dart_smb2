@@ -7,7 +7,7 @@ Every call on a connected pool takes an `Smb2CancelToken`, except `closeHandle` 
 | The call | Waiting for its worker | On a sync worker | On a pipelined worker |
 | :--- | :--- | :--- | :--- |
 | A read, listing, stat or open for reading | never sent | interrupted, the connection stays up | what is in flight finishes, its result dropped; a read's sub-reads not yet sent, and a call still waiting its turn on the worker, are not sent |
-| `writeFile`, `writeFileRange`, a write to a handle | never sent | interrupted: part of the data may be written | finishes on the server, its result dropped |
+| `writeFile`, `writeFileRange`, a write to a handle | never sent | interrupted: part of the data may be written | a write to a handle: what is in flight finishes and the rest is not sent, so part of the data may be written; the others finish on the server, their result dropped |
 | `mkdir`, `rmdir`, `rename`, `deleteFile` | never sent | runs to its end | runs to its end |
 
 A file a cancelled call opened is closed. `uploadFile` writes to a temporary file and renames it into place only when complete, so a cancelled upload leaves the destination as it was.

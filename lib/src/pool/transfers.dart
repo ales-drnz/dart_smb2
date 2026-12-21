@@ -11,7 +11,7 @@ part of 'pool.dart';
 const int _readAhead = 2;
 
 /// The writes [_Sequential] keeps sent on a handle when the pool has other
-/// workers: the next one waits on the worker while the server takes the
+/// workers, or is pipelined: the next one waits on the worker while the server takes the
 /// one before, so the worker does not wait for this isolate between two.
 const int _writeAhead = 2;
 
@@ -352,7 +352,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     final writer = _Sequential(
       this,
       handle,
-      ahead: workerCount > 1 ? _writeAhead : 1,
+      ahead: workerCount > 1 || _params.pipelined ? _writeAhead : 1,
       total: length ?? -1,
       onProgress: onProgress,
       cancelToken: cancelToken,
@@ -719,7 +719,7 @@ final class _Sequential {
     final write = _pool
         ._onHandle<void>(
           _handle,
-          (id) => WriteHandle(id, length, at),
+          (id) => WriteHandle(id, length, at, ordered: false),
           // A hold for each attempt: the worker only reads it, so a repeat
           // may share it with one a dead worker has not let go of.
           buffer: () => chunk..hold(),

@@ -121,25 +121,31 @@ final class Smb2Pool extends _PoolCore
   /// every worker serve every call.
   ///
   /// With [pipelined] (experimental) each worker keeps several requests in
-  /// flight on its connection: the reads of [readFromHandle], [streamFile]
-  /// and [downloadToFile], split into requests of 64 to 512 KiB, with as
-  /// many bytes on the way as the link needs to stay busy, as each worker
-  /// measures it (1 MiB on most links, 200 ms of a slower one, and up to
-  /// 16 MiB on a fast one with a long round trip), and [stat], [exists],
-  /// [fileSize], [statvfs], [echo], [listDirectory], the opens for reading,
-  /// the closes, and [readFile] and [readFileRange] of what one request carries, which
-  /// go out at once instead of waiting for a whole chunk or for each
-  /// other: a stat waits behind those bytes only, 32 of these calls at most
-  /// are in flight, and the next ones wait their turn. Calls on one handle
-  /// keep their order: a close, a flush or a truncation waits for the reads
-  /// of the handle sent before it. The changes to paths ([mkdir],
-  /// [rename], [deleteFile], ...), the opens for writing, the writes and the
-  /// other calls are still
-  /// served in turn, and serve the ones in flight while they wait; calls
-  /// you do not await may then end in another order than you made them,
-  /// as across workers. A stream keeps its next chunk queued, and a tree
-  /// walk ([streamDirectory]) lists four directories ahead, even on a pool
-  /// of one worker.
+  /// flight on its connection, so that none waits for a whole chunk of a
+  /// transfer or for each other:
+  ///
+  /// - the reads and writes through a handle, with the streams, downloads
+  ///   and uploads made of them, in requests of 64 to 512 KiB, with as many
+  ///   bytes on the way as the link needs to stay busy, as each worker
+  ///   measures it (1 MiB on most links, 200 ms of a slower one, up to
+  ///   16 MiB on a fast one with a long round trip): a [stat] waits behind
+  ///   those bytes only;
+  /// - [stat], [exists], [fileSize], [statvfs], [echo], [listDirectory], the
+  ///   opens for reading, the closes, and [readFile] and [readFileRange] of
+  ///   what one request carries: 32 at most, and the next ones wait their
+  ///   turn.
+  ///
+  /// The changes to paths ([mkdir], [rename], [deleteFile], [writeFile],
+  /// ...), the opens for writing and the other calls are served in turn, and
+  /// serve the ones in flight while they wait. A stream or an upload keeps
+  /// its next chunk queued, and a tree walk ([streamDirectory]) lists four
+  /// directories ahead, even on a pool of one worker.
+  ///
+  /// Calls on one handle keep their order: a close, a flush or a truncation
+  /// waits for the reads and writes sent before it, and a write for those of
+  /// the same range. A call on a path waits for the [writeToHandle]s sent to
+  /// it. Other calls you do not await may end in another order than you made
+  /// them, as across workers.
   ///
   /// [cancelToken] ends the connect at once with a
   /// [Smb2ErrorType.cancelled] error: the workers' isolates are dropped,

@@ -84,7 +84,7 @@ mixin _PoolCalls on _PoolCore {
     Rename(oldPath, newPath, overwrite: overwrite),
     path: oldPath,
     done: () async {
-      if (_pathKey(oldPath) == _pathKey(newPath)) return null;
+      if (pathKey(oldPath) == pathKey(newPath)) return null;
       final oldThere = await exists(oldPath, cancelToken: cancelToken);
       final newThere = await exists(newPath, cancelToken: cancelToken);
       if (!oldThere && newThere) return true;
@@ -404,7 +404,7 @@ mixin _PoolCalls on _PoolCore {
     final done = started.isEmpty
         ? _sendClose(handle)
         : Future.wait(started).then((_) => _sendClose(handle));
-    final key = _pathKey(handle.path);
+    final key = pathKey(handle.path);
     final before = _pendingCloses[key];
     final pending = before == null
         ? done

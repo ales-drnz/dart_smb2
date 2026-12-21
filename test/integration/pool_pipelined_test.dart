@@ -466,6 +466,127 @@ void main() {
       await pool.closeHandle(h);
     }, testOn: 'linux');
 
+    test('a write is split and kept in flight', () async {
+      final path = scratch.path('split_write');
+      final h = await pool.openFileWrite(path, truncate: true);
+      proxy.holdReplies();
+      final write = pool.writeToHandle(h, bigData);
+      await eventually(() async => await inFlight() >= 2);
+      // A stat goes out beside it.
+      final before = await inFlight();
+      final stat = pool.stat(smallFile);
+      await eventually(() async => await inFlight() > before);
+      proxy.releaseReplies();
+      await write;
+      expect((await stat).size, smallData.length);
+      await pool.closeHandle(h);
+      expect(sameBytes(await pool.readFile(path), bigData), isTrue);
+    });
+
+    test('short writes are sent again for the rest', () async {
+      final path = scratch.path('short_write');
+      final h = await pool.openFileWrite(path, truncate: true);
+      await w.shortSubReadsNext(9);
+      await pool.writeToHandle(h, bigData);
+      await pool.closeHandle(h);
+      expect(sameBytes(await pool.readFile(path), bigData), isTrue);
+    });
+
+    test('calls after a write not awaited see it done', () async {
+      final path = scratch.path('Ordered');
+      final moved = scratch.path('ordered_moved');
+      final h = await pool.openFileWrite(path, truncate: true);
+      proxy.holdReplies();
+      final write = pool.writeToHandle(h, bigData);
+      await eventually(() async => await inFlight() >= 1);
+      // The path is the same for the server, whatever its case.
+      final stat = pool.stat(path.toLowerCase());
+      final listing = pool.listDirectory(scratch.dir);
+      final whole = pool.readFile(path);
+      final times = pool.setFileTimes(path, modified: DateTime.utc(2001));
+      final after = pool.stat(path);
+      final other = pool.stat(smallFile);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      proxy.releaseReplies();
+      expect((await stat).size, big);
+      expect((await listing).firstWhere((e) => e.name == 'Ordered').size, big);
+      expect(sameBytes(await whole, bigData), isTrue);
+      await write;
+      await times;
+      expect((await after).size, big);
+      expect((await other).size, smallData.length);
+      await pool.closeHandle(h);
+      await pool.rename(path, moved);
+      expect(await pool.fileSize(moved), big);
+    });
+
+    test('writes, a truncation and a close of a handle keep order', () async {
+      final path = scratch.path('handle_order');
+      final h = await pool.openFileWrite(path, truncate: true);
+      proxy.holdReplies();
+      final calls = [
+        pool.writeToHandle(h, bigData),
+        // Over the first one, which it must not come before.
+        pool.writeToHandle(h, pattern(2000000, 9), offset: 11000000),
+        pool.ftruncateHandle(h, 12000000),
+        pool.writeToHandle(h, pattern(100, 5), offset: 12000000),
+        pool.fsyncHandle(h),
+        pool.closeHandle(h),
+      ];
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      proxy.releaseReplies();
+      await Future.wait(calls);
+      final expected = BytesBuilder()
+        ..add(bigData.sublist(0, 11000000))
+        ..add(pattern(2000000, 9).sublist(0, 1000000))
+        ..add(pattern(100, 5));
+      expect(
+        sameBytes(await pool.readFile(path), expected.takeBytes()),
+        isTrue,
+      );
+      expect(await w.handleCount(), 0);
+    });
+
+    test('a cancelled write keeps its buffer until it is back', () async {
+      final h = await pool.openFileWrite(
+        scratch.path('cancelled_write'),
+        truncate: true,
+      );
+      final token = Smb2CancelToken();
+      proxy.holdReplies();
+      final write = pool.writeToHandle(h, bigData, cancelToken: token);
+      await eventually(() async => await inFlight() >= 1);
+      token.cancel();
+      await expectLater(write, throwsType(Smb2ErrorType.cancelled));
+      // libsmb2 may still send from it.
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(w.debugHeldBuffers, 1);
+      proxy.releaseReplies();
+      await eventually(() => w.debugHeldBuffers == 0);
+      // The connection goes on.
+      await pool.writeToHandle(h, smallData);
+      await pool.closeHandle(h);
+      expect(proxy.forwarded, 1);
+    });
+
+    test('an upload whose line drops ends with the whole file', () async {
+      final path = scratch.path('dropped_upload');
+      var chunks = 0;
+      await pool.streamWrite(
+        path,
+        Stream.fromIterable([
+          for (var i = 0; i < big; i += 1 << 20)
+            bigData.sublist(i, i + (1 << 20) > big ? big : i + (1 << 20)),
+        ]).map((c) {
+          if (++chunks == 4 || chunks == 9) proxy.drop();
+          return c;
+        }),
+      );
+      expect(proxy.forwarded, greaterThan(1));
+      expect(sameBytes(await pool.readFile(path), bigData), isTrue);
+      await eventually(() => poolWorkers(pool).single.debugHeldBuffers == 0);
+    });
+
     test('a walk lists ahead on one pipelined worker', () async {
       final events = StreamIterator(
         pool.streamDirectory(tree, recursive: true),

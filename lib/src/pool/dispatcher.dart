@@ -250,7 +250,7 @@ abstract class _PoolCore {
       // the server refuses one while a file below is open.
       final closes = [
         for (final p in mutation.conflicts)
-          ..._closesOf(_pathKey(p), below: mutation.coversTree),
+          ..._closesOf(pathKey(p), below: mutation.coversTree),
       ];
       if (closes.isNotEmpty) {
         await _orCancel(Future.wait(closes), cancelToken, path);

@@ -71,21 +71,22 @@ void workerMain(Init init) {
   server.cancelFd = init.cancelFd;
   if (init.wakeFd case final wakeFd?) {
     final pipeline = Smb2Pipeline.of(client);
-    final maxRead = pipeline.maxReadSize;
-    final window = switch (init.readWindow) {
-      final fixed? => ReadWindow.fixed(
-        fixed,
-        init.subRead,
-        maxReadSize: maxRead,
-      ),
+    ReadWindow window(int max) => switch (init.readWindow) {
+      final fixed? => ReadWindow.fixed(fixed, init.subRead, maxReadSize: max),
       null => ReadWindow(
         timeout: init.params.timeout,
         maxSubRead: init.subRead,
-        maxReadSize: maxRead,
+        maxReadSize: max,
       ),
     };
-    final async = server.async = _Async(server, pipeline, wakeFd, window);
-    if (window.adaptive) async.seed();
+    final async = server.async = _Async(
+      server,
+      pipeline,
+      wakeFd,
+      read: window(pipeline.maxReadSize),
+      write: window(pipeline.maxWriteSize),
+    );
+    if (async.reads.window.adaptive) async.seed();
   }
   replies.send(Ready(commands.sendPort));
   commands.listen((Object? message) => server.handle(message! as Call));

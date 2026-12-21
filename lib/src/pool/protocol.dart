@@ -464,8 +464,13 @@ final class WriteHandle extends Request<void> implements Write {
   /// Where the range starts.
   final int offset;
 
+  /// Whether the calls sent after it on the path of its file see it done,
+  /// on a pipelined worker too. Not for the pool's own transfers, whose
+  /// caller hears of the file only once they are over.
+  final bool ordered;
+
   /// Writes [length] bytes to handle [id] at [offset].
-  const WriteHandle(this.id, this.length, this.offset);
+  const WriteHandle(this.id, this.length, this.offset, {this.ordered = true});
 }
 
 /// Flushes an open file to the server's disk.
@@ -887,3 +892,16 @@ final class NativeBytes {
   /// [length] bytes at [address].
   const NativeBytes(this.address, this.length);
 }
+
+/// [path] as the server compares it: leading slashes dropped, backslashes
+/// as slashes, case folded.
+String pathKey(String path) => path
+    .replaceAll(r'\', '/')
+    .replaceAll(_slashes, '/')
+    .replaceFirst(_edgeSlashes, '')
+    .replaceFirst(_edgeSlashes, '')
+    .toLowerCase();
+
+final _slashes = RegExp('/{2,}');
+
+final _edgeSlashes = RegExp(r'^/|/$');

@@ -23,11 +23,13 @@ part of 'worker_main.dart';
 /// (the server's MaxReadSize caps it), which go out in the order the reads
 /// came, with no more than [ReadWindow.window] bytes in flight on the
 /// connection: the replies a stat's waits behind. Both follow the link as
-/// [window] measures it, from the sub-reads and the small requests that
+/// the window measures it, from the sub-reads and the small requests that
 /// come back. libsmb2 may answer a sub-read short, sizing it to
 /// the credits it holds; the rest is asked again, and a sub-read that comes
 /// back empty marks the end of the file. The read answers with the bytes
-/// up to it, in one buffer, as a sync read would.
+/// up to it, in one buffer, as a sync read would. A [WriteHandle] is split
+/// into sub-writes the same way, within a window of its own, and answers
+/// once the server has taken every byte.
 ///
 /// The other requests go out at once, [pipelineMaxOps] at most; the next
 /// ones wait their turn, in order. A whole-file read that one request
@@ -37,9 +39,10 @@ part of 'worker_main.dart';
 /// make a sync call.
 ///
 /// The calls on a handle keep their order where it matters ([_HandleIo]):
-/// a [CloseHandle], [FsyncHandle], [FtruncateHandle] or [WriteHandle] runs
-/// once the reads sent before it are back, as a reply writes to the
-/// handle, and the reads after it wait for it. I/O that comes after a
+/// a [CloseHandle], [FsyncHandle] or [FtruncateHandle] runs once the reads
+/// and writes sent before it are back, as a reply writes to the handle, and
+/// those after it wait for it; a write waits for one of the same range. A
+/// call on a path waits for the writes sent to it ([_behindWrites]). I/O that comes after a
 /// close fails as on a sync worker: the handle is closed. [AbortCall]
 /// stops what was not sent of a call whose caller gave up.
 ///
@@ -51,13 +54,13 @@ final class _Async {
   final _Server server;
   final Smb2Pipeline pipeline;
   final int wakeFd;
-  final ReadWindow window;
 
-  /// Reads with bytes still to send, oldest first.
-  final Queue<_Read> _toSend = Queue();
+  /// The reads, and the writes: each direction of the link has its window.
+  final _Lane reads;
+  final _Lane writes;
 
-  /// Reads not finished yet, by call id.
-  final Map<int, _Read> _reads = {};
+  /// Reads and writes not finished yet, by call id.
+  final Map<int, _Transfer> _transfers = {};
 
   /// The requests other than reads in flight, by a key of their own: a
   /// close posted without a reply has the call id 0.
@@ -81,20 +84,22 @@ final class _Async {
   /// by [settle] after each message, and by the event loop.
   final Queue<void Function()> _ready = Queue();
 
-  /// Bytes of sub-reads in flight.
-  int _inFlight = 0;
-
   /// Whether an echo that measures the round trip is in flight.
   bool _seeding = false;
   bool _scheduled = false;
-  bool _refilling = false;
-  bool _again = false;
 
   /// The failure of the connection, once the event loop has seen it: the
   /// requests in flight have failed with it, and new async ones do.
   Smb2Exception? _broken;
 
-  _Async(this.server, this.pipeline, this.wakeFd, this.window);
+  _Async(
+    this.server,
+    this.pipeline,
+    this.wakeFd, {
+    required ReadWindow read,
+    required ReadWindow write,
+  }) : reads = _Lane(read, write: false),
+       writes = _Lane(write, write: true);
 
   /// Takes [c] when it is served async, or held to keep its order on its
   /// handle, and returns whether it did; the others are served sync, at
@@ -183,20 +188,10 @@ final class _Async {
         return true;
       // What changes a path is served sync, an open for writing too, which
       // creates the file or empties it. It keeps its order with the calls
-      // sent before it that still wait their turn, as on a sync worker.
-      case OpenWrite() ||
-              WriteFile() ||
-              WriteRange() ||
-              OpenCopy() ||
-              Mkdir() ||
-              Rmdir() ||
-              DeleteFile() ||
-              Rename() ||
-              Link() ||
-              Symlink() ||
-              Truncate() ||
-              SetFileTimes()
-          when c.id != 0 && _turns.isNotEmpty:
+      // sent before it that still wait their turn, and with the writes
+      // before it to the same path, as on a sync worker.
+      case Mutation() || Mkdir() || Symlink()
+          when c.id != 0 && (_turns.isNotEmpty || _behindWrites(c)):
         return _admit(c, () => false);
       default:
         return false;
@@ -240,76 +235,94 @@ final class _Async {
   // ─── Handles ─────────────────────────────────────────────────────────────
 
   /// Serves [c], a call on handle [id], or holds it behind what came
-  /// before it on the handle and is not done: a read waits only for a
-  /// barrier before it (reads go together), a barrier for everything.
-  /// Returns false for a call that runs sync at once: a flush, a
-  /// truncation or a write with nothing before it.
+  /// before it on the handle and is not done ([_HandleIo.holds]). Returns
+  /// false for a call that runs sync at once: a flush or a truncation with
+  /// nothing before it.
   bool _onHandle(Call c, int id) {
-    final read = _isRead(c.request);
     final io = _io[id];
-    if (io != null && (io.waiting.isNotEmpty || (!read && io.busy > 0))) {
+    if (io != null && (io.waiting.isNotEmpty || io.holds(c))) {
       if (_broken case final e?) throw e;
       io.waiting.add(c);
       return true;
     }
-    if (!read) return false;
-    _read(c);
+    if (!_isTransfer(c)) return false;
+    _transfer(c);
     return true;
   }
 
-  static bool _isRead(Request<Object?> r) =>
-      r is ReadHandle || r is ReadHandleInto;
+  /// Whether [c] is a read or a write the lanes carry; one of nothing, or
+  /// of a range that is not one, goes sync, which answers or refuses it.
+  static bool _isTransfer(Call c) => switch (c.request) {
+    ReadHandle(:final offset, :final length) =>
+      c.id != 0 && offset >= 0 && length > 0,
+    ReadHandleInto(:final offset, :final length) ||
+    WriteHandle(
+      :final offset,
+      :final length,
+    ) => c.id != 0 && offset >= 0 && length > 0 && c.buffer != null,
+    _ => false,
+  };
 
-  /// Starts the read [c].
-  void _read(Call c) {
+  /// Starts the read or the write [c].
+  void _transfer(Call c) {
     switch (c.request) {
       case ReadHandle(:final id, :final offset, :final length):
         _startRead(c, id, offset, length);
       case ReadHandleInto(:final id, :final offset, :final length):
         _startRead(c, id, offset, length, into: c.buffer);
+      case WriteHandle(:final id, :final offset, :final length):
+        final h = server._handle(id, 'Write');
+        if (_broken case final e?) throw e;
+        final buf = Pointer<Uint8>.fromAddress(c.buffer!);
+        _launch(
+          _Transfer(c, id, h, offset, length, buf, owned: false, write: true),
+        );
       default:
         throw _misrouted(c.request);
     }
   }
 
   /// Starts what waits on handle [id] once what came before it is done:
-  /// the reads up to the next barrier (a close, a flush, a truncation or a
-  /// write), then the barrier once nothing is in flight on the handle, then
-  /// what follows it once it has run. May run in a callback: a barrier that
+  /// the reads and writes that nothing in flight holds, then a barrier (a
+  /// close, a flush or a truncation) once nothing is in flight on the
+  /// handle, then what follows it once it has run. May run in a callback: a barrier that
   /// is a sync call goes to [_ready].
   void _advance(int id) {
     final io = _io[id];
     if (io == null) return;
     while (io.waiting.isNotEmpty) {
       final c = io.waiting.first;
-      if (_isRead(c.request)) {
-        io.waiting.removeFirst();
-        _guard(c, () => _read(c));
+      if (io.holds(c)) return;
+      io.waiting.removeFirst();
+      if (_isTransfer(c)) {
+        _guard(c, () => _transfer(c));
         continue;
       }
-      if (io.busy > 0) return;
-      io.waiting.removeFirst();
       if (c.request is CloseHandle) {
         _sendClose(c, id);
         continue;
       }
-      io.busy++;
+      io.barrier = true;
       _ready.add(() {
         _serveNow(c);
-        io.busy--;
+        io.barrier = false;
         _advance(id);
+        _nextTurns();
       });
       return;
     }
-    if (io.busy == 0 && !io.closing) _io.remove(id);
+    if (io.idle && !io.closing) _io.remove(id);
   }
 
-  /// One read of handle [id] is back.
-  void _ioDone(int id) {
-    final io = _io[id];
-    if (io == null) return;
-    io.busy--;
-    _advance(id);
+  /// The read or the write [r] is done: what waited on its handle may
+  /// start, and after a write what waited for it to land.
+  void _ioDone(_Transfer r) {
+    final io = _io[r.handleId];
+    if (io != null) {
+      io.running.remove(r);
+      _advance(r.handleId);
+    }
+    if (r.write) _nextTurns();
   }
 
   /// A [CloseHandle] of handle [id]: sent once the I/O sent before it is
@@ -376,16 +389,59 @@ final class _Async {
   // ─── Requests other than reads ───────────────────────────────────────────
 
   /// Starts [c] with [start] while fewer than [pipelineMaxOps] requests
-  /// other than reads are in flight and none waits before it; else [c]
-  /// waits its turn. Returns false when [start] does, having sent nothing:
+  /// other than reads and writes are in flight, none waits before it and
+  /// the writes to its path have landed ([_behindWrites]); else [c] waits
+  /// its turn. Returns false when [start] does, having sent nothing:
   /// the call goes sync.
   bool _admit(Call c, bool Function() start, {bool close = false}) {
     if (_broken case final e?) throw e;
-    if (_turns.isNotEmpty || _ops.length >= pipelineMaxOps) {
+    if (_turns.isNotEmpty ||
+        _ops.length >= pipelineMaxOps ||
+        _behindWrites(c)) {
       _turns.add(_Turn(c, start, close: close));
       return true;
     }
     return start();
+  }
+
+  /// Whether a write sent before [c], through a handle, to the path [c] is
+  /// about has not landed yet: a stat, a listing or a rename that follows a
+  /// write its caller did not await sees it done, as on a sync worker. The
+  /// pool's own transfers, which nothing can follow before they end, hold
+  /// nobody ([WriteHandle.ordered]).
+  bool _behindWrites(Call c) {
+    if (_io.isEmpty) return false;
+    final (paths, below) = switch (c.request) {
+      final Mutation m => (m.conflicts, m.coversTree),
+      Stat(:final path) ||
+      Open(:final path) ||
+      OpenWithSize(:final path) ||
+      OpenRead(:final path) ||
+      ReadFile(:final path) ||
+      ReadRange(:final path) => ([path], false),
+      ListDirectory(:final path) ||
+      ListDirectoryIds(:final path) => ([path], true),
+      _ => (const <String>[], false),
+    };
+    if (paths.isEmpty) return false;
+    final keys = [for (final p in paths) pathKey(p)];
+    bool before(Call w) => switch (w.request) {
+      WriteHandle(:final ordered) => ordered && w.id < c.id,
+      _ => false,
+    };
+    for (final MapEntry(key: id, value: io) in _io.entries) {
+      if (!io.running.any((r) => before(r.call)) && !io.waiting.any(before)) {
+        continue;
+      }
+      final written = pathKey(server.handles[id]?.path ?? '');
+      for (final key in keys) {
+        if (written == key ||
+            below && (key.isEmpty || written.startsWith('$key/'))) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /// Starts the calls that wait their turn while there is room. Runs in
@@ -397,7 +453,8 @@ final class _Async {
     try {
       while (_turns.isNotEmpty &&
           _ops.length < pipelineMaxOps &&
-          _broken == null) {
+          _broken == null &&
+          !_behindWrites(_turns.first.call)) {
         final t = _turns.removeFirst();
         try {
           if (!t.start()) {
@@ -433,8 +490,18 @@ final class _Async {
   /// Whether a request sent now goes out with nothing ahead of it whose
   /// reply takes longer than the round trip: no sub-read, and no listing,
   /// open, close or whole-file read. Only then does its reply time the
-  /// link alone, and not a queue the window would grow to cover.
-  bool get _quiet => _inFlight == 0 && !_ops.values.any((o) => !o.timed);
+  /// link alone, and not a queue the windows would grow to cover.
+  bool get _quiet =>
+      reads.inFlight == 0 &&
+      writes.inFlight == 0 &&
+      !_ops.values.any((o) => !o.timed);
+
+  /// A request sent at [at] with nothing ahead of it was answered: its
+  /// time is a round trip, for both windows.
+  void _latency(int at) {
+    reads.window.latency(at);
+    writes.window.latency(at);
+  }
 
   /// Queues [c] with [queue], answering it from the callback. A [timed]
   /// request, which the server answers at once, measures the round trip
@@ -445,11 +512,11 @@ final class _Async {
     bool timed = false,
   }) {
     final key = _track(c, timed: timed);
-    final at = timed && _quiet ? window.now : null;
+    final at = timed && _quiet ? reads.window.now : null;
     try {
       queue((value, e) {
         if (_ops.remove(key) == null) return;
-        if (at != null && e == null) window.latency(at);
+        if (at != null && e == null) _latency(at);
         e == null ? server._reply(c, value) : server._fail(c, e);
         _nextTurns();
       });
@@ -555,7 +622,7 @@ final class _Async {
         // The rest through the handle, in sub-reads within the window, as
         // any read of it.
         _launch(
-          _Read(
+          _Transfer(
             c,
             id,
             opened.handle,
@@ -578,7 +645,7 @@ final class _Async {
   /// Answers the [OpenRead] whose rest [r] read into the buffer of
   /// [opened], kept as handle [id]: the handle, the bytes and the size;
   /// or, failed or abandoned, closes the file its caller never hears of.
-  void _opened(_Read r, int id, OpenedRead opened) {
+  void _opened(_Transfer r, int id, OpenedRead opened) {
     final failure = r.error ?? (r.aborted ? _abandoned(r.handle.path) : null);
     if (failure != null || r.answered) {
       malloc.free(Pointer<Uint8>.fromAddress(opened.address));
@@ -603,7 +670,7 @@ final class _Async {
   /// turn or for its handle. A call of one request in flight answers with
   /// its result, which the main isolate frees (an open's file is closed).
   void _abort(int id) {
-    final r = _reads[id];
+    final r = _transfers[id];
     if (r != null) {
       r.aborted = true;
       _finish(r);
@@ -622,8 +689,10 @@ final class _Async {
       if (c == null) continue;
       io.waiting.remove(c);
       server._fail(c, _abandoned(server.handles[handle]?.path));
-      // A barrier gone may let the reads after it start.
+      // A barrier gone may let the reads after it start, and a write gone
+      // what waited for it.
       _advance(handle);
+      _nextTurns();
       return;
     }
   }
@@ -668,7 +737,7 @@ final class _Async {
     }
   }
 
-  // ─── Reads ───────────────────────────────────────────────────────────────
+  // ─── Reads and writes ───────────────────────────────────────────────────────────────
 
   /// Reads into a buffer of its own, or into the caller's at [into] (a
   /// [ReadHandleInto]), which it neither frees nor answers with.
@@ -683,17 +752,22 @@ final class _Async {
     final buf = into != null
         ? Pointer<Uint8>.fromAddress(into)
         : allocateBytes(n, 'the read', h.path);
-    _launch(_Read(c, id, h, offset, n, buf, owned: into == null));
+    _launch(_Transfer(c, id, h, offset, n, buf, owned: into == null));
   }
 
-  /// Puts [r] in line for its sub-reads, as I/O in flight on its handle.
-  void _launch(_Read r) {
-    _reads[r.call.id] = r;
-    (_io[r.handleId] ??= _HandleIo()).busy++;
-    _toSend.add(r);
-    window.reading();
-    if (window.wantsRtt && !_seeding && _quiet) _seedRtt();
-    _refill();
+  /// The lane of [r].
+  _Lane _laneOf(_Transfer r) => r.write ? writes : reads;
+
+  /// Puts [r] in line for its sub-reads or sub-writes, as I/O in flight on
+  /// its handle.
+  void _launch(_Transfer r) {
+    final lane = _laneOf(r);
+    _transfers[r.call.id] = r;
+    (_io[r.handleId] ??= _HandleIo()).running.add(r);
+    lane.toSend.add(r);
+    lane.window.reading();
+    if (lane.window.wantsRtt && !_seeding && _quiet) _seedRtt();
+    _refill(lane);
   }
 
   /// Measures the round trip as the worker starts, before the window has
@@ -712,7 +786,7 @@ final class _Async {
   /// the sub-reads of a read that finds the window with no round trip,
   /// after a long idle.
   void _seedRtt({int again = 0}) {
-    final at = window.now;
+    final at = reads.window.now;
     final quiet = _quiet;
     _seeding = true;
     try {
@@ -720,7 +794,7 @@ final class _Async {
         _seeding = false;
         if (e != null) return;
         // Behind a listing or an open, it times their replies too.
-        if (quiet) window.latency(at);
+        if (quiet) _latency(at);
         if (again > 0 && _quiet && _broken == null) {
           _seedRtt(again: again - 1);
         }
@@ -731,62 +805,67 @@ final class _Async {
     }
   }
 
-  /// Sends sub-reads, oldest read first, while the window has room; always
-  /// one when nothing is in flight. Runs again when a callback asks for it
-  /// while it runs (a sub-read may complete before its call returns).
-  void _refill() {
-    if (_refilling) {
-      _again = true;
+  /// Sends sub-reads or sub-writes of [lane], oldest call first, while its
+  /// window has room; always one when nothing is in flight. Runs again when
+  /// a callback asks for it while it runs (one may complete before its call
+  /// returns).
+  void _refill(_Lane lane) {
+    if (lane.refilling) {
+      lane.again = true;
       return;
     }
-    _refilling = true;
+    lane.refilling = true;
+    final window = lane.window;
     try {
       do {
-        _again = false;
+        lane.again = false;
         var full = false;
-        while (_toSend.isNotEmpty) {
-          final r = _toSend.first;
+        while (lane.toSend.isNotEmpty) {
+          final r = lane.toSend.first;
           final range = r.take(window.subRead);
           if (range == null) {
-            _toSend.removeFirst();
+            lane.toSend.removeFirst();
             continue;
           }
           final (start, n) = range;
-          if (_inFlight > 0 && _inFlight + n > window.window) {
+          if (lane.inFlight > 0 && lane.inFlight + n > window.window) {
             r.retries.add(range);
             full = true;
             break;
           }
-          _sendRead(r, start, n);
+          _sendPart(lane, r, start, n);
         }
         window.passEnded(full: full);
-      } while (_again);
+      } while (lane.again);
     } finally {
-      _refilling = false;
+      lane.refilling = false;
     }
   }
 
-  void _sendRead(_Read r, int start, int n) {
-    final sample = window.sent(n);
+  /// Sends the sub-read, or the sub-write, of [n] bytes at [start] of [r].
+  void _sendPart(_Lane lane, _Transfer r, int start, int n) {
+    final sample = lane.window.sent(n);
     r.inFlight++;
-    _inFlight += n;
+    lane.inFlight += n;
+    final send = r.write ? pipeline.write : pipeline.read;
     try {
-      pipeline.read(
+      send(
         r.handle,
         r.buf + start,
         server.faults.subReadLength(n),
         r.offset + start,
-        (got, e) => _landed(r, start, n, sample, got, e),
+        (got, e) => _landed(lane, r, start, n, sample, got, e),
       );
     } on Smb2Exception catch (e) {
-      _landed(r, start, n, sample, 0, e);
+      _landed(lane, r, start, n, sample, 0, e);
     }
   }
 
-  /// The reply to the sub-read of [n] bytes at [start] of [r], sent as
-  /// [sample]: [got] bytes, or [e].
+  /// The reply to the part of [n] bytes at [start] of [r], sent as
+  /// [sample]: [got] bytes read or written, or [e].
   void _landed(
-    _Read r,
+    _Lane lane,
+    _Transfer r,
     int start,
     int n,
     ReadSample sample,
@@ -794,34 +873,40 @@ final class _Async {
     Smb2Exception? e,
   ) {
     r.inFlight--;
-    _inFlight -= n;
-    window.landed(sample, e == null ? got : 0);
+    lane.inFlight -= n;
+    lane.window.landed(sample, e == null ? got : 0);
     if (e != null) {
       r.error ??= e;
+    } else if (got == 0 && r.write) {
+      r.error ??= Smb2Exception(
+        'Write made no progress at ${r.offset + start}',
+        type: Smb2ErrorType.io,
+        path: r.handle.path,
+      );
     } else if (got == 0) {
       if (start < r.end) r.end = start;
     } else if (got < n) {
       r.retries.add((start + got, n - got));
       // A later sub-read may have come back first, past the end, and taken
       // the read off the queue: put it back for the rest.
-      if (r.sending && !_toSend.contains(r)) _toSend.add(r);
+      if (r.sending && !lane.toSend.contains(r)) lane.toSend.add(r);
     }
     _finish(r);
-    _refill();
+    _refill(lane);
   }
 
   /// Answers [r] once nothing of it is in flight or left to send, and frees
   /// its buffer unless the answer carries it.
-  void _finish(_Read r) {
+  void _finish(_Transfer r) {
     if (r.finished || r.inFlight > 0 || r.sending) return;
     r.finished = true;
-    _reads.remove(r.call.id);
+    _transfers.remove(r.call.id);
     _answer(r);
     // After the answer: what waited on the handle may start, a close too.
-    _ioDone(r.handleId);
+    _ioDone(r);
   }
 
-  void _answer(_Read r) {
+  void _answer(_Transfer r) {
     if (r.then case final then?) {
       then(r);
       return;
@@ -839,11 +924,13 @@ final class _Async {
       server._fail(
         r.call,
         Smb2Exception(
-          'The read was abandoned',
+          'The ${r.write ? 'write' : 'read'} was abandoned',
           type: Smb2ErrorType.cancelled,
           path: r.handle.path,
         ),
       );
+    } else if (r.write) {
+      server._reply(r.call, null);
     } else if (!r.owned) {
       server._reply(r.call, r.end);
     } else if (r.end == 0) {
@@ -890,8 +977,9 @@ final class _Async {
   /// handle stays the client's, which closes it when it disconnects.
   void _break(Smb2Exception e) {
     _broken = e;
-    _toSend.clear();
-    for (final r in _reads.values) {
+    reads.toSend.clear();
+    writes.toSend.clear();
+    for (final r in _transfers.values) {
       r.error ??= e;
       if (!r.answered) {
         r.answered = true;
@@ -922,7 +1010,7 @@ final class _Async {
     // A read with nothing in flight gets no callback any more: free its
     // buffer here (or, for a stream's start, its first chunk's), now that
     // _io is empty and nothing is left to advance.
-    for (final r in _reads.values.toList()) {
+    for (final r in _transfers.values.toList()) {
       if (r.inFlight == 0) _finish(r);
     }
   }
@@ -956,25 +1044,69 @@ final class _Turn {
   const _Turn(this.call, this.start, {required this.close});
 }
 
+/// One direction of a pipelined worker's transfers: the reads, or the
+/// writes.
+final class _Lane {
+  /// The bytes to keep in flight, and the size of the parts.
+  final ReadWindow window;
+
+  /// Whether it carries the writes.
+  final bool write;
+
+  /// The transfers with bytes still to send, oldest first.
+  final Queue<_Transfer> toSend = Queue();
+
+  /// Bytes of the parts in flight.
+  int inFlight = 0;
+
+  bool refilling = false;
+  bool again = false;
+
+  _Lane(this.window, {required this.write});
+}
+
 /// The I/O of one handle of a pipelined worker: what is in flight on it,
 /// and what waits to keep its order.
 final class _HandleIo {
-  /// Reads in flight on the handle, and a barrier running.
-  int busy = 0;
+  /// The reads and writes in flight on the handle.
+  final List<_Transfer> running = [];
 
-  /// The calls held behind a barrier (a close, a flush, a truncation or a
-  /// write) or behind the reads before one, in the order they came.
+  /// Whether a barrier runs: a flush or a truncation, a sync call.
+  bool barrier = false;
+
+  /// The calls held, in the order they came.
   final Queue<Call> waiting = Queue();
 
   /// Whether its [CloseHandle] has come: the I/O after it fails.
   bool closing = false;
 
-  bool get idle => busy == 0 && waiting.isEmpty;
+  bool get idle => running.isEmpty && !barrier && waiting.isEmpty;
+
+  /// Whether what is in flight holds [c]: a read or a write waits for a
+  /// barrier and for the transfers of its range one of which writes, so the
+  /// last sent wins; a barrier (a close, a flush, a truncation) for
+  /// everything.
+  bool holds(Call c) {
+    if (barrier) return true;
+    final (offset, length, write) = switch (c.request) {
+      ReadHandle(:final offset, :final length) ||
+      ReadHandleInto(:final offset, :final length) => (offset, length, false),
+      WriteHandle(:final offset, :final length) => (offset, length, true),
+      _ => (0, null, true),
+    };
+    if (length == null) return running.isNotEmpty;
+    return running.any(
+      (r) =>
+          (write || r.write) &&
+          offset < r.offset + r.length &&
+          r.offset < offset + length,
+    );
+  }
 }
 
-/// One [ReadHandle] or [ReadHandleInto] of a pipelined worker, into one
-/// buffer of [length] bytes.
-final class _Read {
+/// One [ReadHandle], [ReadHandleInto] or [WriteHandle] of a pipelined
+/// worker, into or from one buffer of [length] bytes.
+final class _Transfer {
   final Call call;
   final int handleId;
   final Smb2Handle handle;
@@ -983,12 +1115,15 @@ final class _Read {
   final Pointer<Uint8> buf;
 
   /// Whether [buf] is this read's, to free when it is not handed over; a
-  /// [ReadHandleInto]'s buffer is the caller's.
+  /// [ReadHandleInto]'s or a write's buffer is the caller's.
   final bool owned;
+
+  /// Whether it writes [buf] to the file.
+  final bool write;
 
   /// What answers the call once the read is done, in place of the read's
   /// own answer: the rest of an [OpenRead] answers with the handle.
-  final void Function(_Read r)? then;
+  final void Function(_Transfer r)? then;
 
   /// The first byte not sent yet.
   int next = 0;
@@ -1007,7 +1142,7 @@ final class _Read {
   bool answered = false;
   bool finished = false;
 
-  _Read(
+  _Transfer(
     this.call,
     this.handleId,
     this.handle,
@@ -1015,6 +1150,7 @@ final class _Read {
     this.length,
     this.buf, {
     required this.owned,
+    this.write = false,
     this.then,
   }) : end = length;
 

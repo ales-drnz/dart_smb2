@@ -428,8 +428,8 @@ void main() {
       }
     });
 
-    test('keeps none ahead with one worker', () async {
-      final pool = await connectPool(workers: 1);
+    test('keeps none ahead with one worker that is not pipelined', () async {
+      final pool = await connectPool(workers: 1, pipelined: false);
       try {
         final data = pattern(4 * _mib, 3);
         final file = await localFile('wa1', data);

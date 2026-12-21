@@ -55,6 +55,10 @@ final class Smb2Pipeline {
   /// say.
   int get maxReadSize => smb2_get_max_read_size(_client._ctx);
 
+  /// The largest write the server accepts in one request; 0 when it did not
+  /// say.
+  int get maxWriteSize => smb2_get_max_write_size(_client._ctx);
+
   void _onReply(
     Pointer<smb2_context> ctx,
     int status,
@@ -112,6 +116,44 @@ final class Smb2Pipeline {
     if (rc < 0) {
       _waiting.remove(id);
       throw _error(_client._ctx, 'Read failed', rc: rc, path: handle.path);
+    }
+  }
+
+  /// Queues a write of [count] bytes of [buf] to [handle] at [offset].
+  /// [done] gets the bytes written, which may be fewer than [count] as for
+  /// [read], or the failure. libsmb2 sends the bytes from [buf] itself: it
+  /// must stay as it is until [done] is called.
+  ///
+  /// Throws when the write cannot be queued; [done] is never called then.
+  void write(
+    Smb2Handle handle,
+    Pointer<Uint8> buf,
+    int count,
+    int offset,
+    void Function(int n, Smb2Exception? error) done,
+  ) {
+    final fh = _client._live(handle);
+    final id = _register((ctx, status, _) {
+      if (status < 0) {
+        done(0, _replyError(ctx, 'Write failed', status, handle.path));
+      } else if (status > count) {
+        done(0, _overrun('Write', status, count, handle.path));
+      } else {
+        done(status, null);
+      }
+    });
+    final rc = smb2_pwrite_async(
+      _client._ctx,
+      fh,
+      buf,
+      count,
+      offset,
+      _callback.nativeFunction,
+      Pointer<Void>.fromAddress(id),
+    );
+    if (rc < 0) {
+      _waiting.remove(id);
+      throw _error(_client._ctx, 'Write failed', rc: rc, path: handle.path);
     }
   }
 

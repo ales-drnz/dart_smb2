@@ -11,9 +11,9 @@
 /// Prints one line of JSON: `{"result": ...}` or `{"error": {type,
 /// message, ntStatus, errno}}`, then `done`.
 ///
-/// The ops starting with `p` (`pread`, `pstat`, `pecho`, `plist`, `popen`,
+/// The ops starting with `p` (`pread`, `pwrite`, `pstat`, `pecho`, `plist`, `popen`,
 /// `preadfile`, `prange`, `pstream`, `pcompounds`) go through a pool of one
-/// pipelined worker, which reads handles, lists, opens, closes, reads small
+/// pipelined worker, which reads and writes handles, lists, opens, closes, reads small
 /// files and stats with libsmb2's async calls.
 library;
 
@@ -179,6 +179,17 @@ Future<Object?> _pipelined(String host, String op, Duration timeout) async {
           await pool.closeHandle(h);
         }
         return sizes;
+      case 'pwrite':
+        final h = await pool.openFileWrite('dir/file.bin');
+        try {
+          await Future.wait([
+            for (final n in [1, 4096, 70000])
+              pool.writeToHandle(h, Uint8List(n)..fillRange(0, n, 0x41)),
+          ]);
+        } finally {
+          await pool.closeHandle(h);
+        }
+        return 'ok';
       case 'preadfile':
         return (await pool.readFile('dir/file.bin')).length;
       case 'pcompounds':

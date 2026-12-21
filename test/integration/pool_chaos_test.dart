@@ -115,7 +115,7 @@ void main() {
             final t = token;
             Timer(Duration(milliseconds: r.nextInt(30)), t.cancel);
           }
-          final op = r.nextInt(11);
+          final op = r.nextInt(12);
           final name = [
             'readFile',
             'range',
@@ -128,6 +128,7 @@ void main() {
             'delete',
             'streamCancel',
             'openClose',
+            'upload',
           ][op];
           try {
             await () async {
@@ -251,6 +252,21 @@ void main() {
                   } finally {
                     await closed;
                   }
+                case 11:
+                  // Several writes in flight, a slice of a file's bytes.
+                  final up = '$mine.up';
+                  final len = min(size, 3 << 20);
+                  final bytes = await pool.readFileRange(f(file), length: len);
+                  check(name, bytes, file, 0, len);
+                  await pool.streamWrite(
+                    up,
+                    Stream.fromIterable([
+                      for (var i = 0; i < len; i += 300000)
+                        bytes.sublist(i, min(len, i + 300000)),
+                    ]),
+                    cancelToken: token,
+                  );
+                  check(name, await pool.readFile(up), file, 0, len);
               }
             }().timeout(const Duration(seconds: 90));
             count('$name ok');
