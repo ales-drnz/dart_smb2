@@ -48,6 +48,7 @@ const _allTests = [
   ..._defaultTests,
   'play_vs_stat',
   'paced_stream',
+  'upload_vs_stat',
   'upload',
   'download',
   'copy',
@@ -638,6 +639,36 @@ Future<void> _run(
       final (stat, list) = await probe;
       _emit('$test:stat', stat, 'ms');
       _emit('$test:list', list, 'ms');
+    case 'upload_vs_stat':
+      // An upload at full speed while the app stats and lists every 20 ms.
+      final data = Uint8List(4 * _mib)..fillRange(0, 4 * _mib, 0x5a);
+      await pool.mkdir(scratch, recursive: true);
+      final rates = <double>[];
+      final stat = <double>[];
+      final list = <double>[];
+      Future<double> send(int mib) async {
+        final chunks = (mib / 4).ceil();
+        final sw = Stopwatch()..start();
+        await pool.streamWrite(
+          '$scratch/up_stat.bin',
+          Stream.fromIterable([for (var i = 0; i < chunks; i++) data]),
+        );
+        return chunks * 4 / (sw.elapsedMicroseconds / 1e6);
+      }
+
+      await send(min(bigMib, 8));
+      for (var r = 0; r < max(1, reps ~/ 5); r++) {
+        var on = true;
+        final probe = _probe(pool, () => on);
+        rates.add(await send(bigMib));
+        on = false;
+        final (s, l) = await probe;
+        stat.addAll(s);
+        list.addAll(l);
+      }
+      _emit('$test:stat', stat, 'ms');
+      _emit('$test:list', list, 'ms');
+      _emit('$test:upload', rates, 'MiB/s', higherIsBetter: true);
     case 'upload' || 'download' || 'copy':
       final bytes = bigMib * _mib;
       final src = File('${local.path}/big.bin');

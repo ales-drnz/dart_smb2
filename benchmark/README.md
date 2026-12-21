@@ -114,6 +114,7 @@ it.
 | `range_read` | `readFileRange` past the end of 4 KiB | ms per call |
 | `seq_read` | `streamFile` of `--big-mib` | MiB/s |
 | `stream_vs_stat` | a stat and a listing every 20 ms during a stream | ms, MiB/s |
+| `upload_vs_stat` | the same as `stream_vs_stat` during an upload in chunks of 4 MiB | ms, MiB/s |
 | `play_vs_stat` | the same while a player reads 1 MiB every 250 ms | ms |
 | `paced_stream` | the same while a stream is taken at 8 MiB/s | ms |
 | `upload`, `download`, `copy` | `--big-mib` each way, and server side | MiB/s |
