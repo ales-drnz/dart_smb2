@@ -664,11 +664,11 @@ void main() {
             throwsType(Smb2ErrorType.cancelled),
           );
         }
-        // Answered after the reads cut short: their buffers are back.
-        for (final w in poolWorkers(pool)) {
-          await w.handleCount();
-          expect(w.debugHeldBuffers, 0);
-        }
+        // Once the reads cut short have ended, their buffers are back. A
+        // pipelined worker answers other calls before them.
+        await eventually(
+          () async => poolWorkers(pool).every((w) => w.debugHeldBuffers == 0),
+        );
         expect(outstanding(pool, allocated, freed), 0);
         expect(poolChunks(pool).idle, lessThanOrEqualTo(4));
         expect(File('${local.path}/nbc_0').existsSync(), isFalse);

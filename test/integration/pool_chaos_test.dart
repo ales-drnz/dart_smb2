@@ -55,6 +55,8 @@ int fds() => Directory('/proc/self/fd').listSync().length;
 
 void main() {
   final scratch = Scratch('chaos');
+  final local = Directory.systemTemp.createTempSync('smb2_chaos');
+  tearDownAll(() => local.deleteSync(recursive: true));
   setUpAll(scratch.create);
   tearDownAll(scratch.delete);
 
@@ -75,6 +77,15 @@ void main() {
       String f(int i) => scratch.path('f$i.bin');
       for (var i = 0; i < sizes.length; i++) {
         await pool.writeFile(f(i), content(i, sizes[i]));
+      }
+
+      const treeFiles = 90;
+      final tree = scratch.path('tree');
+      for (var d = 0; d < 3; d++) {
+        await pool.mkdir('$tree/d$d', recursive: true);
+      }
+      for (var k = 0; k < treeFiles; k++) {
+        await pool.writeFile('$tree/d${k % 3}/$k', content(300 + k, k * 500));
       }
 
       void check(String what, Uint8List got, int file, int offset, int len) {
@@ -115,7 +126,7 @@ void main() {
             final t = token;
             Timer(Duration(milliseconds: r.nextInt(30)), t.cancel);
           }
-          final op = r.nextInt(12);
+          final op = r.nextInt(14);
           final name = [
             'readFile',
             'range',
@@ -129,6 +140,8 @@ void main() {
             'streamCancel',
             'openClose',
             'upload',
+            'files',
+            'tree',
           ][op];
           try {
             await () async {
@@ -267,6 +280,48 @@ void main() {
                     cancelToken: token,
                   );
                   check(name, await pool.readFile(up), file, 0, len);
+                case 12:
+                  // A file of its own up and down, often in one request.
+                  final here = '${local.path}/$id';
+                  final len = r.nextInt(r.nextBool() ? 5000 : 2 << 20);
+                  File(here).writeAsBytesSync(content(200 + id, len));
+                  final there = '$mine.file';
+                  if (r.nextBool()) {
+                    await pool
+                        .deleteFile(there)
+                        .catchError(
+                          (Object _) {},
+                          test: (e) => e is Smb2Exception && e.isNotFound,
+                        );
+                  }
+                  await pool.uploadFile(here, there, cancelToken: token);
+                  await pool.downloadToFile(there, '$here.back');
+                  check(
+                    name,
+                    File('$here.back').readAsBytesSync(),
+                    200 + id,
+                    0,
+                    len,
+                  );
+                case 13:
+                  // Copied and removed in batches.
+                  final to = '$mine.tree';
+                  await pool.copyTree(
+                    tree,
+                    to,
+                    overwrite: true,
+                    cancelToken: token,
+                  );
+                  final k = r.nextInt(treeFiles);
+                  check(
+                    name,
+                    await pool.readFile('$to/d${k % 3}/$k'),
+                    300 + k,
+                    0,
+                    k * 500,
+                  );
+                  await pool.rmdir(to, recursive: true);
+                  if (await pool.exists(to)) problems.add('tree still there');
               }
             }().timeout(const Duration(seconds: 90));
             count('$name ok');
@@ -351,6 +406,11 @@ void main() {
       }, limit: const Duration(seconds: 30));
       await pool.disconnect();
       await proxy.close();
+      final left = await connectPool(workers: 1);
+      for (final e in await left.listDirectory(scratch.dir)) {
+        if (e.name.contains('.part')) problems.add('left ${e.name}');
+      }
+      await left.disconnect();
       final status = await Process.run('docker', [
         'exec',
         containerName,
