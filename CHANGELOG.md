@@ -1,4 +1,4 @@
-## [Unreleased]
+## [0.7.0] - 22-12-2026
 
 ### libsmb2-r20
 **All platforms**
