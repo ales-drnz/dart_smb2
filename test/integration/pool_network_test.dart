@@ -733,6 +733,226 @@ void main() {
     });
   });
 
+  group('calls on one handle keep their order', () {
+    Uint8List bytes(int length, int value) =>
+        Uint8List(length)..fillRange(0, length, value);
+
+    Future<(Smb2Pool, Smb2PoolHandle, String)> open({
+      Duration timeout = const Duration(seconds: 20),
+    }) async {
+      final p = await connectPool(
+        workers: 1,
+        host: proxy.host,
+        timeout: timeout,
+      );
+      final file = scratch.path('order_${Random().nextInt(1 << 30)}.bin');
+      return (p, await p.openFileWrite(file, truncate: true), file);
+    }
+
+    for (final second in ['write', 'truncation']) {
+      test('one made while a $second before it is still failing', () async {
+        for (var i = 0; i < 4; i++) {
+          final (p, handle, file) = await open();
+          try {
+            proxy.holdReplies();
+            final calls = <Future<void>>[
+              for (var j = 0; j < 8; j++)
+                handle.write(bytes(1 << 20, 1), offset: j << 20),
+              second == 'write'
+                  ? handle.write(bytes(8 << 20, 1))
+                  : p.ftruncateHandle(handle, 5),
+            ];
+            await Future<void>.delayed(const Duration(milliseconds: 30));
+            proxy.drop();
+            // The first failure is in, and the pool reconnects.
+            while (poolWorkers(p).single.isUsable) {
+              await Future<void>.delayed(Duration.zero);
+            }
+            calls.add(handle.write(bytes(8 << 20, 2)));
+            await Future.wait(calls);
+            await handle.close();
+            final got = await p.readFile(file);
+            expect(got.length, 8 << 20);
+            expect(got.every((b) => b == 2), isTrue);
+          } finally {
+            await p.disconnect();
+          }
+        }
+      });
+    }
+
+    test('with a cancel token and without, across a drop', () async {
+      final (p, handle, file) = await open();
+      try {
+        proxy.holdReplies();
+        final calls = [
+          handle.write(bytes(100, 1), cancelToken: Smb2CancelToken()),
+          handle.write(bytes(100, 2)),
+          p.ftruncateHandle(handle, 10, cancelToken: Smb2CancelToken()),
+        ];
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        proxy.drop();
+        await Future.wait(calls);
+        await handle.close();
+        expect(await p.readFile(file), bytes(10, 2));
+      } finally {
+        await p.disconnect();
+      }
+    });
+
+    test('when the first times out and the line then answers', () async {
+      final (p, handle, file) = await open(timeout: const Duration(seconds: 2));
+      try {
+        proxy.holdReplies();
+        final calls = [
+          handle.write(bytes(100, 1)),
+          handle.write(bytes(100, 2)),
+        ];
+        await Future<void>.delayed(const Duration(milliseconds: 3500));
+        proxy.releaseReplies();
+        await Future.wait(calls);
+        await handle.close();
+        expect(await p.readFile(file), bytes(100, 2));
+      } finally {
+        await p.disconnect();
+      }
+    });
+  });
+
+  test(
+    'checkConnections tries again after a reconnect begun offline',
+    () async {
+      final p = await Smb2Pool.connect(
+        host: proxy.host,
+        share: server.share,
+        user: server.user,
+        password: server.password,
+        workers: 2,
+        connectTimeout: const Duration(seconds: 3),
+        idleCheck: Duration.zero,
+        pipelined: pipelinedRun,
+      );
+      try {
+        proxy
+          ..mode = ProxyMode.blackhole
+          ..drop();
+        final call = p.stat(seedFile).then<void>((_) {}, onError: (_) {});
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        // The network is back, but the connects under way will not know.
+        proxy.mode = ProxyMode.forward;
+        expect(await p.checkConnections(), isTrue);
+        await call;
+      } finally {
+        await p.disconnect();
+      }
+    },
+  );
+
+  test('a reconnect that fails reaches a caller in an error zone', () async {
+    final errors = <Object>[];
+    final outcome = Completer<Object>();
+    late Smb2Pool p;
+    await runZonedGuarded(() async {
+      p = await Smb2Pool.connect(
+        host: proxy.host,
+        share: server.share,
+        user: server.user,
+        password: server.password,
+        workers: 1,
+        timeout: const Duration(seconds: 10),
+        connectTimeout: const Duration(seconds: 2),
+        idleCheck: Duration.zero,
+      );
+    }, (e, _) => errors.add(e));
+    try {
+      proxy.holdReplies();
+      final token = Smb2CancelToken();
+      final cancelled = p.deleteFile('zz_none', cancelToken: token);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      token.cancel();
+      await expectLater(cancelled, throwsA(isA<Smb2Exception>()));
+      proxy
+        ..mode = ProxyMode.blackhole
+        ..drop();
+      // The reconnect starts by itself, outside any caller's zone.
+      await eventually(() => !poolWorkers(p).single.isUsable);
+      runZonedGuarded(() {
+        unawaited(
+          p.stat(seedFile).then(outcome.complete, onError: outcome.complete),
+        );
+      }, (e, _) => errors.add(e));
+      expect(
+        await outcome.future.timeout(const Duration(seconds: 12)),
+        isA<Smb2Exception>(),
+      );
+      expect(errors, isEmpty);
+    } finally {
+      proxy.mode = ProxyMode.forward;
+      await p.disconnect();
+    }
+  });
+
+  group('a refused login', () {
+    setUp(() {
+      Smb2Pool.debugRefusedRetry = const Duration(seconds: 2);
+      addTearDown(() {
+        Smb2Pool.debugRefusedRetry = const Duration(minutes: 5);
+        Worker.debugConnectFailure = null;
+      });
+    });
+
+    Future<Smb2Pool> refused(int workers) async {
+      final p = await connectPool(workers: workers);
+      Worker.debugConnectFailure = const Smb2Exception(
+        'refused',
+        type: Smb2ErrorType.auth,
+      );
+      final all = poolWorkers(p);
+      final spawns = Worker.debugSpawns;
+      for (final w in all) {
+        w.crash();
+      }
+      await eventually(() => all.every((w) => w.isDead));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(Worker.debugSpawns - spawns, 1, reason: 'one bad login');
+      return p;
+    }
+
+    test('is tried once for all the workers, at each interval', () async {
+      final p = await refused(5);
+      try {
+        final spawns = Worker.debugSpawns;
+        await eventually(() => Worker.debugSpawns > spawns);
+        final calls = [
+          for (var i = 0; i < 10; i++)
+            expectLater(p.stat(seedFile), throwsA(isA<Smb2Exception>())),
+        ];
+        await Future.wait(calls);
+        expect(Worker.debugSpawns - spawns, 1);
+        Worker.debugConnectFailure = null;
+        await eventually(() => poolWorkers(p).every((w) => w.isUsable));
+      } finally {
+        await p.disconnect();
+      }
+    });
+
+    test('that then fails on the network leaves no worker down', () async {
+      final p = await refused(3);
+      try {
+        Worker.debugConnectFailure = const Smb2Exception(
+          'unreachable',
+          type: Smb2ErrorType.connection,
+        );
+        final spawns = Worker.debugSpawns;
+        await eventually(() => Worker.debugSpawns > spawns);
+        Worker.debugConnectFailure = null;
+        await eventually(() => poolWorkers(p).every((w) => w.isUsable));
+      } finally {
+        await p.disconnect();
+      }
+    });
+  });
+
   group('a server that hangs', () {
     test('times out an open and a listing, without a crash', () async {
       // libsmb2 once freed the reply of an open twice when it timed out

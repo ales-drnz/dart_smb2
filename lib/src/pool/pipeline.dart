@@ -92,6 +92,11 @@ final class _Async {
   /// requests in flight have failed with it, and new async ones do.
   Smb2Exception? _broken;
 
+  /// Why nothing more is sent: the connection failed, or one request on it
+  /// did ([_Server.lineLost]). In the second case those in flight still
+  /// get their replies, and what waits behind them is refused.
+  Smb2Exception? get _down => _broken ?? server.lineLost;
+
   _Async(
     this.server,
     this.pipeline,
@@ -241,7 +246,7 @@ final class _Async {
   bool _onHandle(Call c, int id) {
     final io = _io[id];
     if (io != null && (io.waiting.isNotEmpty || io.holds(c))) {
-      if (_broken case final e?) throw e;
+      if (_down case final e?) throw e;
       io.waiting.add(c);
       return true;
     }
@@ -272,7 +277,7 @@ final class _Async {
         _startRead(c, id, offset, length, into: c.buffer);
       case WriteHandle(:final id, :final offset, :final length):
         final h = server._handle(id, 'Write');
-        if (_broken case final e?) throw e;
+        if (_down case final e?) throw e;
         final buf = Pointer<Uint8>.fromAddress(c.buffer!);
         _launch(
           _Transfer(c, id, h, offset, length, buf, owned: false, write: true),
@@ -349,7 +354,7 @@ final class _Async {
     final h = server.handles.remove(id);
     // After a failure of the connection the handle stays the client's,
     // which closes it when it disconnects.
-    if (h == null || _broken != null) {
+    if (h == null || _down != null) {
       server._reply(c, null);
       return;
     }
@@ -394,7 +399,7 @@ final class _Async {
   /// its turn. Returns false when [start] does, having sent nothing:
   /// the call goes sync.
   bool _admit(Call c, bool Function() start, {bool close = false}) {
-    if (_broken case final e?) throw e;
+    if (_down case final e?) throw e;
     if (_turns.isNotEmpty ||
         _ops.length >= pipelineMaxOps ||
         _behindWrites(c)) {
@@ -449,11 +454,19 @@ final class _Async {
   /// ones behind it start once it is served.
   void _nextTurns() {
     if (_turning || _syncTurn) return;
+    if (server.lineLost case final e?) {
+      final turns = _turns.toList();
+      _turns.clear();
+      for (final t in turns) {
+        t.close ? server._reply(t.call, null) : server._fail(t.call, e);
+      }
+      return;
+    }
     _turning = true;
     try {
       while (_turns.isNotEmpty &&
           _ops.length < pipelineMaxOps &&
-          _broken == null &&
+          _down == null &&
           !_behindWrites(_turns.first.call)) {
         final t = _turns.removeFirst();
         try {
@@ -478,6 +491,8 @@ final class _Async {
     } finally {
       _turning = false;
     }
+    // One that failed as it was sent may have lost the line.
+    if (server.lineLost != null && _turns.isNotEmpty) _nextTurns();
   }
 
   /// Registers [c] as in flight; returns its key in [_ops].
@@ -706,6 +721,7 @@ final class _Async {
   /// Serves [c] sync, outside the callbacks, and answers it.
   void _serveNow(Call c) {
     try {
+      if (_down case final e?) throw e;
       server._reply(c, server._run(c.request, c.buffer));
     } on Smb2Exception catch (e) {
       server._fail(c, e);
@@ -743,7 +759,7 @@ final class _Async {
   /// [ReadHandleInto]), which it neither frees nor answers with.
   void _startRead(Call c, int id, int offset, int length, {int? into}) {
     final h = server._handle(id, 'Read');
-    if (_broken case final e?) throw e;
+    if (_down case final e?) throw e;
     if (server.faults.emptyRead()) {
       server._reply(c, into == null ? const NativeBytes(0, 0) : 0);
       return;

@@ -27,8 +27,9 @@ final class Slot {
   /// How many times [worker] has been replaced.
   int generation = 0;
 
-  /// The replacement being connected, while there is one.
-  Future<Worker>? reconnecting;
+  /// The replacement being connected, while there is one: completes with
+  /// the [Worker], or with the error it failed with as a value.
+  Future<Object>? reconnecting;
 
   /// The background retry after a failed reconnect, while one is due.
   Timer? retry;
@@ -109,11 +110,27 @@ final class Smb2PoolHandle {
   int _generation;
   int _id;
   bool _closed = false;
-  Future<void>? _reopening;
+
+  /// The file being opened again: completes with null, or with the error it
+  /// failed with as a value, for the callers of any zone.
+  Future<Object?>? _reopening;
 
   /// The calls started before a close and not sent yet (see
   /// [Smb2PoolHandleInternal.started]).
   final Set<Completer<void>> _started = {};
+
+  /// The calls made and not sent yet, by number, oldest first.
+  final Set<int> _unsent = {};
+
+  /// The calls sent and not done yet, oldest first, by the
+  /// [Slot.generation] of the worker each went to. One sent to a worker
+  /// replaced since may come back, to be repeated.
+  final Map<int, Set<int>> _sent = {};
+
+  /// The calls that wait for those before them (see
+  /// [Smb2PoolHandleInternal.turn]).
+  final Map<int, Completer<void>> _turns = {};
+  int _nextCall = 0;
 
   Smb2PoolHandle._(
     this._pool,
@@ -233,10 +250,63 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
     };
   }
 
+  /// Numbers a call on the handle: the calls are sent, and after a network
+  /// failure sent again, in the order of their numbers. [leave] ends it.
+  int enter() {
+    final call = _nextCall++;
+    _unsent.add(call);
+    return call;
+  }
+
+  /// [call] was sent to the slot's current worker.
+  void sentNow(int call) {
+    _forget(call);
+    (_sent[_slot.generation] ??= {}).add(call);
+    _wakeNext();
+  }
+
+  /// [call] is over, whatever its outcome.
+  void leave(int call) {
+    _forget(call);
+    _wakeNext();
+  }
+
+  void _forget(int call) {
+    if (_unsent.remove(call)) return;
+    _sent.removeWhere((_, calls) => calls.remove(call) && calls.isEmpty);
+  }
+
+  /// The oldest call that is not over nor with the slot's current worker.
+  int? get _oldest {
+    int? oldest = _unsent.firstOrNull;
+    for (final MapEntry(key: generation, value: calls) in _sent.entries) {
+      if (generation == _slot.generation) continue;
+      if (oldest == null || calls.first < oldest) oldest = calls.first;
+    }
+    return oldest;
+  }
+
+  void _wakeNext() {
+    if (_turns.isEmpty) return;
+    final oldest = _oldest;
+    if (oldest != null) _turns.remove(oldest)?.complete();
+  }
+
+  /// Whether every call made before [call] is over, or with the slot's
+  /// current worker, which keeps their order.
+  bool isTurn(int call) {
+    final oldest = _oldest;
+    return oldest == null || oldest >= call;
+  }
+
+  /// Completes once [isTurn] is true for [call].
+  Future<void> turn(int call) =>
+      isTurn(call) ? Future.value() : (_turns[call] ??= Completer()).future;
+
   /// Opens the file again on the slot's current worker, once for any
   /// number of concurrent callers.
   Future<void> reopen(Future<int> Function(Worker worker) open) {
-    return _reopening ??= () async {
+    final reopening = _reopening ??= () async {
       try {
         final worker = _slot.worker;
         final generation = _slot.generation;
@@ -254,10 +324,16 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
         Smb2PoolHandle._finalizer
           ..detach(this)
           ..attach(this, _Leak(worker, id), detach: this);
+        return null;
+      } catch (e) {
+        return e;
       } finally {
         _reopening = null;
       }
     }();
+    return reopening.then((e) {
+      if (e != null) Error.throwWithStackTrace(e, StackTrace.current);
+    });
   }
 }
 

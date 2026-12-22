@@ -75,6 +75,11 @@ final class Worker {
     return idle.isNegative ? Duration.zero : idle;
   }
 
+  /// Whether a call its caller cancelled was cut short, and nothing was
+  /// answered since: the server may still be running it.
+  bool get interrupted => _interrupted;
+  bool _interrupted = false;
+
   bool _dead = false;
   bool _exited = false;
   Completer<void>? _closing;
@@ -178,7 +183,11 @@ final class Worker {
     debugSpawns++;
     try {
       final failure = debugConnectFailure;
-      if (failure != null) throw failure;
+      if (failure != null) {
+        // As long as a login's round trips.
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        throw failure;
+      }
       return await _spawn(params, abort);
     } catch (_) {
       debugAlive--;
@@ -468,6 +477,7 @@ final class Worker {
           _dispose(abandoned?.request, value);
           return;
         }
+        _interrupted = false;
         pending.unregister?.call();
         if (_dead) {
           pending.chunk?.release();
@@ -483,6 +493,7 @@ final class Worker {
         _active = DateTime.now();
         final abandoned = _abandoned.remove(id);
         abandoned?.chunk?.release();
+        if (abandoned != null) _interrupted = true;
         if (abandoned != null && message.toException().isNetworkFailure) {
           onLost?.call();
         }

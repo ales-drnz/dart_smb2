@@ -144,6 +144,10 @@ final class _Server {
   void handle(Call c) {
     final r = c.request;
     if (faults.intercept(c)) return;
+    if (lineLost case final e? when _refusedOnceLost(r)) {
+      _fail(c, e);
+      return;
+    }
     if (r is! Injection && r is! Close && _cancelledBefore(c)) {
       // Its caller has a cancelled error already: nothing to send but the
       // reply that frees what the request holds.
@@ -191,7 +195,22 @@ final class _Server {
     if (c.id != 0) replies.send(Reply(c.id, value));
   }
 
+  /// The network failure of a call. The pool replaces the worker for it
+  /// and repeats the call, so those queued behind are refused, not run: one
+  /// that the old line still answered, as after a call that only timed out,
+  /// would be undone by the repeat of the call before it.
+  Smb2Exception? lineLost;
+
+  /// Whether [r] is refused once the line is lost. A pipelined worker
+  /// answers the closes itself, as when the connection breaks.
+  bool _refusedOnceLost(Request<Object?> r) => switch (r) {
+    Injection() || Close() || AbortCall() => false,
+    CloseHandle() => async == null,
+    _ => true,
+  };
+
   void _fail(Call c, Smb2Exception e) {
+    if (e.isNetworkFailure) lineLost ??= e;
     if (c.id != 0) replies.send(Failure(c.id, e));
   }
 

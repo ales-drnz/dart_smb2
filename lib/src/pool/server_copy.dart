@@ -132,7 +132,7 @@ mixin _PoolServerCopy on _PoolCore, _PoolCalls {
     cancelToken?.throwIfCancelled(path: path);
     final reconnecting = b.slot.reconnecting;
     if (reconnecting != null) {
-      await _orCancel(reconnecting, cancelToken, path);
+      await _orCancel(reconnecting.then(_workerOf), cancelToken, path);
       _ensureOpen(path);
     }
     Future<void> current() async {

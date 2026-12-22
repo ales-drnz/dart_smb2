@@ -55,7 +55,8 @@ mixin _PoolCalls on _PoolCore {
   ///
   /// Each idle worker sends an echo that gives up after 5 seconds (or the
   /// pool's `timeout`, when shorter), and one that could not reconnect
-  /// tries again at once instead of at its next retry; a login the server
+  /// tries again at once instead of at its next retry, also when it was
+  /// trying already and fails; a login the server
   /// refused is not tried again before its five minutes. A worker in the
   /// middle of a call is left to it.
   ///
