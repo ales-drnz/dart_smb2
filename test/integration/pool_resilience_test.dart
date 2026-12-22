@@ -124,26 +124,28 @@ void main() {
         expect((await pool.stat(to)).size, 7);
       });
 
-      test('the last rename of uploadFile ($how) keeps the file', () async {
-        final path = scratch.path('vo_upload_$lost');
-        final data = pattern(300 * 1024 + 1, 4);
-        final local = await Directory.systemTemp.createTemp('dart_smb2_vo');
-        try {
-          final source = File('${local.path}/src.bin');
-          await source.writeAsBytes(data);
-          await arm();
-          // Written to a temporary file, renamed over the path at the end:
-          // the only path change of the upload.
-          expect(await pool.uploadFile(source.path, path), data.length);
-        } finally {
-          await local.delete(recursive: true);
-        }
-        expect(sameBytes(await pool.readFile(path), data), isTrue);
-        final names = (await pool.listDirectory(scratch.dir))
-            .map((e) => e.name)
-            .where((n) => n.startsWith('vo_upload_$lost.part-'));
-        expect(names, isEmpty);
-      });
+      // The small one is created whole in one request; the other is written
+      // to a temporary file, whose rename is the only path change.
+      for (final size in [300 * 1024 + 1, 1300 * 1024 + 1]) {
+        test('uploadFile of $size bytes ($how) keeps the file', () async {
+          final path = scratch.path('vo_upload_${lost}_$size');
+          final data = pattern(size, 4);
+          final local = await Directory.systemTemp.createTemp('dart_smb2_vo');
+          try {
+            final source = File('${local.path}/src.bin');
+            await source.writeAsBytes(data);
+            await arm();
+            expect(await pool.uploadFile(source.path, path), data.length);
+          } finally {
+            await local.delete(recursive: true);
+          }
+          expect(sameBytes(await pool.readFile(path), data), isTrue);
+          final names = (await pool.listDirectory(scratch.dir))
+              .map((e) => e.name)
+              .where((n) => n.startsWith('vo_upload_${lost}_$size.part-'));
+          expect(names, isEmpty);
+        });
+      }
     }
 
     test('a rename that only changes the case is not guessed', () async {

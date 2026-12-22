@@ -6,6 +6,22 @@
 /// into a buffer the main isolate lends, and server-side copies.
 part of '../smb2_client.dart';
 
+/// Has the connects of [client] close [session] on the server, the session
+/// of a connection that was lost ([sessionOf], 0 for none), with the files
+/// it has open. The server holds them otherwise for as long as its own TCP
+/// does not see that the line is gone.
+@internal
+void replaceSession(Smb2Client client, int session) =>
+    client._lostSession = session;
+
+/// The id of [client]'s session on the server; 0 when it is not known.
+@internal
+int sessionOf(Smb2Client client) => using((arena) {
+  client._ensureConnected();
+  final id = arena<Uint64>();
+  return smb2_get_session_id(client._ctx, id) < 0 ? 0 : id.value;
+});
+
 /// Reads up to [length] bytes of [handle] at [offset] into the native
 /// buffer at [address], which holds at least [length] bytes and stays the
 /// caller's, and returns the bytes read: fewer only when the file ends.
@@ -505,6 +521,33 @@ bool writeFileOnce(
   int length, {
   int offset = 0,
   bool truncate = false,
+}) => _writeOnce(
+  client,
+  path,
+  address,
+  length,
+  offset: offset,
+  flags: truncate ? SMB2_WRITE_FILE_TRUNCATE : 0,
+);
+
+/// Creates the file [path] with the [length] bytes of the native buffer at
+/// [address], in one request as [writeFileOnce], and returns whether it did.
+/// Fails with [Smb2ErrorType.alreadyExists] when something is there. The file
+/// is there whole or not at all: nobody opens it before it is written, and
+/// libsmb2 removes one whose write failed.
+@internal
+bool createFileOnce(Smb2Client client, String path, int address, int length) =>
+    _writeOnce(client, path, address, length, flags: _createWhole);
+
+const int _createWhole = SMB2_WRITE_FILE_EXCLUSIVE | SMB2_WRITE_FILE_WHOLE;
+
+bool _writeOnce(
+  Smb2Client client,
+  String path,
+  int address,
+  int length, {
+  int offset = 0,
+  required int flags,
 }) {
   client._ensureConnected();
   _checkRange(offset, length, path);
@@ -515,7 +558,7 @@ bool writeFileOnce(
     (arena) => smb2_write_file(
       ctx,
       _path(path, arena),
-      truncate ? SMB2_WRITE_FILE_TRUNCATE : 0,
+      flags,
       offset,
       Pointer<Uint8>.fromAddress(address),
       length,
@@ -635,6 +678,91 @@ const int _firstRead = 1024 * 1024 - 64 * 1024;
 
 /// The largest read of a whole file: as far as it goes.
 const int _maxLength = 0x7FFFFFFFFFFFFFFF;
+
+/// One change to each of many paths, as smb2_batch() takes it, and for a
+/// copy the temporary file and the target of each.
+@internal
+final class BatchCall {
+  final int _op;
+  final int _flags;
+
+  /// The paths changed, or copied.
+  final List<String> paths;
+  final List<String>? _parts;
+  final List<String>? _targets;
+
+  /// Deletes the files [paths].
+  const BatchCall.delete(this.paths)
+    : _op = SMB2_BATCH_UNLINK,
+      _flags = 0,
+      _parts = null,
+      _targets = null;
+
+  /// Removes the empty directories [paths].
+  const BatchCall.rmdir(this.paths)
+    : _op = SMB2_BATCH_RMDIR,
+      _flags = 0,
+      _parts = null,
+      _targets = null;
+
+  /// Creates the directories [paths].
+  const BatchCall.mkdir(this.paths)
+    : _op = SMB2_BATCH_MKDIR,
+      _flags = 0,
+      _parts = null,
+      _targets = null;
+
+  /// Copies the files [paths] on the server, each to the new file [parts],
+  /// which is then renamed to [targets], or removed when that fails.
+  const BatchCall.copy(
+    this.paths,
+    List<String> parts,
+    List<String> targets, {
+    required bool overwrite,
+  }) : _op = SMB2_BATCH_COPY,
+       _flags = overwrite ? SMB2_BATCH_REPLACE : 0,
+       _parts = parts,
+       _targets = targets;
+
+  static Pointer<Pointer<Char>> _names(List<String>? paths, Arena arena) {
+    if (paths == null) return nullptr;
+    final names = arena<Pointer<Char>>(paths.length);
+    for (var i = 0; i < paths.length; i++) {
+      names[i] = _path(paths[i], arena);
+    }
+    return names;
+  }
+
+  /// The indexes of the [paths] whose status is not 0.
+  static List<int> _left(Pointer<Int> status, int n) => [
+    for (var i = 0; i < n; i++)
+      if (status[i] != 0) i,
+  ];
+
+  /// Makes the changes, [window] in flight at most, and returns the indexes
+  /// of the paths it did not change, whose errors a call of their own tells.
+  /// Throws when the connection fails: nothing says then which it changed.
+  List<int> run(Smb2Client client, {required int window}) {
+    client._ensureConnected();
+    final ctx = client._ctx;
+    return using((arena) {
+      final status = arena<Int>(paths.length);
+      final rc = smb2_batch(
+        ctx,
+        _op,
+        _flags,
+        _names(paths, arena),
+        _names(_parts, arena),
+        _names(_targets, arena),
+        paths.length,
+        window,
+        status,
+      );
+      if (rc < 0) throw _error(ctx, 'Batch failed', rc: rc);
+      return _left(status, paths.length);
+    });
+  }
+}
 
 /// Sends an echo that times out after [seconds], or the client's own
 /// timeout when shorter; the requests after it have the client's again.

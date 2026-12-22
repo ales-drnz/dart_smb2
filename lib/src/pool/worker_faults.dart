@@ -105,7 +105,12 @@ final class _Faults {
   /// failure instead of sent.
   bool loseReply(Request<Object?> r) {
     if (!_loseReply ||
-        r is! Rename && r is! DeleteFile && r is! Mkdir && r is! Rmdir) {
+        r is! Rename &&
+            r is! DeleteFile &&
+            r is! Mkdir &&
+            r is! Rmdir &&
+            r is! CreateFile &&
+            r is! Batch) {
       return false;
     }
     _loseReply = false;
@@ -119,6 +124,9 @@ final class _Faults {
     _shortReadNext = false;
     return length - 1;
   }
+
+  /// Whether the copies of [batch] are refused.
+  bool refuses(Batch batch) => _refuseCopy && batch.kind == BatchKind.copy;
 
   /// Throws when the server-side copies are refused.
   void checkCopy() {

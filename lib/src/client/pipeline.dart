@@ -275,6 +275,83 @@ final class Smb2Pipeline {
     throw _error(_client._ctx, what, rc: rc, path: path);
   }
 
+  /// Queues the creation of the file [path] with the [length] bytes of [buf],
+  /// as [createFileOnce] makes it; [done] gets the failure or null. Returns
+  /// false, with nothing sent, when one request cannot carry it; throws when
+  /// it cannot be queued. [done] is never called then. [buf] must stay as it
+  /// is until [done] is called.
+  bool create(
+    String path,
+    Pointer<Uint8> buf,
+    int length,
+    void Function(Smb2Exception?) done,
+  ) {
+    _client._ensureConnected();
+    final max = maxWriteSize;
+    if (length == 0 || (max > 0 && length > max)) return false;
+    return _queue(
+      path,
+      (ctx, status, _) {
+        if (status >= 0) debugFileCompounds++;
+        done(
+          status < 0 ? _replyError(ctx, 'Write failed', status, path) : null,
+        );
+      },
+      (name, id) => smb2_write_file_async(
+        _client._ctx,
+        name,
+        _createWhole,
+        0,
+        buf,
+        length,
+        _callback.nativeFunction,
+        Pointer<Void>.fromAddress(id),
+      ),
+      _noRelease,
+      'Write failed',
+      decline: true,
+    );
+  }
+
+  /// Queues [call], [window] of its changes in flight at most; [done] gets
+  /// what [BatchCall.run] returns, or the failure of the connection. Throws
+  /// when it cannot be queued, and [done] is never called then.
+  void batch(
+    BatchCall call,
+    void Function(List<int>? left, Smb2Exception? error) done, {
+    required int window,
+  }) {
+    _client._ensureConnected();
+    _queue(
+      call.paths.first,
+      (ctx, status, data) => status < 0
+          ? done(null, _replyError(ctx, 'Batch failed', status, null))
+          : done(
+              BatchCall._left(
+                data.cast<smb2_batch_cb_data>().ref.status,
+                call.paths.length,
+              ),
+              null,
+            ),
+      (_, id) => using(
+        (arena) => smb2_batch_async(
+          _client._ctx,
+          call._op,
+          call._flags,
+          BatchCall._names(call.paths, arena),
+          BatchCall._names(call._parts, arena),
+          BatchCall._names(call._targets, arena),
+          call.paths.length,
+          window,
+          _callback.nativeFunction,
+          Pointer<Void>.fromAddress(id),
+        ),
+      ),
+      _noRelease,
+      'Batch failed',
+    );
+  }
+
   /// Queues the listing of the directory [path]; [done] gets it, with the
   /// file ids of its `.` and `..` entries as [listDirectoryIds] has them,
   /// or the failure. Throws when it cannot be queued, and [done] is never

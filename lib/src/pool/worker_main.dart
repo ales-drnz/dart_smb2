@@ -41,19 +41,20 @@ void workerMain(Init init) {
   final Smb2Client client;
   try {
     final p = init.params;
-    client = Smb2Client()
-      ..connect(
-        host: p.host,
-        share: p.share,
-        user: p.user,
-        password: p.password,
-        domain: p.domain,
-        timeout: p.timeout,
-        connectTimeout: p.connectTimeout,
-        seal: p.seal,
-        signing: p.signing,
-        version: p.version,
-      );
+    client = Smb2Client();
+    replaceSession(client, init.previousSession);
+    client.connect(
+      host: p.host,
+      share: p.share,
+      user: p.user,
+      password: p.password,
+      domain: p.domain,
+      timeout: p.timeout,
+      connectTimeout: p.connectTimeout,
+      seal: p.seal,
+      signing: p.signing,
+      version: p.version,
+    );
   } on Smb2Exception catch (e) {
     replies.send(Failure(-1, e));
     return;
@@ -88,7 +89,7 @@ void workerMain(Init init) {
     );
     if (async.reads.window.adaptive) async.seed();
   }
-  replies.send(Ready(commands.sendPort));
+  replies.send(Ready(commands.sendPort, sessionOf(client)));
   commands.listen((Object? message) => server.handle(message! as Call));
 }
 
@@ -245,6 +246,10 @@ final class _Server {
     Symlink() ||
     Truncate() ||
     SetFileTimes() => _paths(r),
+    final Batch b =>
+      faults.refuses(b)
+          ? _none(b)
+          : _batchCall(b).run(client, window: b.paths.length),
     Open() ||
     OpenWithSize() ||
     OpenRead() ||
@@ -258,11 +263,29 @@ final class _Server {
     ReadFile() ||
     ReadRange() ||
     WriteFile() ||
+    CreateFile() ||
     WriteRange() => _files(r, buffer),
     OpenCopy() || CopyChunks() => _copy(r),
     Echo() || Probe() || Close() || AbortCall() => _control(r),
     final Injection i => faults.serve(i),
   };
+
+  static BatchCall _batchCall(Batch b) => switch (b.kind) {
+    BatchKind.delete => BatchCall.delete(b.paths),
+    BatchKind.rmdir => BatchCall.rmdir(b.paths),
+    BatchKind.mkdir => BatchCall.mkdir(b.paths),
+    BatchKind.copy => BatchCall.copy(
+      b.paths,
+      b.parts,
+      b.targets,
+      overwrite: b.overwrite,
+    ),
+  };
+
+  /// The answer to [b] when none of it was done.
+  static List<int> _none(Batch b) => [
+    for (var i = 0; i < b.paths.length; i++) i,
+  ];
 
   /// The calls on a path: the metadata, and the changes made without a
   /// handle.
@@ -378,6 +401,8 @@ final class _Server {
         return _readRange(path, offset, length);
       case WriteFile(:final path, :final length):
         _write(path, buffer!, length, truncate: true);
+      case CreateFile(:final path, :final length):
+        return createFileOnce(client, path, buffer!, length);
       case WriteRange(:final path, :final length, :final offset):
         _write(path, buffer!, length, offset: offset);
       default:

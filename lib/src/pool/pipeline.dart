@@ -188,6 +188,21 @@ final class _Async {
                 pipeline.readRange(path, offset, length, done, _ready.add),
           ),
         );
+      case CreateFile(:final path, :final length)
+          when c.id != 0 && c.buffer != null:
+        return _admit(c, () => _create(c, path, length));
+      case final Batch b when c.id != 0 && !server.faults.refuses(b):
+        return _admit(
+          c,
+          () => _send(
+            c,
+            (done) => pipeline.batch(
+              _Server._batchCall(b),
+              (left, e) => done(left, e ?? _lost(b)),
+              window: min(b.paths.length, pipelineMaxOps),
+            ),
+          ),
+        );
       case AbortCall(:final id):
         _abort(id);
         return true;
@@ -541,6 +556,39 @@ final class _Async {
     }
     return true;
   }
+
+  /// Queues the [CreateFile] [c], as [Smb2Pipeline.create]; false when one
+  /// request cannot carry it (it goes sync, which answers so).
+  bool _create(Call c, String path, int length) {
+    final key = _track(c);
+    final bool queued;
+    try {
+      queued = pipeline.create(
+        path,
+        Pointer<Uint8>.fromAddress(c.buffer!),
+        length,
+        (e) {
+          if (_ops.remove(key) == null) return;
+          final failure = e ?? _lost(c.request);
+          failure == null ? server._reply(c, true) : server._fail(c, failure);
+          _nextTurns();
+        },
+      );
+    } catch (_) {
+      _ops.remove(key);
+      rethrow;
+    }
+    if (!queued) _ops.remove(key);
+    return queued;
+  }
+
+  /// The injected loss of the reply to [r]; null when there is none.
+  Smb2Exception? _lost(Request<Object?> r) => server.faults.loseReply(r)
+      ? const Smb2Exception(
+          'Injected loss of the reply',
+          type: Smb2ErrorType.connection,
+        )
+      : null;
 
   /// Queues the open [c] of [path], as [Smb2Pipeline.open], and answers
   /// the id of the handle it keeps, [withSize] with the size of the file.

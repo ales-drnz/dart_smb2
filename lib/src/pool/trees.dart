@@ -182,17 +182,23 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
         dirs.add(at);
       }
     }
-    await _each(entries, DeleteFile(root), (e) => _removeEntry(e, cancelToken));
+    await _inBatches(
+      entries,
+      BatchKind.delete,
+      (e) => _removeEntry(e, cancelToken),
+      cancelToken: cancelToken,
+    );
     // Deepest first, as many at once as there are workers per level.
     final byDepth = <int, List<String>>{};
     for (final d in dirs) {
       byDepth.putIfAbsent('/'.allMatches(d).length, () => []).add(d);
     }
     for (final depth in byDepth.keys.toList()..sort((a, b) => b - a)) {
-      await _each(
+      await _inBatches(
         byDepth[depth]!,
-        Rmdir(root),
+        BatchKind.rmdir,
         (d) => _gone(Rmdir(d), d, cancelToken),
+        cancelToken: cancelToken,
       );
     }
   }
@@ -213,6 +219,71 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
       // A link to a directory goes with rmdir, which leaves its target.
       if (err.type != Smb2ErrorType.isADirectory) rethrow;
       await _gone(Rmdir(path), path, cancelToken);
+    }
+  }
+
+  /// Makes the change [kind] to each of [paths], in batches that keep many in
+  /// flight on each worker; [one] makes those that a batch did not, with its
+  /// own errors and repeats. [made] gets each path a batch changed. Stops as
+  /// [_each] does, after the batches in flight.
+  Future<void> _inBatches(
+    List<String> paths,
+    BatchKind kind,
+    Future<void> Function(String path) one, {
+    void Function(String path)? made,
+    Smb2CancelToken? cancelToken,
+  }) async {
+    final probe = Batch(kind, paths);
+    await _each(_groups(paths, _lanesFor(probe)), probe, (group) async {
+      var left = group;
+      if (group.length > 1) {
+        final not = await _batch(Batch(kind, group), cancelToken);
+        if (not != null) {
+          left = [for (final i in not) group[i]];
+          if (made != null) {
+            final missed = not.toSet();
+            for (final (i, path) in group.indexed) {
+              if (!missed.contains(i)) made(path);
+            }
+          }
+        }
+      }
+      for (final path in left) {
+        cancelToken?.throwIfCancelled(path: path);
+        await one(path);
+      }
+    });
+  }
+
+  /// [items] split for [lanes] workers, [_batchSize] at most in each group.
+  static List<List<T>> _groups<T>(List<T> items, int lanes) {
+    final size = min(_batchSize, (items.length + lanes - 1) ~/ lanes);
+    return [
+      for (var i = 0; i < items.length; i += size)
+        items.sublist(i, min(i + size, items.length)),
+    ];
+  }
+
+  /// Runs [batch] and returns the indexes of the changes it did not make;
+  /// null when the connection failed and nothing says which it made. The
+  /// slot has reconnected then, or a live worker is left to go on with.
+  /// [late] as in [_settle].
+  Future<List<int>?> _batch(
+    Batch batch,
+    Smb2CancelToken? cancelToken, {
+    void Function()? late,
+  }) async {
+    try {
+      return await _settle<List<int>>(
+        batch,
+        path: batch.paths.first,
+        cancelToken: cancelToken,
+        late: late,
+      );
+    } on Smb2Exception catch (e) {
+      if (e.isCancelled || _closed) rethrow;
+      if (e.isNetworkFailure && !_slots.any((s) => s.worker.isUsable)) rethrow;
+      return null;
     }
   }
 
@@ -322,23 +393,36 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     if (dst.isNotEmpty && await _makeDir(dst, cancelToken, parentsToo: true)) {
       made.add('');
     }
-    // Each level once the one above is there, as many at once as there are
-    // workers for them: one Mkdir each, as the walk listed the parent.
+    // Each level once the one above is there.
     for (final depth in byDepth.keys.toList()..sort()) {
-      await _each(byDepth[depth]!, Mkdir(dst), (name) async {
-        if (await _makeDir(_under(dst, name), cancelToken)) made.add(name);
-      });
+      final names = {
+        for (final name in byDepth[depth]!) _under(dst, name): name,
+      };
+      await _inBatches(
+        names.keys.toList(),
+        BatchKind.mkdir,
+        (path) async {
+          if (await _makeDir(path, cancelToken)) made.add(names[path]!);
+        },
+        made: (path) => made.add(names[path]!),
+        cancelToken: cancelToken,
+      );
     }
+    bool fresh(String name) {
+      final slash = name.lastIndexOf('/');
+      return made.contains(slash < 0 ? '' : name.substring(0, slash));
+    }
+
     // The files as many at once as there are workers, each through its own
     // temporary file: the progress is the sum of what each has copied.
     var done = 0;
-    await _each(files, Open(src), (file) async {
+    Future<void> one((String, int) file) async {
       final (name, size) = file;
       final to = _under(dst, name);
-      final slash = name.lastIndexOf('/');
-      final fresh = made.contains(slash < 0 ? '' : name.substring(0, slash));
       // In a directory made here the final rename alone guards the file.
-      if (!overwrite && !fresh && await exists(to, cancelToken: cancelToken)) {
+      if (!overwrite &&
+          !fresh(name) &&
+          await exists(to, cancelToken: cancelToken)) {
         throw Smb2Exception(
           'The destination exists',
           type: Smb2ErrorType.alreadyExists,
@@ -362,8 +446,107 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
         cancelToken: cancelToken,
       );
       done += copied - mine;
+    }
+
+    // The small ones in batches, where nothing can be in the way that a
+    // batch would have to look for first.
+    final small = <(String, int)>[];
+    final rest = <List<(String, int)>>[];
+    for (final file in files) {
+      file.$2 <= _smallFile && (overwrite || fresh(file.$1))
+          ? small.add(file)
+          : rest.add([file]);
+    }
+    final lanes = _lanesFor(Open(src));
+    await _each([..._groups(small, lanes), ...rest], Open(src), (group) async {
+      var left = group;
+      if (group.length > 1 && !_serverCopyRefused) {
+        left = await _copyBatch(src, dst, group, overwrite, cancelToken);
+        final copied = _bytesOf(group) - _bytesOf(left);
+        done += copied;
+        if (left.length < group.length) onProgress?.call(done, total);
+      }
+      for (final file in left) {
+        cancelToken?.throwIfCancelled(path: _under(src, file.$1));
+        await one(file);
+      }
     });
     return done;
+  }
+
+  static int _bytesOf(List<(String, int)> files) =>
+      files.fold(0, (sum, file) => sum + file.$2);
+
+  /// Copies [files], names in [src] with their sizes, to the same names in
+  /// [dst] with one [Batch], and returns those it did not copy. Without
+  /// [overwrite] their directories in [dst] are ones this call made.
+  Future<List<(String, int)>> _copyBatch(
+    String src,
+    String dst,
+    List<(String, int)> files,
+    bool overwrite,
+    Smb2CancelToken? cancelToken,
+  ) async {
+    final targets = [for (final (name, _) in files) _under(dst, name)];
+    final parts = [for (final to in targets) '$to.part-${_partSuffix()}'];
+    final List<int>? not;
+    try {
+      not = await _batch(
+        Batch.copy(
+          [for (final (name, _) in files) _under(src, name)],
+          parts,
+          targets,
+          overwrite: overwrite,
+        ),
+        cancelToken,
+        late: () => _removeParts(parts).ignore(),
+      );
+    } catch (_) {
+      // Cancelled, or no connection left: as below.
+      if (!_closed) await _removeParts(parts);
+      rethrow;
+    }
+    if (not != null) {
+      Smb2Pool.debugServerCopies += files.length - not.length;
+      return [for (final i in not) files[i]];
+    }
+    // The connection failed: a temporary file may be left of each, and some
+    // were copied. Copied again they would find themselves in the way.
+    await _removeParts(parts);
+    if (overwrite) return files;
+    final left = <(String, int)>[];
+    for (final (i, file) in files.indexed) {
+      cancelToken?.throwIfCancelled(path: targets[i]);
+      if (!await _isCopied(targets[i], file.$2, cancelToken)) left.add(file);
+    }
+    return left;
+  }
+
+  /// Whether a file of [size] bytes is at [path]: the rename that put it
+  /// there came after all of its content.
+  Future<bool> _isCopied(
+    String path,
+    int size,
+    Smb2CancelToken? cancelToken,
+  ) async {
+    try {
+      final st = await stat(path, cancelToken: cancelToken);
+      return st.isFile && st.size == size;
+    } on Smb2Exception catch (e) {
+      if (e.isNotFound) return false;
+      rethrow;
+    }
+  }
+
+  /// Removes the temporary files [parts], those that are there. With no
+  /// connection to do it on, the next reconnect does.
+  Future<void> _removeParts(List<String> parts) async {
+    try {
+      if (await _batch(Batch(BatchKind.delete, parts), null) != null) return;
+    } on Smb2Exception {
+      // As below.
+    }
+    if (!_ending) _leftovers.addAll(parts);
   }
 
   /// Creates the directory [path] for [copyTree] and returns whether it
@@ -519,6 +702,10 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     }
   }
 }
+
+/// The most changes one [Batch] makes: enough to fill a link with latency,
+/// few enough that a call queued behind it on its worker waits little.
+const int _batchSize = 64;
 
 /// The listings a tree walk keeps in flight on each pipelined worker:
 /// those after the first ahead of their turn, which a walk on one worker

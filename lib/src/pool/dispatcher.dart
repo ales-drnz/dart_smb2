@@ -53,6 +53,10 @@ abstract class _PoolCore {
   /// left on the server: see [_removePart].
   final Set<String> _leftovers = {};
 
+  /// The sessions of the connections that were lost, which the server may
+  /// still hold, with the files they had open: see [_connect].
+  final Set<int> _lostSessions = {};
+
   /// Set as [Smb2Pool.disconnect] is called: no new call is taken.
   bool _ending = false;
 
@@ -405,6 +409,59 @@ abstract class _PoolCore {
     }
   }
 
+  /// Runs [request], a [Settled] one, once: a cancelled [cancelToken] skips
+  /// it when it has not started, and otherwise waits for its end, for
+  /// [_settleLimit] at most, as on a line that answers nothing it would only
+  /// come with the timeout. The call then fails as cancelled, and [late] runs
+  /// once the request has ended, if the pool is still open.
+  Future<T> _settle<T>(
+    Request<T> request, {
+    required String path,
+    NativeChunk Function()? buffer,
+    Smb2CancelToken? cancelToken,
+    void Function()? late,
+  }) {
+    final call = _run<T>(
+      request,
+      buffer: buffer,
+      path: path,
+      idempotent: false,
+      cancelToken: cancelToken,
+    );
+    if (cancelToken == null) return call;
+    final settled = Completer<T>();
+    Timer? limit;
+    final unregister = cancelToken.register(() {
+      limit = Timer(_settleLimit, () {
+        settled.completeError(cancelToken.cancelledException(path: path));
+      });
+    });
+    // Whether the caller still waits; what is left to do when it does not.
+    bool waits() {
+      unregister();
+      limit?.cancel();
+      if (settled.isCompleted && !_ending) late?.call();
+      return !settled.isCompleted;
+    }
+
+    unawaited(
+      call.then<void>(
+        (value) {
+          if (waits()) settled.complete(value);
+        },
+        onError: (Object e, StackTrace st) {
+          if (!waits()) return;
+          e is Smb2Exception && e.isCancelled
+              ? settled.completeError(
+                  cancelToken.cancelledException(path: path),
+                )
+              : settled.completeError(e, st);
+        },
+      ),
+    );
+    return settled.future;
+  }
+
   /// Runs [request] on [handle]'s worker, reopening the file first when the
   /// worker was replaced, and reconnecting, reopening and repeating once
   /// after a network failure.
@@ -632,7 +689,8 @@ abstract class _PoolCore {
       logoff: !silent || failed.load != 0 || failed.interrupted,
     );
     _ensureStillOpen(null);
-    final worker = await _login();
+    if (failed.session != 0) _lostSessions.add(failed.session);
+    final worker = await _login(failed.session);
     _watch(slot, worker);
     if (_closed) {
       await worker.close();
@@ -647,18 +705,19 @@ abstract class _PoolCore {
   /// first, and the others follow once the server has taken it, or fail
   /// with its refusal: a password changed meanwhile costs one bad login,
   /// not one for each worker. They wait [_firstLoginWait] at most, as a
-  /// server that does not answer refuses nothing.
-  Future<Worker> _login() async {
+  /// server that does not answer refuses nothing. [lost] is the session of
+  /// the worker it takes the place of.
+  Future<Worker> _login(int lost) async {
     final first = _firstLogin;
     if (first != null) {
       await first.future.timeout(_firstLoginWait, onTimeout: () {});
       _ensureStillOpen(null);
       if (_refusal case final refusal?) throw refusal;
-      return Worker.spawn(_params, abort: _closing);
+      return _connect(lost);
     }
     final mine = _firstLogin = Completer<void>();
     try {
-      return await Worker.spawn(_params, abort: _closing);
+      return await _connect(lost);
     } on Smb2Exception catch (e) {
       if (!e.isNetworkFailure && !_closed) _refuse(e);
       rethrow;
@@ -666,6 +725,33 @@ abstract class _PoolCore {
       _firstLogin = null;
       mine.complete();
     }
+  }
+
+  /// Spawns a worker that has the server close the session [lost], should it
+  /// still hold it: its files are free at once, and nothing sent on the lost
+  /// line lands after what the new one sends.
+  ///
+  /// A server that has restarted may give the ids of the old sessions out
+  /// again (ksmbd counts from 1), so that [lost] would name a session in
+  /// use. It is not named when a live worker has it; and once a login gets
+  /// the id of a session that was lost, no id from before it is.
+  Future<Worker> _connect(int lost) async {
+    final free = _slots.every(
+      (s) => !s.worker.isUsable || s.worker.session != lost,
+    );
+    final worker = await Worker.spawn(
+      _params,
+      abort: _closing,
+      previousSession: free && _lostSessions.contains(lost) ? lost : 0,
+    );
+    if (_lostSessions.contains(worker.session)) {
+      _lostSessions.clear();
+      for (final slot in _slots) {
+        slot.worker.session = 0;
+      }
+    }
+    _lostSessions.remove(lost);
+    return worker;
   }
 
   /// Removes [part], the temporary file of a failed upload or copy. With no
@@ -782,6 +868,10 @@ T _valueOnly<T>(Slot _, T value) => value;
 Worker _workerOf(Object outcome) => outcome is Worker
     ? outcome
     : Error.throwWithStackTrace(outcome, StackTrace.current);
+
+/// How long a cancelled call waits for a change of the share under way: as
+/// long as a [Probe] for its echo.
+const Duration _settleLimit = Duration(seconds: _probeSeconds);
 
 /// How long a login waits for the one ahead of it.
 const Duration _firstLoginWait = Duration(seconds: 3);

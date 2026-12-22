@@ -35,6 +35,85 @@ external int nterror_to_errno(int status);
 @ffi.Native<ffi.Pointer<ffi.Char> Function(ffi.Uint32)>(isLeaf: true)
 external ffi.Pointer<ffi.Char> nterror_to_str(int status);
 
+/// Sync batch(). Returns 0 or -errno as the callback of smb2_batch_async(),
+/// with the n results in status, or -errno when the batch could not start or
+/// its wait failed: those that ended by then have theirs, the rest is
+/// -ECANCELED.
+@ffi.Native<
+  ffi.Int Function(
+    ffi.Pointer<smb2_context>,
+    ffi.Int,
+    ffi.Uint32,
+    ffi.Pointer<ffi.Pointer<ffi.Char>>,
+    ffi.Pointer<ffi.Pointer<ffi.Char>>,
+    ffi.Pointer<ffi.Pointer<ffi.Char>>,
+    ffi.Int,
+    ffi.Int,
+    ffi.Pointer<ffi.Int>,
+  )
+>()
+external int smb2_batch(
+  ffi.Pointer<smb2_context> smb2,
+  int op,
+  int flags,
+  ffi.Pointer<ffi.Pointer<ffi.Char>> paths,
+  ffi.Pointer<ffi.Pointer<ffi.Char>> parts,
+  ffi.Pointer<ffi.Pointer<ffi.Char>> dests,
+  int n,
+  int window,
+  ffi.Pointer<ffi.Int> status,
+);
+
+/// Async batch(): the n changes op of paths, at most window in flight, fewer
+/// while the connection holds few credits. They are done in any order, so
+/// none may depend on another. parts and dests are for SMB2_BATCH_COPY, NULL
+/// otherwise. The names are copied.
+@ffi.Native<
+  ffi.Int Function(
+    ffi.Pointer<smb2_context>,
+    ffi.Int,
+    ffi.Uint32,
+    ffi.Pointer<ffi.Pointer<ffi.Char>>,
+    ffi.Pointer<ffi.Pointer<ffi.Char>>,
+    ffi.Pointer<ffi.Pointer<ffi.Char>>,
+    ffi.Int,
+    ffi.Int,
+    ffi.Pointer<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<smb2_context> smb2,
+          ffi.Int status,
+          ffi.Pointer<ffi.Void> command_data,
+          ffi.Pointer<ffi.Void> cb_data,
+        )
+      >
+    >,
+    ffi.Pointer<ffi.Void>,
+  )
+>()
+external int smb2_batch_async(
+  ffi.Pointer<smb2_context> smb2,
+  int op,
+  int flags,
+  ffi.Pointer<ffi.Pointer<ffi.Char>> paths,
+  ffi.Pointer<ffi.Pointer<ffi.Char>> parts,
+  ffi.Pointer<ffi.Pointer<ffi.Char>> dests,
+  int n,
+  int window,
+  ffi.Pointer<
+    ffi.NativeFunction<
+      ffi.Void Function(
+        ffi.Pointer<smb2_context> smb2,
+        ffi.Int status,
+        ffi.Pointer<ffi.Void> command_data,
+        ffi.Pointer<ffi.Void> cb_data,
+      )
+    >
+  >
+  cb,
+  ffi.Pointer<ffi.Void> cb_data,
+);
+
 /// Sync close()
 @ffi.Native<ffi.Int Function(ffi.Pointer<smb2_context>, ffi.Pointer<smb2fh>)>()
 external int smb2_close(ffi.Pointer<smb2_context> smb2, ffi.Pointer<smb2fh> fh);
@@ -230,6 +309,15 @@ external int smb2_get_max_write_size(ffi.Pointer<smb2_context> smb2);
 
 @ffi.Native<ffi.Int Function(ffi.Pointer<smb2_context>)>(isLeaf: true)
 external int smb2_get_nterror(ffi.Pointer<smb2_context> smb2);
+
+/// Get session id
+@ffi.Native<
+  ffi.Int Function(ffi.Pointer<smb2_context>, ffi.Pointer<ffi.Uint64>)
+>()
+external int smb2_get_session_id(
+  ffi.Pointer<smb2_context> smb2,
+  ffi.Pointer<ffi.Uint64> session_id,
+);
 
 /// Create an SMB2 context. Function returns NULL : Failed to create a
 /// context; errno indicates the cause, including EAGAIN if the random source
@@ -776,15 +864,7 @@ external void smb2_set_domain(
   ffi.Pointer<ffi.Char> domain,
 );
 
-/// dart_smb2: a non-blocking descriptor the wait of a sync call polls beside
-/// the socket, which brings 8-byte tokens in host byte order (a pipe, or
-/// datagrams on Windows). Once the token given comes, the call returns
-/// -ECANCELED and the connection stays up: the call's requests are left to
-/// complete without it. Other tokens are read and dropped. The descriptor
-/// stays the caller's, to close. A token of 0, or SMB2_INVALID_SOCKET,
-/// removes it. A connect is not interrupted. Every request queued when the
-/// token comes is taken as the call's: keep no async request of your own (a
-/// notify, a pipelined read) in flight on a context you interrupt.
+/// dart_smb2: make the sync calls on this context interruptible.
 @ffi.Native<ffi.Int Function(ffi.Pointer<smb2_context>, ffi.Int, ffi.Uint64)>(
   isLeaf: true,
 )
@@ -802,6 +882,17 @@ external int smb2_set_interrupt_fd(
 external void smb2_set_password(
   ffi.Pointer<smb2_context> smb2,
   ffi.Pointer<ffi.Char> password,
+);
+
+/// The session the next connects of this context take the place of: the
+/// server closes it, with the files it has open, when it is still there and
+/// of the same user. 0, the default, for none. The id is what
+/// smb2_get_session_id() gave on a connection that has dropped since, never
+/// that of one in use. Added by libsmb2-scripts.
+@ffi.Native<ffi.Void Function(ffi.Pointer<smb2_context>, ffi.Uint64)>()
+external void smb2_set_previous_session_id(
+  ffi.Pointer<smb2_context> smb2,
+  int session_id,
 );
 
 /// Set whether smb3 encryption should be used or not.
@@ -1088,6 +1179,16 @@ external int smb2_write_file_async(
   ffi.Pointer<ffi.Void> cb_data,
 );
 
+const int SMB2_BATCH_COPY = 4;
+
+const int SMB2_BATCH_MKDIR = 3;
+
+const int SMB2_BATCH_REPLACE = 1;
+
+const int SMB2_BATCH_RMDIR = 2;
+
+const int SMB2_BATCH_UNLINK = 1;
+
 const int SMB2_CHANGE_NOTIFY_FILE_NOTIFY_CHANGE_ATTRIBUTES = 4;
 
 const int SMB2_CHANGE_NOTIFY_FILE_NOTIFY_CHANGE_CREATION = 64;
@@ -1188,6 +1289,8 @@ const int SMB2_WRITE_FILE_SHARE_DELETE = 4;
 
 const int SMB2_WRITE_FILE_TRUNCATE = 1;
 
+const int SMB2_WRITE_FILE_WHOLE = 8;
+
 final class Smb2ShareInfoUnion extends ffi.Union {
   external ffi.Pointer<smb2_share_info_0> info_0;
 
@@ -1255,6 +1358,24 @@ final class Smb2StatVfsNative extends ffi.Struct {
     ..ref.f_fsid = f_fsid
     ..ref.f_flag = f_flag
     ..ref.f_namemax = f_namemax;
+}
+
+final class smb2_batch_cb_data extends ffi.Struct {
+  @ffi.Int()
+  external int n;
+
+  /// For each path 0 or a -errno: -ECANCELED for one that was not started, as
+  /// the connection failed, a request timed out or the call was interrupted;
+  /// -E2BIG for a copy of more than 16 MiB.
+  external ffi.Pointer<ffi.Int> status;
+
+  static ffi.Pointer<smb2_batch_cb_data> $allocate(
+    ffi.Allocator $allocator, {
+    required int n,
+    required ffi.Pointer<ffi.Int> status,
+  }) => $allocator<smb2_batch_cb_data>()
+    ..ref.n = n
+    ..ref.status = status;
 }
 
 /// This creates a new smb2fh based on fileid. Free it with smb2_close_async()

@@ -80,6 +80,7 @@ const _structs = {
   // What the callbacks of the pipelined workers' compound calls get.
   'smb2_read_file_cb_data',
   'smb2_open_read_cb_data',
+  'smb2_batch_cb_data',
 };
 
 Future<void> main() async {
@@ -185,6 +186,7 @@ Future<void> main() async {
               node.originalName == 'SMB2_RENAME_REPLACE_IF_EXISTS' ||
               node.originalName == 'SMB2_FSCTL_SRV_COPYCHUNK_WRITE' ||
               node.originalName.startsWith('SMB2_WRITE_FILE_') ||
+              node.originalName.startsWith('SMB2_BATCH_') ||
               node.originalName == 'SMB2_OPEN_SHARE_DELETE' ||
               node.originalName == 'SMB2_O_DIRECTORY') {
             node.isIncluded = true;

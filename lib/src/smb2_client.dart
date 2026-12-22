@@ -88,6 +88,10 @@ final class Smb2Client implements Finalizable {
   /// The request timeout in whole seconds, as libsmb2 counts it (0: none).
   int _timeoutSeconds = 0;
 
+  /// The session of a lost connection that the next [connect] closes on the
+  /// server: see [replaceSession].
+  int _lostSession = 0;
+
   /// The watchers by id, and the callback libsmb2 calls with their
   /// notifications: created by the first [watch], closed by [disconnect],
   /// after the context that may still call it is gone.
@@ -257,6 +261,7 @@ final class Smb2Client implements Finalizable {
     );
     try {
       _protect(ctx, seal: seal, signing: signing, version: version);
+      if (_lostSession != 0) smb2_set_previous_session_id(ctx, _lostSession);
       _connectContext(ctx, host: host, share: share, user: user);
       // A request takes its deadline when it is made: the ones from now on
       // get the timeout of the calls.

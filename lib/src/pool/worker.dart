@@ -36,6 +36,11 @@ final class Worker {
   final RawReceivePort _port;
   final SendPort _commands;
 
+  /// The id of its session on the server: what the worker that takes its
+  /// place after a drop closes there. 0 when it is not known, or when the
+  /// server may have given it to another client since.
+  int session;
+
   /// The wake-up channel of a pipelined worker, signalled after each
   /// request; closed once the isolate has exited.
   WakeChannel? _wake;
@@ -88,6 +93,7 @@ final class Worker {
     this._isolate,
     this._port,
     this._commands,
+    this.session,
     this._wake,
     this._interrupt,
     this._cancels,
@@ -174,10 +180,12 @@ final class Worker {
   /// when it fails, and one of type [Smb2ErrorType.connection] when the
   /// isolate dies first, for example because libsmb2 cannot be loaded.
   /// When [abort] is cancelled first, the isolate is killed and the spawn
-  /// fails with a [Smb2ErrorType.state] error.
+  /// fails with a [Smb2ErrorType.state] error. The server closes the
+  /// session [previousSession], one that was lost, at the logon.
   static Future<Worker> spawn(
     ConnectParams params, {
     Smb2CancelToken? abort,
+    int previousSession = 0,
   }) async {
     debugAlive++;
     debugSpawns++;
@@ -188,7 +196,7 @@ final class Worker {
         await Future<void>.delayed(const Duration(milliseconds: 20));
         throw failure;
       }
-      return await _spawn(params, abort);
+      return await _spawn(params, abort, previousSession);
     } catch (_) {
       debugAlive--;
       rethrow;
@@ -198,6 +206,7 @@ final class Worker {
   static Future<Worker> _spawn(
     ConnectParams params,
     Smb2CancelToken? abort,
+    int previousSession,
   ) async {
     final first = Completer<Object?>();
     // A pipelined worker's wake-up channel, or a sync worker's interrupt.
@@ -241,6 +250,7 @@ final class Worker {
           subRead: debugSubRead,
           interruptFd: interrupt?.readFd,
           cancelFd: cancels.readFd,
+          previousSession: previousSession,
         ),
         onExit: port.sendPort,
         onError: port.sendPort,
@@ -289,6 +299,7 @@ final class Worker {
         isolate,
         port,
         reply.commands,
+        reply.session,
         wake,
         interrupt,
         cancels,
@@ -385,7 +396,8 @@ final class Worker {
   ///
   /// When [cancelToken] is cancelled first, completes with the
   /// cancellation at once; the worker still finishes the request, and its
-  /// result is freed (a handle it opened is closed).
+  /// result is freed (a handle it opened is closed). A [Settled] request
+  /// completes when the worker is done with it.
   ///
   /// The native [buffer] of a [Write] stays this side's: it is freed here
   /// when the reply arrives, at once when the request is not sent, and
@@ -438,6 +450,12 @@ final class Worker {
     _pending[id] = pending;
     if (cancelToken != null) {
       pending.unregister = cancelToken.register(() {
+        if (request is Settled) {
+          // Its caller still waits: skipped if it has not started.
+          if (_wake != null) post(AbortCall(id));
+          _cancels?.signalToken(id);
+          return;
+        }
         if (_pending.remove(id) == null) return;
         _abandoned[id] = _Abandoned(request, chunk);
         // A pipelined worker stops what it has not sent of the call: the

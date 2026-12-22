@@ -108,8 +108,10 @@ void main() {
         expect(n, data.length);
         expect(serverCopyRefused(pool), isTrue);
         expect(Smb2Pool.debugServerCopies, copies);
-        // Chunk by chunk, in order, as the client copies it.
+        // Chunk by chunk, in order, as the client copies it: the first part
+        // came with the open.
         expect(progress, [
+          (960 * 1024, data.length),
           (_mib, data.length),
           (2 * _mib, data.length),
           (3 * _mib, data.length),
@@ -259,6 +261,359 @@ void main() {
       final dst = scratch.path('ctp_a/b/c');
       expect(await pool.copyTree(src, dst), 6500);
       expect(await pool.readFile('$dst/d/e/c'), pattern(3000, 2));
+    });
+  });
+
+  group('copyTree and rmdir in batches', () {
+    const dirs = 5, each = 30;
+
+    /// A tree of [dirs] directories with [each] small files, one empty
+    /// directory and one file that is too large for a batch.
+    Future<int> plant(Smb2Pool pool, String src) async {
+      await pool.mkdir('$src/empty', recursive: true);
+      var total = 1200 * 1024;
+      await pool.writeFile('$src/large', pattern(total, 99));
+      for (var d = 0; d < dirs; d++) {
+        await pool.mkdir('$src/d$d');
+        await Future.wait([
+          for (var i = 0; i < each; i++)
+            pool.writeFile('$src/d$d/f$i', pattern(d * each + i, i)),
+        ]);
+        for (var i = 0; i < each; i++) {
+          total += d * each + i;
+        }
+      }
+      return total;
+    }
+
+    Future<void> check(Smb2Pool pool, String dst) async {
+      final names = {
+        await for (final e in pool.streamDirectory(dst, recursive: true))
+          e.name,
+      };
+      expect(names, hasLength(2 + dirs + dirs * each), reason: '$names');
+      expect((await pool.stat('$dst/empty')).isDirectory, isTrue);
+      expect(await pool.fileSize('$dst/large'), 1200 * 1024);
+      for (var d = 0; d < dirs; d++) {
+        for (var i = 0; i < each; i++) {
+          expect(await pool.readFile('$dst/d$d/f$i'), pattern(d * each + i, i));
+        }
+      }
+    }
+
+    test('copy and remove every file, with the sum as progress', () async {
+      final pool = await connectPool(workers: 3);
+      try {
+        final src = scratch.path('bt_src'), dst = scratch.path('bt_dst');
+        final total = await plant(pool, src);
+        final copies = Smb2Pool.debugServerCopies;
+        final progress = <int>[];
+        final n = await pool.copyTree(
+          src,
+          dst,
+          onProgress: (c, t) {
+            expect(t, total);
+            progress.add(c);
+          },
+        );
+        expect(n, total);
+        expect(progress, orderedEquals([...progress]..sort()));
+        expect(progress.last, total);
+        // On the server, the large one too.
+        expect(Smb2Pool.debugServerCopies - copies, dirs * each + 1);
+        await check(pool, dst);
+        // Again over it, and refused without overwrite.
+        await expectLater(
+          pool.copyTree(src, dst),
+          throwsType(Smb2ErrorType.alreadyExists),
+        );
+        expect(await pool.copyTree(src, dst, overwrite: true), total);
+        await check(pool, dst);
+        await pool.rmdir(dst, recursive: true);
+        expect(await pool.exists(dst), isFalse);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    for (final overwrite in [false, true]) {
+      for (final done in [false, true]) {
+        test('a connection lost ${done ? 'after' : 'before'} a batch is '
+            'made up for (overwrite: $overwrite)', () async {
+          final pool = await connectPool();
+          final id = '${overwrite}_$done';
+          try {
+            final src = scratch.path('bl_src_$id');
+            final dst = scratch.path('bl_dst_$id');
+            final total = await plant(pool, src);
+            // The directories first, so that the fault meets the files.
+            var armed = false;
+            Future<void> arm(int copied) async {
+              if (armed || copied == 0) return;
+              armed = true;
+              for (final w in poolWorkers(pool)) {
+                (done ? w.loseReplyNext() : w.failNext(1)).ignore();
+              }
+            }
+
+            final spawns = Worker.debugSpawns;
+            final n = await pool.copyTree(
+              src,
+              dst,
+              overwrite: overwrite,
+              onProgress: (c, _) => arm(c),
+            );
+            expect(n, total);
+            expect(armed, isTrue);
+            expect(Worker.debugSpawns, greaterThan(spawns));
+            await check(pool, dst);
+            for (final w in poolWorkers(pool)) {
+              await (done ? w.loseReplyNext() : w.failNext(1));
+            }
+            await pool.rmdir(dst, recursive: true);
+            expect(await pool.exists(dst), isFalse);
+          } finally {
+            await pool.disconnect();
+          }
+        });
+      }
+    }
+
+    test('a server that refuses copies gets the data from here', () async {
+      final pool = await connectPool();
+      try {
+        for (final w in poolWorkers(pool)) {
+          await w.refuseCopy();
+        }
+        final src = scratch.path('br_src'), dst = scratch.path('br_dst');
+        final total = await plant(pool, src);
+        final copies = Smb2Pool.debugServerCopies;
+        expect(await pool.copyTree(src, dst), total);
+        expect(Smb2Pool.debugServerCopies, copies);
+        expect(serverCopyRefused(pool), isTrue);
+        await check(pool, dst);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('a cancelled copy leaves no temporary file', () async {
+      final pool = await connectPool();
+      try {
+        final src = scratch.path('bc_src'), dst = scratch.path('bc_dst');
+        await plant(pool, src);
+        final token = Smb2CancelToken();
+        await expectLater(
+          pool.copyTree(
+            src,
+            dst,
+            cancelToken: token,
+            onProgress: (copied, _) {
+              if (copied > 0) token.cancel('enough');
+            },
+          ),
+          throwsA(
+            isA<Smb2Exception>().having(
+              (e) => e.isCancelled,
+              'cancelled',
+              true,
+            ),
+          ),
+        );
+        // Nothing is under way any more: the tree can go at once.
+        await for (final e in pool.streamDirectory(dst, recursive: true)) {
+          expect(e.name, isNot(contains('.part-')));
+        }
+        await pool.rmdir(dst, recursive: true);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('an entry that cannot be removed fails with its own error', () async {
+      final pool = await connectPool();
+      final other = connectClient();
+      try {
+        final root = scratch.path('bi');
+        await pool.mkdir(root);
+        for (var i = 0; i < 6; i++) {
+          await pool.writeFile('$root/f$i', pattern(10));
+        }
+        final h = other.openFileWrite('$root/f3');
+        try {
+          await expectLater(
+            pool.rmdir(root, recursive: true),
+            throwsA(
+              isA<Smb2Exception>()
+                  .having((e) => e.type, 'type', Smb2ErrorType.inUse)
+                  .having((e) => e.path, 'path', '$root/f3'),
+            ),
+          );
+        } finally {
+          other.closeHandle(h);
+        }
+        await pool.rmdir(root, recursive: true);
+        expect(await pool.exists(root), isFalse);
+      } finally {
+        other.disconnect();
+        await pool.disconnect();
+      }
+    });
+  });
+
+  group('small files in one request', () {
+    Future<int> compounds(Smb2Pool pool) async {
+      var n = 0;
+      for (final w in poolWorkers(pool)) {
+        n += await w.fileCompounds();
+      }
+      return n;
+    }
+
+    for (final size in [
+      0,
+      1,
+      960 * 1024 - 1,
+      960 * 1024,
+      960 * 1024 + 1,
+      _mib - 1,
+      _mib,
+      _mib + 1,
+      2 * _mib + 5,
+    ]) {
+      test('$size bytes go up and come down whole', () async {
+        final pool = await connectPool();
+        try {
+          final data = pattern(size, 6);
+          final file = File('${local.path}/sm_$size')..writeAsBytesSync(data);
+          final path = scratch.path('sm_$size');
+          for (final (label, content) in [('new', data), ('over', data)]) {
+            if (label == 'over') await pool.writeFile(path, pattern(77, 1));
+            final sent = <(int, int)>[];
+            expect(
+              await pool.uploadFile(
+                file.path,
+                path,
+                chunkSize: 2 * _mib,
+                onProgress: (s, t) => sent.add((s, t)),
+              ),
+              size,
+              reason: label,
+            );
+            if (size > 0) expect(sent.last, (size, size));
+            if (size > 0 && size <= _mib) expect(sent, hasLength(1));
+            expect(sameBytes(await pool.readFile(path), content), isTrue);
+          }
+          final got = <int>[];
+          final to = '${local.path}/smd_$size';
+          final n = await pool.downloadToFile(
+            path,
+            to,
+            chunkSize: _mib,
+            onProgress: (r, t) {
+              expect(t, size);
+              got.add(r);
+            },
+          );
+          expect(n, size);
+          if (size > 0) expect(got.last, size);
+          expect(sameBytes(File(to).readAsBytesSync(), data), isTrue);
+          expect(await parts(pool, scratch.dir), isEmpty);
+        } finally {
+          await pool.disconnect();
+        }
+      });
+    }
+
+    test('a new file takes one request, a replaced one no handle', () async {
+      final pool = await connectPool(workers: 1);
+      try {
+        final file = File('${local.path}/one')..writeAsBytesSync(pattern(5000));
+        final before = await compounds(pool);
+        await pool.uploadFile(file.path, scratch.path('one'));
+        expect(await compounds(pool) - before, 1);
+        // The path is taken: a temporary file, and a rename.
+        await pool.uploadFile(file.path, scratch.path('one'));
+        expect(await compounds(pool) - before, 2);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('a directory at the path is left there', () async {
+      final pool = await connectPool();
+      try {
+        final file = File('${local.path}/dir')..writeAsBytesSync(pattern(10));
+        final path = scratch.path('sm_dir');
+        await pool.mkdir(path);
+        await expectLater(
+          pool.uploadFile(file.path, path),
+          throwsA(isA<Smb2Exception>()),
+        );
+        expect((await pool.stat(path)).isDirectory, isTrue);
+        expect(await parts(pool, scratch.dir), isEmpty);
+        await expectLater(
+          pool.uploadFile(file.path, scratch.path('no_such_dir/f')),
+          throwsType(Smb2ErrorType.notFound),
+        );
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('an upload cancelled before it started leaves nothing', () async {
+      final pool = await connectPool(workers: 1);
+      try {
+        final file = File('${local.path}/sc')..writeAsBytesSync(pattern(9000));
+        final path = scratch.path('sc');
+        final skipped = await poolWorkers(pool).single.skipped();
+        poolWorkers(pool).single.busy(600);
+        final token = Smb2CancelToken();
+        final upload = pool.uploadFile(file.path, path, cancelToken: token);
+        Future<void>.delayed(
+          const Duration(milliseconds: 250),
+          () => token.cancel('gone'),
+        ).ignore();
+        await expectLater(
+          upload,
+          throwsA(
+            isA<Smb2Exception>().having(
+              (e) => e.isCancelled,
+              'cancelled',
+              true,
+            ),
+          ),
+        );
+        expect(await poolWorkers(pool).single.skipped(), skipped + 1);
+        expect(await pool.exists(path), isFalse);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('many at once arrive whole, and hold no buffer', () async {
+      final pool = await connectPool(workers: 4);
+      try {
+        final allocated = ChunkPool.debugAllocated;
+        final freed = ChunkPool.debugFreed;
+        final dir = scratch.path('many');
+        await pool.mkdir(dir);
+        final files = [
+          for (var i = 0; i < 60; i++)
+            File('${local.path}/many$i')..writeAsBytesSync(pattern(i * 700, i)),
+        ];
+        await Future.wait([
+          for (final (i, f) in files.indexed)
+            pool.uploadFile(f.path, '$dir/$i'),
+        ]);
+        for (var i = 0; i < files.length; i++) {
+          expect(await pool.readFile('$dir/$i'), pattern(i * 700, i));
+        }
+        expect(await parts(pool, dir), isEmpty);
+        expect(outstanding(pool, allocated, freed), 0);
+      } finally {
+        await pool.disconnect();
+      }
     });
   });
 

@@ -59,6 +59,12 @@ abstract interface class Fills {
   int get length;
 }
 
+/// A request whose caller waits for its end even when it cancels: one that
+/// waits to be served then is not, and answers [Smb2ErrorType.cancelled]; one
+/// under way runs to its end and answers what it did. For the changes that
+/// their caller would have to undo, or to look for, if it left first.
+abstract interface class Settled {}
+
 /// A test-only fault injection, which the faults themselves do not touch.
 abstract interface class Injection {}
 
@@ -170,6 +176,88 @@ final class WriteFile extends Request<void> implements Write, Mutation {
 
   @override
   bool get coversTree => false;
+}
+
+/// Creates the file [path] with the buffer as its content, in one request;
+/// answers whether it did. False, with nothing done, when one request cannot
+/// carry it. Fails with [Smb2ErrorType.alreadyExists] when something is
+/// there. Nobody opens the file before it is whole, and one that could not be
+/// written whole is removed.
+final class CreateFile extends Request<bool>
+    implements Write, Mutation, Settled {
+  /// The file.
+  final String path;
+
+  @override
+  final int length;
+
+  /// Creates [path] with [length] bytes.
+  const CreateFile(this.path, this.length);
+
+  @override
+  List<String> get conflicts => [path];
+
+  @override
+  bool get coversTree => false;
+}
+
+/// What a [Batch] does to each of its paths.
+enum BatchKind {
+  /// Deletes the file, as [DeleteFile].
+  delete,
+
+  /// Removes the empty directory, as [Rmdir].
+  rmdir,
+
+  /// Creates the directory, as [Mkdir].
+  mkdir,
+
+  /// Copies the file on the server to a temporary one, and renames that
+  /// into place.
+  copy,
+}
+
+/// One change to each of many paths, kept in flight together on the worker's
+/// connection; answers the indexes of those it did not make, for whatever
+/// reason, which the pool makes one by one. The paths are taken in any order.
+///
+/// A copy of more than 16 MiB is not made. One that fails leaves no temporary
+/// file, unless the connection failed.
+final class Batch extends Request<List<int>> implements Mutation, Settled {
+  /// The change.
+  final BatchKind kind;
+
+  /// The paths changed, or copied.
+  final List<String> paths;
+
+  /// The temporary file of each copy; empty for the other kinds.
+  final List<String> parts;
+
+  /// Where each copy goes; empty for the other kinds.
+  final List<String> targets;
+
+  /// Whether a copy replaces a file that is at its target.
+  final bool overwrite;
+
+  /// Makes the change [kind] to [paths].
+  const Batch(this.kind, this.paths)
+    : parts = const [],
+      targets = const [],
+      overwrite = false;
+
+  /// Copies each of [paths] to its [targets], through its [parts].
+  const Batch.copy(
+    this.paths,
+    this.parts,
+    this.targets, {
+    required this.overwrite,
+  }) : kind = BatchKind.copy;
+
+  @override
+  List<String> get conflicts => kind == BatchKind.copy ? targets : paths;
+
+  @override
+  bool get coversTree => kind == BatchKind.rmdir;
 }
 
 /// Writes the buffer to a range of a file.
@@ -636,8 +724,8 @@ final class InjectRefuseCopy extends Request<void> implements Injection {
   const InjectRefuseCopy();
 }
 
-/// Test only: the next change of a path (a rename, a delete, a mkdir or an
-/// rmdir) is done, and its reply lost to a connection failure, as when the
+/// Test only: the next change of a path (a rename, a delete, a mkdir, an
+/// rmdir, a file created whole or a batch) is done, and its reply lost to a connection failure, as when the
 /// connection drops between the two.
 final class InjectLoseReply extends Request<void> implements Injection {
   /// Arms it.
@@ -777,6 +865,10 @@ final class Init {
   /// in progress, so this one keeps those of the calls still in the queue.
   final int? cancelFd;
 
+  /// The session of the lost connection this worker takes the place of,
+  /// which the server closes at the logon; 0 for none.
+  final int previousSession;
+
   /// The argument of a worker for [params].
   const Init(
     this.replies,
@@ -788,6 +880,7 @@ final class Init {
     this.subRead = pipelineSubRead,
     this.interruptFd,
     this.cancelFd,
+    this.previousSession = 0,
   });
 }
 
@@ -834,8 +927,11 @@ final class Ready {
   /// Where the main isolate sends [Request]s.
   final SendPort commands;
 
+  /// The id of the worker's session on the server.
+  final int session;
+
   /// The connected worker's first message.
-  const Ready(this.commands);
+  const Ready(this.commands, this.session);
 }
 
 /// A request on its way to the worker. [id] 0 asks for no reply.
