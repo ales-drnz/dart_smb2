@@ -292,9 +292,17 @@ final class Smb2Pipeline {
     return _queue(
       path,
       (ctx, status, _) {
-        if (status >= 0) debugFileCompounds++;
+        if (status == length) debugFileCompounds++;
         done(
-          status < 0 ? _replyError(ctx, 'Write failed', status, path) : null,
+          status < 0
+              ? _replyError(ctx, 'Write failed', status, path)
+              : status != length
+              ? Smb2Exception(
+                  'The server wrote $status of $length bytes',
+                  type: Smb2ErrorType.io,
+                  path: path,
+                )
+              : null,
         );
       },
       (name, id) => smb2_write_file_async(

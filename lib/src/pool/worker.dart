@@ -155,6 +155,10 @@ final class Worker {
   /// reconnects the slot.
   void Function()? onLost;
 
+  /// Called when a caller gives up on a request that changes the share, with
+  /// what completes once the worker is done with it, or gone.
+  void Function(Mutation request, Future<void> ended)? onAbandoned;
+
   /// Whether the isolate has exited, or [close] was called.
   bool get isDead => _dead;
 
@@ -464,7 +468,10 @@ final class Worker {
           return;
         }
         if (_pending.remove(id) == null) return;
-        _abandoned[id] = _Abandoned(request, chunk);
+        final abandoned = _abandoned[id] = _Abandoned(request, chunk);
+        if (request case final Mutation mutation) {
+          onAbandoned?.call(mutation, abandoned.ended.future);
+        }
         // A pipelined worker stops what it has not sent of the call: the
         // sub-reads of a read, or the call itself while it waits its turn.
         if (_wake != null && abortable(request)) post(AbortCall(id));
@@ -500,6 +507,7 @@ final class Worker {
           final abandoned = _abandoned.remove(id);
           abandoned?.chunk?.release();
           _dispose(abandoned?.request, value);
+          abandoned?.ended.complete();
           return;
         }
         _interrupted = false;
@@ -518,6 +526,7 @@ final class Worker {
         _active = DateTime.now();
         final abandoned = _abandoned.remove(id);
         abandoned?.chunk?.release();
+        abandoned?.ended.complete();
         if (abandoned != null) _interrupted = true;
         if (abandoned != null && message.toException().isNetworkFailure) {
           onLost?.call();
@@ -619,6 +628,7 @@ final class Worker {
     }
     for (final a in _abandoned.values) {
       if (a.chunk != null) _orphans.add(a.chunk!);
+      a.ended.complete();
     }
     _abandoned.clear();
     if (_exited) {
@@ -715,5 +725,6 @@ final class _Pending<T> {
 final class _Abandoned {
   final Request<Object?> request;
   final NativeChunk? chunk;
-  const _Abandoned(this.request, this.chunk);
+  final Completer<void> ended = Completer();
+  _Abandoned(this.request, this.chunk);
 }

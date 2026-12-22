@@ -141,9 +141,23 @@ final class _Server {
     return hit;
   }
 
+  /// The call being served.
+  int _serving = 0;
+
+  /// Whether the call being served was cancelled meanwhile.
+  bool _cancelledMeanwhile() {
+    final fd = cancelFd;
+    if (fd == null || _serving == 0) return false;
+    _cancelled.addAll(WakeChannel.readTokens(fd));
+    return _cancelled.contains(_serving);
+  }
+
   /// The calls a cancellation interrupts, freeing the worker at once (see
-  /// [abortable]).
-  static bool _interruptible(Request<Object?> r) => abortable(r);
+  /// [abortable]). Not the writes of whole files, which stop between two
+  /// requests: the server may still carry out one on its way, over what a
+  /// later call writes, so the pool has to know when it is done.
+  static bool _interruptible(Request<Object?> r) =>
+      abortable(r) && r is! WriteFile && r is! WriteRange;
 
   void handle(Call c) {
     final r = c.request;
@@ -166,6 +180,7 @@ final class _Server {
       return;
     }
     final async = this.async;
+    _serving = c.id;
     try {
       if (async == null && c.id == 0 && r is CloseHandle) {
         final h = handles.remove(r.id);
@@ -443,7 +458,8 @@ final class _Server {
     );
   }
 
-  /// A [WriteFile] (with [truncate]) or a [WriteRange] (at [offset]).
+  /// A [WriteFile] (with [truncate]) or a [WriteRange] (at [offset]),
+  /// stopped before its next request when its caller gives up.
   void _write(
     String path,
     int buffer,
@@ -462,7 +478,13 @@ final class _Server {
     if (once) return;
     final h = client.openFileWrite(path, truncate: truncate);
     try {
-      client.writeNative(h, buffer, length, offset: offset);
+      client.writeNative(
+        h,
+        buffer,
+        length,
+        offset: offset,
+        stop: _cancelledMeanwhile,
+      );
     } finally {
       client.closeHandle(h);
     }

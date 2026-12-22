@@ -494,7 +494,8 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   /// whole, though a listing may show it empty for an instant. It is sent
   /// whole, so a cancellation meanwhile waits for it, 5 seconds at most, and
   /// the upload succeeds when it did. Only when the connection is lost, or
-  /// answers nothing, may the call fail and the whole file be there.
+  /// answers nothing or too slowly for those 5 seconds, or [onProgress]
+  /// throws, may the call fail and the whole file be there.
   Future<int> uploadFile(
     String source,
     String path, {
@@ -641,7 +642,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     Future<T> Function(String part) write,
     Smb2CancelToken? cancelToken, {
     bool overwrite = true,
-  }) async {
+  }) => _undoable(() async {
     final part = '$path.part-${_partSuffix()}';
     try {
       final result = await write(part);
@@ -651,11 +652,11 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
         null,
       );
       return result;
-    } catch (_) {
-      if (!_closed) await _removePart(part);
+    } catch (e) {
+      if (!_closed) await _cleanedUp(_removePart(part), e);
       rethrow;
     }
-  }
+  });
 
   /// Copies the file [source] to [destination] on the share and returns
   /// the bytes copied.

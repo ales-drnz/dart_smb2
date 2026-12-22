@@ -2115,9 +2115,11 @@ void main() {
 
     test('from a write, whose buffer is freed', () async {
       final other = scratch.path('interrupted_write.bin');
+      final handle = await pool.openFileWrite(other);
       await freesTheWorker(
-        (token) => pool.writeFile(other, data, cancelToken: token),
+        (token) => pool.writeToHandle(handle, data, cancelToken: token),
       );
+      await pool.closeHandle(handle);
       await pool.writeFile(other, data.sublist(0, 4096));
       expect(await pool.readFile(other), data.sublist(0, 4096));
     });

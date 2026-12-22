@@ -399,6 +399,11 @@ final class Smb2Pool extends _PoolCore
       await Future.wait([for (final slot in _slots) ?slot.echo]);
       await Future<void>.delayed(Duration.zero);
     }
+    if (_undoing.isNotEmpty) {
+      await Future.wait(
+        _undoing.toList(),
+      ).timeout(_undoLimit, onTimeout: () => const []);
+    }
     _closed = true;
     _closing.cancel();
     _refusalRetry?.cancel();

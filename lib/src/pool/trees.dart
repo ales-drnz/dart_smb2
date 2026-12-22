@@ -272,6 +272,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     Batch batch,
     Smb2CancelToken? cancelToken, {
     void Function()? late,
+    bool undoing = false,
   }) async {
     try {
       return await _settle<List<int>>(
@@ -279,6 +280,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
         path: batch.paths.first,
         cancelToken: cancelToken,
         late: late,
+        undoing: undoing,
       );
     } on Smb2Exception catch (e) {
       if (e.isCancelled || _closed) rethrow;
@@ -486,7 +488,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     List<(String, int)> files,
     bool overwrite,
     Smb2CancelToken? cancelToken,
-  ) async {
+  ) => _undoable(() async {
     final targets = [for (final (name, _) in files) _under(dst, name)];
     final parts = [for (final to in targets) '$to.part-${_partSuffix()}'];
     final List<int>? not;
@@ -501,9 +503,9 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
         cancelToken,
         late: () => _removeParts(parts).ignore(),
       );
-    } catch (_) {
+    } catch (e) {
       // Cancelled, or no connection left: as below.
-      if (!_closed) await _removeParts(parts);
+      if (!_closed) await _cleanedUp(_removeParts(parts), e);
       rethrow;
     }
     if (not != null) {
@@ -520,7 +522,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
       if (!await _isCopied(targets[i], file.$2, cancelToken)) left.add(file);
     }
     return left;
-  }
+  });
 
   /// Whether a file of [size] bytes is at [path]: the rename that put it
   /// there came after all of its content.
@@ -542,7 +544,12 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
   /// connection to do it on, the next reconnect does.
   Future<void> _removeParts(List<String> parts) async {
     try {
-      if (await _batch(Batch(BatchKind.delete, parts), null) != null) return;
+      final not = await _batch(
+        Batch(BatchKind.delete, parts),
+        null,
+        undoing: true,
+      );
+      if (not != null) return;
     } on Smb2Exception {
       // As below.
     }

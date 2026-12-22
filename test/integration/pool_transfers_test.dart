@@ -7,7 +7,9 @@
 @Tags(['integration'])
 library;
 
+import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
@@ -617,6 +619,85 @@ void main() {
     });
   });
 
+  group('what a cancelled or cut short change leaves', () {
+    test('a change waits for a cancelled one of the same path', () async {
+      final pool = await connectPool();
+      try {
+        final path = scratch.path('late');
+        final random = Random(5);
+        for (var i = 0; i < 60; i++) {
+          final token = Smb2CancelToken();
+          final first = pool.writeFile(
+            path,
+            pattern(900 * 1024, i),
+            cancelToken: token,
+          );
+          Timer(Duration(microseconds: random.nextInt(3000)), token.cancel);
+          await first.catchError((Object _) {}, test: _isCancelled);
+          final last = pattern(100 + i, i + 1);
+          await pool.writeFile(path, last);
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          expect(await pool.readFile(path), last, reason: 'round $i');
+        }
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('a cancelled upload leaves no temporary file', () async {
+      final pool = await connectPool();
+      try {
+        final dir = scratch.path('cut');
+        await pool.mkdir(dir);
+        final file = File('${local.path}/cut')
+          ..writeAsBytesSync(pattern(1200 * 1024, 1));
+        final random = Random(6);
+        await Future.wait([
+          for (var i = 0; i < 120; i++)
+            () async {
+              final token = Smb2CancelToken();
+              Timer(Duration(milliseconds: random.nextInt(60)), token.cancel);
+              await pool
+                  .uploadFile(file.path, '$dir/$i', cancelToken: token)
+                  .catchError((Object _) => 0, test: _isCancelled);
+            }(),
+        ]);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(await parts(pool, dir), isEmpty);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('a disconnect leaves no temporary file', () async {
+      final look = await connectPool(workers: 1);
+      try {
+        final dir = scratch.path('gone');
+        await look.mkdir(dir);
+        final small = File('${local.path}/gone_s')
+          ..writeAsBytesSync(pattern(800 * 1024, 1));
+        final large = File('${local.path}/gone_l')
+          ..writeAsBytesSync(pattern(9 << 20, 2));
+        await look.writeFile('$dir/s', pattern(10, 1));
+        for (var i = 0; i < 15; i++) {
+          final pool = await connectPool();
+          final uploads = [
+            for (final (file, to) in [(small, 's'), (large, 'l')])
+              pool
+                  .uploadFile(file.path, '$dir/$to')
+                  .then<Object?>((_) => null, onError: (Object e) => e),
+          ];
+          await Future<void>.delayed(Duration(milliseconds: i));
+          await pool.disconnect();
+          await Future.wait(uploads);
+          expect(await parts(look, dir), isEmpty, reason: 'after $i ms');
+        }
+      } finally {
+        await look.disconnect();
+      }
+    });
+  });
+
   group('native buffers of the pool', () {
     test('a download reuses them and leaves none held', () async {
       final pool = await connectPool();
@@ -873,3 +954,5 @@ void main() {
     });
   });
 }
+
+bool _isCancelled(Object e) => e is Smb2Exception && e.isCancelled;

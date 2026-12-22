@@ -28,9 +28,10 @@ abstract class _PoolCore {
   /// The native buffers of the pool's own transfers.
   final ChunkPool _chunks = ChunkPool();
 
-  /// Closes still on their way to the server, by path: a call that would
-  /// conflict with the open file waits for them (see [Mutation]).
-  final Map<String, Future<void>> _pendingCloses = {};
+  /// The closes still on their way to the server, and the changes whose
+  /// caller gave up and that the server may still make, by path: a call that
+  /// would conflict with one waits for it (see [Mutation]).
+  final Map<String, Future<void>> _heldPaths = {};
 
   /// The server's refusal of the last reconnect (credentials, the share),
   /// while it stands: reconnects fail with it at once, without asking the
@@ -64,6 +65,10 @@ abstract class _PoolCore {
   /// Set as [Smb2Pool.disconnect] is called: no new call is taken.
   bool _ending = false;
 
+  /// The uploads and copies through a temporary file under way, which
+  /// [Smb2Pool.disconnect] leaves the time to remove it.
+  final Set<Future<void>> _undoing = {};
+
   /// Set once the calls made before the disconnect are sent: the workers
   /// are closing.
   bool _closed = false;
@@ -78,6 +83,7 @@ abstract class _PoolCore {
     worker.onLost = () {
       if (!_closed) _reconnect(slot, worker).ignore();
     };
+    worker.onAbandoned = _holdChange;
   }
 
   /// Starts the checks of the idle workers' connections: one that has had
@@ -194,11 +200,38 @@ abstract class _PoolCore {
   @internal
   ChunkPool get chunksForTest => _chunks;
 
-  /// The closes in flight for [key], and with [below] for the paths in the
+  /// Has the calls that conflict with [path] wait for [end].
+  void _holdPath(String path, Future<void> end) {
+    final key = pathKey(path);
+    final before = _heldPaths[key];
+    final pending = before == null
+        ? end
+        : Future.wait([before, end]).then((_) {});
+    _heldPaths[key] = pending;
+    unawaited(
+      pending.whenComplete(() {
+        if (identical(_heldPaths[key], pending)) {
+          _heldPaths.remove(key)?.ignore();
+        }
+      }),
+    );
+  }
+
+  /// Has the calls that conflict with [change], whose caller gave up, wait
+  /// until the worker is done with it at [end], for [_settleLimit] at most:
+  /// a later write is not to be undone by an older one.
+  void _holdChange(Mutation change, Future<void> end) {
+    final bounded = end.timeout(_settleLimit, onTimeout: () {});
+    for (final path in change.conflicts) {
+      _holdPath(path, bounded);
+    }
+  }
+
+  /// What is on its way for [key], and with [below] for the paths in the
   /// directory [key] too.
-  Iterable<Future<void>> _closesOf(String key, {required bool below}) sync* {
-    for (final MapEntry(key: path, value: close) in _pendingCloses.entries) {
-      if (path == key || (below && path.startsWith('$key/'))) yield close;
+  Iterable<Future<void>> _holdsOf(String key, {required bool below}) sync* {
+    for (final MapEntry(key: path, value: end) in _heldPaths.entries) {
+      if (path == key || (below && path.startsWith('$key/'))) yield end;
     }
   }
 
@@ -304,6 +337,7 @@ abstract class _PoolCore {
     NativeChunk Function()? buffer,
     String? path,
     bool idempotent = true,
+    bool undoing = false,
     Smb2CancelToken? cancelToken,
   }) => _dispatch<T, T>(
     request,
@@ -311,6 +345,7 @@ abstract class _PoolCore {
     buffer: buffer,
     path: path,
     idempotent: idempotent,
+    undoing: undoing,
     cancelToken: cancelToken,
   );
 
@@ -318,26 +353,28 @@ abstract class _PoolCore {
   /// value.
   ///
   /// A cancelled [cancelToken] ends the call at once, also while it waits
-  /// for a slot or a reconnect.
+  /// for a slot or a reconnect. One that is [undoing] a change is still sent
+  /// while [Smb2Pool.disconnect] waits for it.
   Future<R> _dispatch<T, R>(
     Request<T> request,
     R Function(Slot slot, T value) result, {
     NativeChunk Function()? buffer,
     String? path,
     bool idempotent = true,
+    bool undoing = false,
     Smb2CancelToken? cancelToken,
   }) async {
-    _ensureOpen(path);
+    undoing ? _ensureStillOpen(path) : _ensureOpen(path);
     cancelToken?.throwIfCancelled(path: path);
-    if (request case final Mutation mutation when _pendingCloses.isNotEmpty) {
+    if (request case final Mutation mutation when _heldPaths.isNotEmpty) {
       // A rename or rmdir of a directory also waits for the files in it:
       // the server refuses one while a file below is open.
-      final closes = [
+      final ends = [
         for (final p in mutation.conflicts)
-          ..._closesOf(pathKey(p), below: mutation.coversTree),
+          ..._holdsOf(pathKey(p), below: mutation.coversTree),
       ];
-      if (closes.isNotEmpty) {
-        await _orCancel(Future.wait(closes), cancelToken, path);
+      if (ends.isNotEmpty) {
+        await _orCancel(Future.wait(ends), cancelToken, path);
       }
     }
     Slot slot =
@@ -424,12 +461,14 @@ abstract class _PoolCore {
     NativeChunk Function()? buffer,
     Smb2CancelToken? cancelToken,
     void Function()? late,
+    bool undoing = false,
   }) {
     final call = _run<T>(
       request,
       buffer: buffer,
       path: path,
       idempotent: false,
+      undoing: undoing,
       cancelToken: cancelToken,
     );
     if (cancelToken == null) return call;
@@ -437,6 +476,9 @@ abstract class _PoolCore {
     Timer? limit;
     final unregister = cancelToken.register(() {
       limit = Timer(_settleLimit, () {
+        if (request case final Mutation change) {
+          _holdChange(change, call.then((_) {}, onError: (_) {}));
+        }
         settled.completeError(cancelToken.cancelledException(path: path));
       });
     });
@@ -737,12 +779,13 @@ abstract class _PoolCore {
   ///
   /// A server that has restarted may give the ids of the old sessions out
   /// again (ksmbd counts from 1), so that [lost] would name a session in
-  /// use. It is not named when a live worker has it; and once a login gets
-  /// the id of a session that was lost, no id from before it is.
+  /// use. It is not named when a live worker has it, nor when it is as small
+  /// as a count, since it may be another client's then; and once a login
+  /// gets the id of a session that was lost, no id from before it is.
   Future<Worker> _connect(Slot slot, int lost) async {
-    final free = _slots.every(
-      (s) => !s.worker.isUsable || s.worker.session != lost,
-    );
+    final free =
+        lost.toUnsigned(64) >> 16 != 0 &&
+        _slots.every((s) => !s.worker.isUsable || s.worker.session != lost);
     final worker = await Worker.spawn(
       _params,
       abort: _closing,
@@ -764,13 +807,31 @@ abstract class _PoolCore {
   /// connection to do it on, the next reconnect does.
   Future<void> _removePart(String part) async {
     try {
-      await _run<void>(DeleteFile(part), path: part);
+      await _run<void>(DeleteFile(part), path: part, undoing: true);
     } on Smb2Exception catch (e) {
       if (!_ending && (e.isNetworkFailure || _refusal != null)) {
         _leftovers.add(part);
       }
     }
   }
+
+  /// Runs [change], which goes through temporary files that it removes when
+  /// it fails, and has [Smb2Pool.disconnect] wait for them.
+  Future<T> _undoable<T>(Future<T> Function() change) {
+    final done = Completer<void>();
+    _undoing.add(done.future);
+    return change().whenComplete(() {
+      _undoing.remove(done.future);
+      done.complete();
+    });
+  }
+
+  /// Waits for [removal], the clean-up after [error]; after a cancellation
+  /// for [_settleLimit] at most, and it goes on alone.
+  Future<void> _cleanedUp(Future<void> removal, Object error) =>
+      error is Smb2Exception && error.isCancelled
+      ? removal.timeout(_settleLimit, onTimeout: () {})
+      : removal;
 
   /// Removes the [_leftovers], now that a worker is connected.
   void _removeLeftovers() {
@@ -878,6 +939,10 @@ Worker _workerOf(Object outcome) => outcome is Worker
 /// How long a cancelled call waits for a change of the share under way: as
 /// long as a [Probe] for its echo.
 const Duration _settleLimit = Duration(seconds: _probeSeconds);
+
+/// How long a disconnect waits for the uploads and copies it cuts short to
+/// remove their temporary files.
+const Duration _undoLimit = Duration(seconds: 3);
 
 /// How long a login waits for the one ahead of it.
 const Duration _firstLoginWait = Duration(seconds: 3);

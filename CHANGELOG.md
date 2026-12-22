@@ -28,6 +28,7 @@
 
 **Changed**
 - `uploadFile` of a new file of up to 1 MiB takes one round trip instead of four, and two instead of four when it replaces one. The new file goes straight to its path: nobody can open it before it is whole, but a listing may show it empty for an instant. Cancelled while it is sent, the call waits up to 5 seconds and succeeds when the file arrived.
+- A cancelled `writeFile` or `writeFileRange` stops before its next request, instead of leaving the one in flight behind on a worker already serving other calls.
 - `downloadToFile`, and a `copy` that goes through this machine, open the file with its first part: a file of up to 960 KiB takes one round trip instead of three. `onProgress` gets that part first.
 - `copyTree` and `rmdir(recursive: true)` keep up to 64 small files or directories in flight on each worker, instead of one: 200 small files over a 20 ms link are copied in a third of a second, not in seven.
 - A worker that reconnects has the server close its lost session at once: files it had open are no longer in use until the server notices.
@@ -50,6 +51,8 @@
 - The calls made together after a long idle are spread over the workers, instead of all going to the first ones checked.
 - On a `pipelined` worker, a call made after another had lost the connection fails and reconnects at once, instead of waiting out the timeout, or for ever with none.
 - Handles left open on a line that died no longer add up their timeouts: neither before the next call or `checkConnections`, nor in a worker that outlived `disconnect`.
+- A write or another change of a path made after a cancelled one waits until the server is done with the older one, instead of being overwritten by it now and then.
+- A cancelled `uploadFile` or `copy` no longer leaves its temporary file when the server opens it after its removal, and a `disconnect` leaves them the time to remove it.
 - Calls on one handle keep their order when the line drops or a call times out: a write repeated after the reconnect no longer lands over a later one.
 - An upload or a copy that fails because the line is down removes its temporary file at the next reconnect, instead of leaving it on the server.
 - A reconnect that failed ended the app, or left a call waiting for ever, when the call was made in an error zone (`runZonedGuarded`).

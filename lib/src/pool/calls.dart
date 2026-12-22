@@ -448,19 +448,7 @@ mixin _PoolCalls on _PoolCore {
     final done = started.isEmpty
         ? _sendClose(handle)
         : Future.wait(started).then((_) => _sendClose(handle));
-    final key = pathKey(handle.path);
-    final before = _pendingCloses[key];
-    final pending = before == null
-        ? done
-        : Future.wait([before, done]).then((_) {});
-    _pendingCloses[key] = pending;
-    unawaited(
-      pending.whenComplete(() {
-        if (identical(_pendingCloses[key], pending)) {
-          _pendingCloses.remove(key)?.ignore();
-        }
-      }),
-    );
+    _holdPath(handle.path, done);
     await done;
   }
 

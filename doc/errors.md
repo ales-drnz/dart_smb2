@@ -7,10 +7,13 @@ Every call on a connected pool takes an `Smb2CancelToken`, except `closeHandle` 
 | The call | Waiting for its worker | On a sync worker | On a pipelined worker |
 | :--- | :--- | :--- | :--- |
 | A read, listing, stat or open for reading | never sent | interrupted, the connection stays up | what is in flight finishes, its result dropped; a read's sub-reads not yet sent, and a call still waiting its turn on the worker, are not sent |
-| `writeFile`, `writeFileRange`, a write to a handle | never sent | interrupted: part of the data may be written | a write to a handle: what is in flight finishes and the rest is not sent, so part of the data may be written; the others finish on the server, their result dropped |
+| A write to a handle | never sent | interrupted: part of the data may be written | what is in flight finishes and the rest is not sent: part of the data may be written |
+| `writeFile`, `writeFileRange` | never sent | the request in flight finishes and the rest is not sent: part of the data may be written | as on a sync worker |
 | `mkdir`, `rmdir`, `rename`, `deleteFile` | never sent | runs to its end | runs to its end |
 
-A file a cancelled call opened is closed. `uploadFile` writes to a temporary file and renames it into place only when complete, so a cancelled upload leaves the destination as it was. A new file of up to 1 MiB goes in one request instead: cancelled while it is sent, the call waits for it, 5 seconds at most, and succeeds when the file arrived whole.
+A later call of the pool that changes the same path waits for what a cancelled one still has on its way, 5 seconds at most, so an older write never lands over a newer one.
+
+A file a cancelled call opened is closed. `uploadFile` writes to a temporary file and renames it into place only when complete, so a cancelled upload leaves the destination as it was. A new file of up to 1 MiB goes in one request instead: cancelled while it is sent, the call waits for it, 5 seconds at most, and succeeds when the file arrived whole. On a link too slow to finish in that time it fails, and the file may still arrive.
 
 ```dart
 final token = Smb2CancelToken();

@@ -949,13 +949,16 @@ final class Smb2Client implements Finalizable {
   }
 
   /// Writes [length] bytes from the native buffer at [address] to [handle]
-  /// at [offset]. The buffer stays the caller's.
+  /// at [offset]. The buffer stays the caller's. Fails with
+  /// [Smb2ErrorType.cancelled] before the first request that [stop] says not
+  /// to send.
   @internal
   void writeNative(
     Smb2Handle handle,
     int address,
     int length, {
     int offset = 0,
+    bool Function()? stop,
   }) {
     final fh = _live(handle);
     _checkRange(offset, length, handle.path);
@@ -964,6 +967,13 @@ final class Smb2Client implements Finalizable {
     final chunk = max > 0 ? max : _writeChunkFallback;
     var done = 0;
     while (done < length) {
+      if (stop != null && stop()) {
+        throw Smb2Exception(
+          'Cancelled after $done of $length bytes',
+          type: Smb2ErrorType.cancelled,
+          path: handle.path,
+        );
+      }
       final want = length - done < chunk ? length - done : chunk;
       final n = smb2_pwrite(_ctx, fh, buf + done, want, offset + done);
       if (n < 0) throw _error(_ctx, 'Write failed', rc: n, path: handle.path);
