@@ -119,6 +119,8 @@ it.
 | `paced_stream` | the same while a stream is taken at 8 MiB/s | ms |
 | `upload`, `download`, `copy` | `--big-mib` each way, and server side | MiB/s |
 | `copy_tree` | `copyTree` of 200 files of 16 KiB | ms |
+| `upload_small` | `uploadFile` of 60 new files of 20 KiB at once | ms |
+| `rmdir_tree` | recursive `rmdir` of 20 directories of 10 files | ms |
 
 The first eight run by default; `--tests all` runs every one. Each timed
 test makes one untimed call first. The per-call tests take `--reps` ×

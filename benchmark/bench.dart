@@ -53,6 +53,8 @@ const _allTests = [
   'download',
   'copy',
   'copy_tree',
+  'upload_small',
+  'rmdir_tree',
 ];
 
 /// The round trips per call the smoke check allows, by test.
@@ -716,5 +718,37 @@ Future<void> _run(
         (_) => pool.copyTree('$scratch/tree', '$scratch/copy_${copies++}'),
       );
       _emit(test, ms, 'ms', extra: {'files': 200, 'bytes_each': 16 * 1024});
+    case 'upload_small':
+      // 60 files of 20 KiB, all at once, to names that are free.
+      final file = File('${local.path}/small')
+        ..writeAsBytesSync(Uint8List(20 * 1024));
+      await pool.mkdir('$scratch/up', recursive: true);
+      var round = 0;
+      final ms = await _timeCalls(reps, (_) {
+        final n = round++;
+        return Future.wait([
+          for (var i = 0; i < 60; i++)
+            pool.uploadFile(file.path, '$scratch/up/${n}_$i.bin'),
+        ]);
+      });
+      _emit(test, ms, 'ms', extra: {'files': 60, 'bytes_each': 20 * 1024});
+    case 'rmdir_tree':
+      // 20 directories of 10 empty files; the trees are made beforehand,
+      // one for the untimed call too.
+      for (var n = 0; n <= reps; n++) {
+        for (var d = 0; d < 20; d++) {
+          await pool.mkdir('$scratch/rm_$n/d$d', recursive: true);
+          await Future.wait([
+            for (var f = 0; f < 10; f++)
+              pool.writeFile('$scratch/rm_$n/d$d/f$f', Uint8List(0)),
+          ]);
+        }
+      }
+      var removed = 0;
+      final ms = await _timeCalls(
+        reps,
+        (_) => pool.rmdir('$scratch/rm_${removed++}', recursive: true),
+      );
+      _emit(test, ms, 'ms', extra: {'files': 200, 'dirs': 21});
   }
 }
