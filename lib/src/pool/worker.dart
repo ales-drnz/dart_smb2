@@ -210,6 +210,18 @@ final class Worker {
     }
   }
 
+  static WakeChannel _openChannel(String what) {
+    try {
+      return WakeChannel.open();
+    } catch (e) {
+      throw Smb2Exception(
+        'Cannot make the $what channel of a worker: $e',
+        type: Smb2ErrorType.state,
+        cause: e,
+      );
+    }
+  }
+
   static Future<Worker> _spawn(
     ConnectParams params,
     Smb2CancelToken? abort,
@@ -219,26 +231,13 @@ final class Worker {
   ) async {
     final first = Completer<Object?>();
     // A pipelined worker's wake-up channel, or a sync worker's interrupt.
-    final WakeChannel channel;
-    try {
-      channel = WakeChannel.open();
-    } catch (e) {
-      throw Smb2Exception(
-        'Cannot make the wake-up channel of a worker: $e',
-        type: Smb2ErrorType.state,
-        cause: e,
-      );
-    }
+    final channel = _openChannel('wake-up');
     final WakeChannel cancels;
     try {
-      cancels = WakeChannel.open();
-    } catch (e) {
+      cancels = _openChannel('cancel');
+    } catch (_) {
       channel.close();
-      throw Smb2Exception(
-        'Cannot make the cancel channel of a worker: $e',
-        type: Smb2ErrorType.state,
-        cause: e,
-      );
+      rethrow;
     }
     final wake = params.pipelined ? channel : null;
     final interrupt = params.pipelined ? null : channel;

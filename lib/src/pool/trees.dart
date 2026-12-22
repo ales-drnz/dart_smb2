@@ -390,26 +390,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
         files.add((step.name, st.size));
       }
     }
-    // The directories this call made: nothing in them can be in the way.
-    final made = <String>{};
-    if (dst.isNotEmpty && await _makeDir(dst, cancelToken, parentsToo: true)) {
-      made.add('');
-    }
-    // Each level once the one above is there.
-    for (final depth in byDepth.keys.toList()..sort()) {
-      final names = {
-        for (final name in byDepth[depth]!) _under(dst, name): name,
-      };
-      await _inBatches(
-        names.keys.toList(),
-        BatchKind.mkdir,
-        (path) async {
-          if (await _makeDir(path, cancelToken)) made.add(names[path]!);
-        },
-        made: (path) => made.add(names[path]!),
-        cancelToken: cancelToken,
-      );
-    }
+    final made = await _makeDirs(dst, byDepth, cancelToken);
     bool fresh(String name) {
       final slash = name.lastIndexOf('/');
       return made.contains(slash < 0 ? '' : name.substring(0, slash));
@@ -474,6 +455,35 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
       }
     });
     return done;
+  }
+
+  /// Makes [dst] and the directories below it named in [byDepth], each level
+  /// once the one above is there, and returns the names of those that were
+  /// not there: nothing in them can be in the way of a copy.
+  Future<Set<String>> _makeDirs(
+    String dst,
+    Map<int, List<String>> byDepth,
+    Smb2CancelToken? cancelToken,
+  ) async {
+    final made = <String>{};
+    if (dst.isNotEmpty && await _makeDir(dst, cancelToken, parentsToo: true)) {
+      made.add('');
+    }
+    for (final depth in byDepth.keys.toList()..sort()) {
+      final names = {
+        for (final name in byDepth[depth]!) _under(dst, name): name,
+      };
+      await _inBatches(
+        names.keys.toList(),
+        BatchKind.mkdir,
+        (path) async {
+          if (await _makeDir(path, cancelToken)) made.add(names[path]!);
+        },
+        made: (path) => made.add(names[path]!),
+        cancelToken: cancelToken,
+      );
+    }
+    return made;
   }
 
   static int _bytesOf(List<(String, int)> files) =>
