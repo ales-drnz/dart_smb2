@@ -124,7 +124,7 @@ abstract class _PoolCore {
     }
     if (underWay != null) {
       final outcome = await underWay;
-      if (outcome is! Smb2Exception || !outcome.isNetworkFailure) return;
+      if (outcome is! Smb2Exception || _isRefusal(outcome)) return;
       if (_closed) return;
     }
     // Back to the first of the retries' intervals, should it fail again.
@@ -629,11 +629,13 @@ abstract class _PoolCore {
       handle.reopen(
         (worker) => worker.call<int>(
           handle.writable
-              // Never truncate again: the data written so far must stay.
+              // Never emptied or made again: the data written so far must
+              // be there.
               ? OpenWrite(
                   handle.path,
                   truncate: false,
                   temporary: handle.temporary,
+                  create: false,
                 )
               : Open(handle.path),
           path: handle.path,
@@ -710,7 +712,7 @@ abstract class _PoolCore {
       if (outcome is Worker) {
         slot.failures = 0;
         _removeLeftovers();
-      } else if (outcome is Smb2Exception && !outcome.isNetworkFailure) {
+      } else if (outcome is Smb2Exception && _isRefusal(outcome)) {
         _refuse(outcome);
       } else {
         _scheduleRetry(slot);
@@ -765,7 +767,7 @@ abstract class _PoolCore {
     try {
       return await _connect(slot, lost);
     } on Smb2Exception catch (e) {
-      if (!e.isNetworkFailure && !_closed) _refuse(e);
+      if (_isRefusal(e) && !_closed) _refuse(e);
       rethrow;
     } finally {
       _firstLogin = null;
@@ -804,12 +806,13 @@ abstract class _PoolCore {
   }
 
   /// Removes [part], the temporary file of a failed upload or copy. With no
-  /// connection to do it on, the next reconnect does.
+  /// connection to do it on, or while another client has it open, the next
+  /// reconnect does.
   Future<void> _removePart(String part) async {
     try {
       await _run<void>(DeleteFile(part), path: part, undoing: true);
     } on Smb2Exception catch (e) {
-      if (!_ending && (e.isNetworkFailure || _refusal != null)) {
+      if (!_ending && (e.isTransient || _refusal != null)) {
         _leftovers.add(part);
       }
     }
@@ -857,6 +860,12 @@ abstract class _PoolCore {
     });
   }
 
+  /// Whether a reconnect that failed with [e] was refused, and would be
+  /// again: not when the server, or this machine, was only short of
+  /// something for the moment. A failure of an unknown type counts as a
+  /// refusal: it may be a login, and those are not tried in a row.
+  static bool _isRefusal(Smb2Exception e) => !e.isTransient;
+
   /// Holds [refusal] for every reconnect of the pool, and tries one slot
   /// again after [Smb2Pool.debugRefusedRetry]; when it connects, the other dead slots
   /// follow. One login attempt per interval, however many workers and
@@ -879,7 +888,7 @@ abstract class _PoolCore {
         // The refusal stands for every other call until this login ends.
         await _reconnect(dead.first, dead.first.worker, afterRefusal: true);
       } on Smb2Exception catch (e) {
-        if (!e.isNetworkFailure) return; // Refused again: a new timer is set.
+        if (_isRefusal(e)) return; // Refused again: a new timer is set.
         // Nothing says that the server still refuses: back to the retries.
         _refusal = null;
         dead.skip(1).forEach(_scheduleRetry);

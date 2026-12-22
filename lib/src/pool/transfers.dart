@@ -321,9 +321,23 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   }) => _writeThrough(
     path,
     (writer) async {
-      await for (final chunk in chunks) {
-        cancelToken?.throwIfCancelled(path: path);
-        if (chunk.isNotEmpty) await writer.addBytes(chunk);
+      final source = StreamIterator(chunks);
+      try {
+        // A source that stalls does not hold a cancelled call.
+        while (await _orCancel(source.moveNext(), cancelToken, path)) {
+          final chunk = source.current;
+          if (chunk.isNotEmpty) await writer.addBytes(chunk);
+        }
+      } catch (_) {
+        final end = source.cancel();
+        // A source that stalls may not end either: a cancelled call does
+        // not wait for it.
+        if (cancelToken?.isCancelled ?? false) {
+          end.ignore();
+        } else {
+          await end.catchError((Object _) {});
+        }
+        rethrow;
       }
     },
     length: length,
@@ -482,8 +496,8 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   /// written: the counterpart of [downloadToFile].
   ///
   /// The file is read in chunks of [chunkSize] and written to a temporary
-  /// file next to [path] (`<path>.part-<random>`), which replaces [path]
-  /// only once complete (a rename with `overwrite`), so readers of [path]
+  /// file next to [path] (`<path>.part-<random>`, a long name cut to fit),
+  /// which replaces [path] only once complete (a rename with `overwrite`), so readers of [path]
   /// never see half a file. A failure or a cancellation through
   /// [cancelToken] removes the temporary file and throws; [path] is left as
   /// it was. [onProgress] gets the bytes the server has taken and the file
@@ -643,7 +657,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     Smb2CancelToken? cancelToken, {
     bool overwrite = true,
   }) => _undoable(() async {
-    final part = '$path.part-${_partSuffix()}';
+    final part = _partOf(path);
     try {
       final result = await write(part);
       cancelToken?.throwIfCancelled(path: path);
@@ -867,6 +881,28 @@ Smb2Exception _shrank(int received, int size, String path) => Smb2Exception(
   path: path,
 );
 
+/// A new name for a temporary file next to [path]: its name, cut when the
+/// whole would be longer than the 255 bytes most file systems take, and a
+/// random end. A backslash separates names too with [windows], as on a
+/// share.
+String _partOf(String path, {bool windows = true}) {
+  final end = '.part-${_partSuffix()}';
+  final start = path.lastIndexOf(windows ? RegExp(r'[/\\]') : '/') + 1;
+  final kept = StringBuffer(path.substring(0, start));
+  var room = 255 - end.length;
+  for (final rune in path.substring(start).runes) {
+    room -= switch (rune) {
+      < 0x80 => 1,
+      < 0x800 => 2,
+      < 0x10000 => 3,
+      _ => 4,
+    };
+    if (room < 0) break;
+    kept.writeCharCode(rune);
+  }
+  return '$kept$end';
+}
+
 /// The random end of a temporary file's name: 16 hex digits, so two
 /// transfers to the same path do not meet (the remote one is opened without
 /// a check that it is new).
@@ -879,7 +915,7 @@ String _partSuffix() {
 /// A new, empty file next to [destination] for a download to fill.
 Future<File> _createPart(String destination) async {
   for (var attempt = 0; ; attempt++) {
-    final part = File('$destination.part-${_partSuffix()}');
+    final part = File(_partOf(destination, windows: Platform.isWindows));
     try {
       return await part.create(exclusive: true);
     } on FileSystemException {

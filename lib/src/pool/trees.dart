@@ -500,7 +500,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     Smb2CancelToken? cancelToken,
   ) => _undoable(() async {
     final targets = [for (final (name, _) in files) _under(dst, name)];
-    final parts = [for (final to in targets) '$to.part-${_partSuffix()}'];
+    final parts = [for (final to in targets) _partOf(to)];
     final List<int>? not;
     try {
       not = await _batch(

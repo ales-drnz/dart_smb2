@@ -1104,6 +1104,17 @@ Smb2Handle openTemporaryWrite(
   shareDelete: true,
 );
 
+/// Opens [path] on [client] for writing after the connection it was open on
+/// was lost: neither emptied nor made again. A file that is gone was removed
+/// or renamed by someone else meanwhile, and a new one in its place would
+/// hold only what is written from now on.
+@internal
+Smb2Handle openWriteAgain(
+  Smb2Client client,
+  String path, {
+  required bool temporary,
+}) => client._open(path, _flags.wronly, shareDelete: temporary);
+
 /// The listing of [path] by [client], with the file ids of its `.` and
 /// `..` entries, 0 when the server lists none. Samba gives `..` the id of
 /// the real parent, so a directory whose `..` is not the directory it was

@@ -86,3 +86,5 @@ When a call fails with a network failure, the pool replaces the worker with a ne
 <img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/reconnect_changes.png" width="100%" alt="A rename after a dropped connection: once reconnected, the pool looks at the share; if the change is there the call succeeds, if not it is sent again once, and otherwise the error reaches you">
 
 Open handles are reopened on the new worker before their next call. While a worker cannot reconnect, the others take its calls and it keeps trying in the background, up to 32 seconds apart; `checkConnections` has it try at once, as when the device is back on the network. After a refused login it tries once every 5 minutes.
+
+A file is reopened by its path. A write fails with `notFound` when nothing is there any more, but a read or a write goes on in whatever file has that path by then. When someone else may replace a file you are reading, compare its size and time with `stat` before and after; to replace one that others change, use `uploadFile`, which writes a temporary file of its own.

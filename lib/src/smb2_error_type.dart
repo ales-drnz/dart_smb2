@@ -235,6 +235,9 @@ const _ntStatus = <int, Smb2ErrorType>{
   0xC000009A: Smb2ErrorType.inUse, // INSUFFICIENT_RESOURCES
   0xC000011F: Smb2ErrorType.inUse, // TOO_MANY_OPENED_FILES
   0xC0000205: Smb2ErrorType.inUse, // INSUFF_SERVER_RESOURCES
+  0xC00000CE: Smb2ErrorType.inUse, // TOO_MANY_SESSIONS
+  0xC00000D0: Smb2ErrorType.inUse, // REQUEST_NOT_ACCEPTED (server full)
+  0xC0000246: Smb2ErrorType.inUse, // CONNECTION_COUNT_LIMIT
   // Space
   0xC000007F: Smb2ErrorType.diskFull, // DISK_FULL
   0xC0000044: Smb2ErrorType.diskFull, // QUOTA_EXCEEDED
@@ -263,6 +266,8 @@ const _ntStatus = <int, Smb2ErrorType>{
   0xC000023C: Smb2ErrorType.connection, // NETWORK_UNREACHABLE
   0xC000023D: Smb2ErrorType.connection, // HOST_UNREACHABLE
   0xC000035C: Smb2ErrorType.connection, // NETWORK_SESSION_EXPIRED
+  // libsmb2's own: the connection of the call is closed already
+  0xFFFFFFFF: Smb2ErrorType.connection, // SHUTDOWN
   0xC00000B5: Smb2ErrorType.timeout, // IO_TIMEOUT
   0xC0000120: Smb2ErrorType.cancelled, // CANCELLED
 };

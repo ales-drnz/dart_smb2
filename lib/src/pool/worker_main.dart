@@ -363,11 +363,18 @@ final class _Server {
         // A short read cuts the bytes the open brought, as it does those of
         // a handle read asked for as far as the file goes.
         return (_keep(h), NativeBytes(address, faults.readLength(n)), size);
-      case OpenWrite(:final path, :final truncate, :final temporary):
+      case OpenWrite(
+        :final path,
+        :final truncate,
+        :final temporary,
+        :final create,
+      ):
         return _keep(
-          temporary
-              ? openTemporaryWrite(client, path, truncate: truncate)
-              : client.openFileWrite(path, truncate: truncate),
+          create
+              ? temporary
+                    ? openTemporaryWrite(client, path, truncate: truncate)
+                    : client.openFileWrite(path, truncate: truncate)
+              : openWriteAgain(client, path, temporary: temporary),
         );
       case ReadHandle(:final id, :final offset, :final length):
         final h = _handle(id, 'Read');

@@ -19,6 +19,9 @@ void main() {
       0xC0000103: Smb2ErrorType.notADirectory,
       0xC00000BA: Smb2ErrorType.isADirectory,
       0xC0000043: Smb2ErrorType.inUse, // SHARING_VIOLATION
+      0xC00000CE: Smb2ErrorType.inUse, // TOO_MANY_SESSIONS
+      0xC00000D0: Smb2ErrorType.inUse, // REQUEST_NOT_ACCEPTED
+      0xC0000246: Smb2ErrorType.inUse, // CONNECTION_COUNT_LIMIT
       0xC000007F: Smb2ErrorType.diskFull,
       0xC00000BB: Smb2ErrorType.notSupported,
       0xC00000C9: Smb2ErrorType.connection, // NETWORK_NAME_DELETED
@@ -26,6 +29,7 @@ void main() {
       0xC0000128: Smb2ErrorType.connection, // FILE_CLOSED
       0xC00000B5: Smb2ErrorType.timeout, // IO_TIMEOUT
       0xC0000120: Smb2ErrorType.cancelled,
+      0xFFFFFFFF: Smb2ErrorType.connection, // libsmb2's SHUTDOWN
       0x00000000: Smb2ErrorType.unknown,
       0xC0FFEE00: Smb2ErrorType.unknown,
     };

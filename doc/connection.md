@@ -95,7 +95,9 @@ final audio = pool.streamFile('Albums/A/01.flac', start: seekOffset);
 
 ## Encryption and signing
 
-libsmb2 signs and encrypts through OpenSSL's libcrypto, which the bundled library carries. With `seal: true` on SMB 3.1.1 it offers AES-128-GCM, AES-256-GCM and AES-128-CCM, in that order. Windows and Samba pick by their own order, AES-128-GCM by default; ksmbd takes the client's first. SMB 3.0 and 3.0.2 always use AES-128-CCM. There is no setting for the order. Signing uses AES-CMAC on SMB 3, HMAC-SHA256 on SMB 2.
+libsmb2 signs and encrypts through OpenSSL's libcrypto, which the bundled library carries. With `seal: true` on SMB 3.1.1 it offers AES-128-GCM, AES-256-GCM and AES-128-CCM, in that order. Windows and Samba pick by their own order, AES-128-GCM by default; ksmbd takes the client's first. SMB 3.0 and 3.0.2 always use AES-128-CCM. There is no setting for the order. Signing uses AES-GMAC on SMB 3.1.1 when the server offers it, else AES-CMAC on SMB 3, and HMAC-SHA256 on SMB 2.
+
+With the defaults a session is encrypted or signed only when the server requires it. On a network you do not trust, set `seal: true`, or at least `signing: true`: without them, one on the path can change the data, or have the two sides agree on an older version of SMB.
 
 ### Windows 11 24H2 and Windows Server 2025
 

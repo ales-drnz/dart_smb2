@@ -1,3 +1,22 @@
+## [Unreleased]
+
+### libsmb2
+**All platforms**
+- `setFileTimes` on a line that stalls in the middle of the reply no longer reads memory already freed.
+- An echo answered after its timeout no longer closes an encrypted connection.
+
+### All platforms
+**Fixed**
+- With `seal: true`, calls on a connection lost while a file was being closed failed with `io`, each time, and the worker did not reconnect: they are `connection` failures now, and it does.
+- A file being written that someone else removed or renamed while the line was down is no longer made again, with only what was written after: the write fails with `notFound`.
+- A reconnect that fails because the server, or the device, is full or short of resources for the moment is tried again within seconds, not after the five minutes of a refused login.
+- `streamWrite` cancelled while its source has nothing to give ends at once, instead of with the next chunk.
+- `uploadFile`, `copy`, `copyTree` and `downloadToFile` take file names up to the 255 bytes of most file systems: the name of their temporary file is cut to fit.
+
+**Documentation**
+- `doc/connection.md`: what the defaults leave open on a network you do not trust, and the signing algorithm of SMB 3.1.1.
+- `doc/errors.md`: a file replaced by someone else while a read or a write of it reconnects.
+
 ## [0.7.0] - 22-12-2026
 
 ### libsmb2-r20

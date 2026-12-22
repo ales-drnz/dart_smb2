@@ -479,8 +479,16 @@ final class OpenWrite extends Request<int> implements OpensHandle, Mutation {
   /// delete (see `openTemporaryWrite`).
   final bool temporary;
 
+  /// Whether the file is made when it does not exist.
+  final bool create;
+
   /// Opens [path] for writing.
-  const OpenWrite(this.path, {required this.truncate, required this.temporary});
+  const OpenWrite(
+    this.path, {
+    required this.truncate,
+    required this.temporary,
+    this.create = true,
+  });
 
   @override
   List<String> get conflicts => [path];
