@@ -53,10 +53,8 @@ final class _Faults {
       case InjectInFlight():
         return server.async?.pipeline.pending ?? 0;
       case InjectWindow():
-        if (server.async?.reads.window case final w?) {
-          return (window: w.window, subRead: w.subRead);
-        }
-        return null;
+        final room = server.async?.reads.window.room;
+        return room == null ? null : (window: room.window, subRead: room.part);
       case InjectLoseReply():
         _loseReply = true;
       case InjectBusy(:final milliseconds):

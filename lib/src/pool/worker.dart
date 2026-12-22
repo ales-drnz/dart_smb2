@@ -181,11 +181,14 @@ final class Worker {
   /// isolate dies first, for example because libsmb2 cannot be loaded.
   /// When [abort] is cancelled first, the isolate is killed and the spawn
   /// fails with a [Smb2ErrorType.state] error. The server closes the
-  /// session [previousSession], one that was lost, at the logon.
+  /// session [previousSession], one that was lost, at the logon. A pipelined
+  /// worker takes the place [line] on its pool's [board] (window.dart).
   static Future<Worker> spawn(
     ConnectParams params, {
     Smb2CancelToken? abort,
     int previousSession = 0,
+    int board = 0,
+    int line = 0,
   }) async {
     debugAlive++;
     debugSpawns++;
@@ -196,7 +199,7 @@ final class Worker {
         await Future<void>.delayed(const Duration(milliseconds: 20));
         throw failure;
       }
-      return await _spawn(params, abort, previousSession);
+      return await _spawn(params, abort, previousSession, board, line);
     } catch (_) {
       debugAlive--;
       rethrow;
@@ -207,6 +210,8 @@ final class Worker {
     ConnectParams params,
     Smb2CancelToken? abort,
     int previousSession,
+    int board,
+    int line,
   ) async {
     final first = Completer<Object?>();
     // A pipelined worker's wake-up channel, or a sync worker's interrupt.
@@ -251,6 +256,8 @@ final class Worker {
           interruptFd: interrupt?.readFd,
           cancelFd: cancels.readFd,
           previousSession: previousSession,
+          board: board,
+          line: line,
         ),
         onExit: port.sendPort,
         onError: port.sendPort,

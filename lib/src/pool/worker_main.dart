@@ -72,22 +72,25 @@ void workerMain(Init init) {
   server.cancelFd = init.cancelFd;
   if (init.wakeFd case final wakeFd?) {
     final pipeline = Smb2Pipeline.of(client);
-    ReadWindow window(int max) => switch (init.readWindow) {
-      final fixed? => ReadWindow.fixed(fixed, init.subRead, maxReadSize: max),
-      null => ReadWindow(
-        timeout: init.params.timeout,
-        maxSubRead: init.subRead,
-        maxReadSize: max,
-      ),
-    };
+    final fixed = init.readWindow;
+    final board = fixed == null ? LinkBoard(init.board) : null;
+    LaneWindow window(int max, {required bool write}) => board == null
+        ? LaneWindow.fixed(fixed!, init.subRead, maxSize: max, write: write)
+        : LaneWindow(
+            board,
+            init.line,
+            write: write,
+            maxPart: init.subRead,
+            maxSize: max,
+          );
     final async = server.async = _Async(
       server,
       pipeline,
       wakeFd,
-      read: window(pipeline.maxReadSize),
-      write: window(pipeline.maxWriteSize),
+      read: window(pipeline.maxReadSize, write: false),
+      write: window(pipeline.maxWriteSize, write: true),
     );
-    if (async.reads.window.adaptive) async.seed();
+    if (board != null) async.seed();
   }
   replies.send(Ready(commands.sendPort, sessionOf(client)));
   commands.listen((Object? message) => server.handle(message! as Call));

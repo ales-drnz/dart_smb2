@@ -2,11 +2,10 @@
 // All rights reserved.
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
-/// The read window of a pipelined worker, sized to the link: driven here
-/// through a simulated link and a fake clock, so every step is exact.
+/// The window the pipelined workers of a pool share: driven here through a
+/// simulated link and a fake clock, so every step is exact.
 library;
 
-import 'dart:collection';
 import 'dart:math';
 
 // ignore: implementation_imports, the window is package-internal
@@ -18,350 +17,265 @@ import 'package:test/test.dart';
 const _kib = 1024;
 const _mib = 1024 * 1024;
 
-/// A link of [bytesPerSecond] downstream with a round trip of [rttMicros],
-/// and a server that holds each read [extraMicros] before it answers, as
-/// many at once as come: the replies come back one after the other, at the
-/// rate of the link. An echo is answered at once, so the round trip it
-/// measures leaves the server's hold out, as on the benchmark's relay.
-final class Link {
+/// A link of [bytesPerSecond] with a round trip of [rtt] microseconds, whose
+/// queue is one for every line, and a pool of [lines] pipelined workers that
+/// all have more to read than their window lets them.
+final class Sim {
   double bytesPerSecond;
-  int rttMicros;
-  int extraMicros;
+  int rtt;
+  final int lines;
 
-  /// When the link has sent the replies queued so far.
+  int now = 1000000;
+  late final int address = LinkBoard.allocate(lines);
+  late final LinkBoard board = LinkBoard(address, clock: () => now);
+  late final List<LaneWindow> lanes = [
+    for (var i = 0; i < lines; i++) LaneWindow(board, i, write: false),
+  ];
+  late final List<int> inFlight = List.filled(lines, 0);
+
+  /// (when, what): the replies on their way.
+  final List<(int, void Function())> _events = [];
+
+  /// When the link has sent what is queued so far.
   int _free = 0;
+  int delivered = 0;
 
-  Link(this.bytesPerSecond, this.rttMicros, {this.extraMicros = 0});
+  /// What each echo took.
+  final List<int> echoes = [];
 
-  /// When a request for [n] bytes sent at [t] is back.
-  int land(int t, int n) {
-    final arrive = t + rttMicros ~/ 2 + (n > 0 ? extraMicros : 0);
-    final start = max(arrive, _free);
-    _free = start + (n * 1e6 / bytesPerSecond).round();
-    return _free + rttMicros - rttMicros ~/ 2;
+  Sim(this.bytesPerSecond, this.rtt, {this.lines = 4});
+
+  void _send(int bytes, void Function() back) {
+    final start = max(now + rtt ~/ 2, _free);
+    _free = start + (bytes * 1e6 / bytesPerSecond).round();
+    _events.add((_free + rtt - rtt ~/ 2, back));
   }
-}
 
-/// The window, its fake clock and a [Link], with the pipelined worker's
-/// rules for sending: sub-reads in order, while the window has room, and
-/// always one when nothing is in flight.
-final class Bench {
-  final Link link;
-  late final ReadWindow w;
-  int now = 0;
+  void _refill(int i) {
+    while (true) {
+      final room = lanes[i].room;
+      if (inFlight[i] > 0 && inFlight[i] + room.part > room.window) {
+        board.limited(write: false);
+        return;
+      }
+      final n = room.part;
+      inFlight[i] += n;
+      _send(n, () {
+        inFlight[i] -= n;
+        delivered += n;
+        board.active(i, write: false);
+        _probe();
+        _refill(i);
+      });
+    }
+  }
 
-  /// The windows after each landing, in order.
-  final List<int> windows = [];
+  void _probe() {
+    final at = board.takeProbe();
+    if (at == null) return;
+    _send(0, () {
+      echoes.add(now - at);
+      board.echoed(at);
+    });
+  }
 
-  final Queue<(int, ReadSample, int)> _flying = Queue();
-  int _inFlight = 0;
+  void start() {
+    board.quiet(rtt);
+    for (var i = 0; i < lines; i++) {
+      board.starting(i, write: false);
+      _refill(i);
+    }
+  }
 
-  Bench(
-    this.link, {
-    Duration timeout = const Duration(seconds: 30),
-    int maxReadSize = 0,
-  }) {
-    w = ReadWindow(
-      timeout: timeout,
-      maxReadSize: maxReadSize,
-      clock: () => now,
+  /// Runs for [micros] and returns the part of the link it filled and the
+  /// median of what the echoes took.
+  (double, int) run(int micros) {
+    final end = now + micros;
+    final before = delivered;
+    echoes.clear();
+    while (true) {
+      var next = 0;
+      for (var i = 1; i < _events.length; i++) {
+        if (_events[i].$1 < _events[next].$1) next = i;
+      }
+      if (_events.isEmpty || _events[next].$1 > end) break;
+      final (at, back) = _events.removeAt(next);
+      now = max(now, at);
+      back();
+    }
+    now = end;
+    final sorted = [...echoes]..sort();
+    return (
+      (delivered - before) / (bytesPerSecond * micros / 1e6),
+      sorted.isEmpty ? 0 : sorted[sorted.length ~/ 2],
     );
   }
-
-  void _at(int t) => now = t;
-
-  /// An echo, as the worker sends before the first read.
-  void echo() {
-    final at = now;
-    _at(link.land(now, 0));
-    w.latency(at);
-  }
-
-  /// A read of [bytes], split and sent as the worker does, waited for.
-  void read(int bytes) {
-    w.reading();
-    if (w.wantsRtt) echo();
-    var left = bytes;
-    void refill() {
-      var full = false;
-      while (left > 0) {
-        final n = min(w.subRead, left);
-        if (_inFlight > 0 && _inFlight + n > w.window) {
-          full = true;
-          break;
-        }
-        final s = w.sent(n);
-        _flying.add((link.land(now, n), s, n));
-        _inFlight += n;
-        left -= n;
-      }
-      w.passEnded(full: full);
-    }
-
-    refill();
-    while (_flying.isNotEmpty) {
-      final (t, s, n) = _flying.removeFirst();
-      _at(t);
-      _inFlight -= n;
-      w.landed(s, n);
-      windows.add(w.window);
-      refill();
-    }
-  }
-
-  /// A stream of [seconds] of the link: one read, so the window, not the
-  /// reader, is the limit throughout. Returns the rate of its last [last]
-  /// seconds, in bytes per second.
-  double streamFor(int seconds, {int last = 2}) {
-    final until = now + seconds * 1000000;
-    final tail = until - last * 1000000;
-    var left = true;
-    var tailStart = -1;
-    var tailBytes = 0;
-    w.reading();
-    if (w.wantsRtt) echo();
-    void refill() {
-      var full = false;
-      while (left) {
-        if (now >= until) {
-          left = false;
-          break;
-        }
-        final n = w.subRead;
-        if (_inFlight > 0 && _inFlight + n > w.window) {
-          full = true;
-          break;
-        }
-        final s = w.sent(n);
-        _flying.add((link.land(now, n), s, n));
-        _inFlight += n;
-      }
-      w.passEnded(full: full);
-    }
-
-    refill();
-    while (_flying.isNotEmpty) {
-      final (t, s, n) = _flying.removeFirst();
-      _at(t);
-      _inFlight -= n;
-      w.landed(s, n);
-      windows.add(w.window);
-      if (now >= tail && left) {
-        if (tailStart < 0) {
-          tailStart = now;
-        } else {
-          tailBytes += n;
-        }
-      }
-      refill();
-    }
-    return tailBytes * 1e6 / (now - tailStart);
-  }
-
-  /// Waits [micros].
-  void idle(int micros) => _at(now + micros);
 }
 
 void main() {
-  test('starts at 1 MiB and 512 KiB, as the fixed window did', () {
-    final b = Bench(Link(12.5e6, 20000));
-    expect(b.w.window, pipelineReadWindow);
-    expect(b.w.subRead, pipelineSubRead);
-  });
-
-  test('waits for four samples and a round trip', () {
-    final b = Bench(Link(2.5e6, 10000));
-    b.w.reading();
-    // Three sub-reads, no echo: the values it starts with.
-    for (var i = 0; i < 3; i++) {
-      final s = b.w.sent(pipelineSubRead);
-      b.idle(250000);
-      b.w
-        ..passEnded(full: false)
-        ..landed(s, pipelineSubRead);
-    }
-    expect(b.w.window, pipelineReadWindow);
-    // A round trip is not enough either.
-    b.echo();
-    expect(b.w.window, pipelineReadWindow);
-    // The fourth sample is.
-    final s = b.w.sent(pipelineSubRead);
-    b.idle(250000);
-    b.w
-      ..passEnded(full: false)
-      ..landed(s, pipelineSubRead);
-    expect(b.w.window, lessThan(pipelineReadWindow));
-  });
-
-  group('the profiles of the benchmark', () {
-    // Each with the hold of a server that an echo does not show.
-    for (final (name, bw, rtt, extra) in [
-      ('loopback', 2e9, 100, 0),
-      ('lan', 125e6, 500, 5000),
-      ('wifi', 37.5e6, 5000, 5000),
-      ('far', 12.5e6, 20000, 5000),
-    ]) {
-      test('$name: 1 MiB, in sub-reads of 128 KiB', () {
-        final link = Link(bw, rtt, extraMicros: extra);
-        final b = Bench(link);
-        final rate = b.streamFor(5);
-        expect(b.w.window, pipelineReadWindow);
-        expect(b.w.subRead, 128 * _kib);
-        expect(rate, greaterThan(0.95 * bw));
+  // The links of benchmark/netem, and a 10 Gbit one.
+  for (final (name, rate, rtt) in const [
+    ('10 Gbit, 0.1 ms', 1.2e9, 100),
+    ('1 Gbit, 0.5 ms', 120e6, 500),
+    ('300 Mbit, 5 ms', 36e6, 5000),
+    ('100 Mbit, 20 ms', 12e6, 20000),
+    ('1 Gbit, 20 ms', 120e6, 20000),
+  ]) {
+    for (final lines in const [1, 4]) {
+      test('$name, $lines at once: full, with a short wait', () {
+        final sim = Sim(rate, rtt, lines: lines)..start();
+        sim.run(2000000);
+        final (filled, wait) = sim.run(3000000);
+        expect(filled, greaterThan(0.95));
+        // The target, and as much again for the swing around it.
+        expect(wait, lessThan(rtt + max(2 * 4000, rtt)));
       });
     }
+  }
 
-    test('slow: 200 ms of the link, in sub-reads of 64 KiB', () {
-      // 2.5 MB/s and 10 ms: 375 KB, a whole number of 64 KiB.
-      final link = Link(2.5e6, 10000, extraMicros: 5000);
-      final b = Bench(link);
-      final rate = b.streamFor(30, last: 10);
-      expect(b.w.window, 448 * _kib);
-      expect(b.w.subRead, 64 * _kib);
-      expect(rate, greaterThan(0.97 * link.bytesPerSecond));
+  test('a slow link gets little more than the smallest window', () {
+    final sim = Sim(2.5e6, 10000)..start();
+    sim.run(3000000);
+    final (filled, wait) = sim.run(3000000);
+    expect(filled, greaterThan(0.95));
+    // The smallest, 128 KiB, is 52 ms of this link: twice that at most.
+    expect(sim.board.window(write: false), lessThan(256 * _kib));
+    expect(wait, lessThan(105000));
+  });
+
+  test('a link that gets slower shrinks the window, and back', () {
+    final sim = Sim(120e6, 500)..start();
+    sim.run(2000000);
+    final fast = sim.board.window(write: false);
+    sim.bytesPerSecond = 12e6;
+    sim.run(4000000);
+    expect(sim.board.window(write: false), lessThan(fast ~/ 2));
+    sim.bytesPerSecond = 120e6;
+    sim.run(2000000);
+    final (filled, _) = sim.run(1000000);
+    expect(filled, greaterThan(0.95));
+  });
+
+  test('a longer route is learned, and the link stays full', () {
+    final sim = Sim(12e6, 2000)..start();
+    sim.run(2000000);
+    sim.rtt = 60000;
+    sim.run(6000000);
+    expect(sim.board.roundTrip, greaterThan(30000));
+    final (filled, _) = sim.run(3000000);
+    expect(filled, greaterThan(0.9));
+    // And a shorter one, once the longer is looked at again.
+    sim.rtt = 2000;
+    sim.run(33000000);
+    final (still, wait) = sim.run(3000000);
+    expect(still, greaterThan(0.95));
+    expect(wait, lessThan(20000));
+  });
+
+  test('the window stays within its limit', () {
+    final sim = Sim(1.2e9, 200000, lines: 1)..start();
+    sim.run(20000000);
+    expect(sim.board.window(write: false), pipelineMaxWindow);
+  });
+
+  group('the board', () {
+    late int now;
+    late LinkBoard board;
+
+    setUp(() {
+      now = 1000000;
+      board = LinkBoard(LinkBoard.allocate(4), clock: () => now);
     });
 
-    test('wan: 2 × bandwidth × round trip, grown from 1 MiB', () {
-      // 125 MB/s and 20 ms: 2 × 2.5 MB, in sub-reads of 512 KiB.
-      final link = Link(125e6, 20000);
-      final b = Bench(link);
-      final rate = b.streamFor(5);
-      expect(b.windows.first, pipelineReadWindow);
-      expect(b.w.window, inInclusiveRange(4500000, 5000000));
-      expect(b.w.subRead, pipelineSubRead);
-      expect(rate, greaterThan(0.97 * link.bytesPerSecond));
-      // At most twice as large from one landing to the next.
-      for (var i = 1; i < b.windows.length; i++) {
-        expect(b.windows[i], lessThanOrEqualTo(b.windows[i - 1] * 2));
+    test('splits the window among the lines that move bytes that way', () {
+      final lane = LaneWindow(board, 0, write: false);
+      expect(lane.room, (window: 256 * _kib, part: 32 * _kib));
+      for (var i = 0; i < 4; i++) {
+        board.active(i, write: false);
       }
+      expect(lane.room, (window: 64 * _kib, part: 32 * _kib));
+      // The writes have a window of their own.
+      expect(LaneWindow(board, 0, write: true).room.window, 256 * _kib);
+      // One that stopped gives its part back.
+      now += 300000;
+      board.active(0, write: false);
+      expect(lane.room.window, 256 * _kib);
+    });
+
+    test('lets one echo out at a time, and gives up on one that is lost', () {
+      final first = board.takeProbe();
+      expect(first, now);
+      now += 10000;
+      expect(board.takeProbe(), isNull);
+      now += 2000000;
+      final second = board.takeProbe();
+      expect(second, now);
+      // The first one back at last does not end the second.
+      board.echoed(first!, ok: false);
+      now += 10000;
+      expect(board.takeProbe(), isNull);
+      board.echoed(second!, ok: false);
+      expect(board.takeProbe(), now);
+    });
+
+    test('one slow echo alone does not shrink the window', () {
+      board
+        ..quiet(500)
+        ..active(0, write: false);
+      void echo(int took) {
+        now += 5000;
+        final at = board.takeProbe()!;
+        now += took;
+        board
+          ..active(0, write: false)
+          ..echoed(at);
+      }
+
+      echo(600);
+      final before = board.window(write: false);
+      echo(50000);
+      expect(board.window(write: false), before);
+      echo(50000);
+      expect(board.window(write: false), lessThan(before));
+      expect(board.window(write: true), 256 * _kib);
+    });
+
+    test('forgets the link after a long pause of every line', () {
+      board
+        ..quiet(500)
+        ..starting(0, write: false);
+      now += 9000000;
+      board.starting(1, write: false);
+      expect(board.roundTrip, 500);
+      now += 11000000;
+      board.starting(0, write: false);
+      expect(board.roundTrip, 0);
+    });
+
+    test('is used again once given back, as new', () {
+      final a = LinkBoard.allocate(2);
+      LinkBoard(a, clock: () => now).quiet(77);
+      LinkBoard.giveBack(a);
+      final b = LinkBoard.allocate(3);
+      expect(b, a);
+      expect(LinkBoard(b, clock: () => now).roundTrip, 0);
     });
   });
 
-  test('a slow link does not spiral down', () {
-    // A smaller window must not measure a lower bandwidth, which would
-    // make it smaller still. 2.5 MB/s, with a server that holds each read
-    // 100 ms: 448 KiB, 200 ms of the link, is a little short of the
-    // 2.5 MB/s × 110 ms + a sub-read it takes to keep it full, so the
-    // window is the limit, and for a minute the window stays put.
-    final link = Link(2.5e6, 10000, extraMicros: 100000);
-    final b = Bench(link)..streamFor(5);
-    final settled = b.w.window;
-    b.windows.clear();
-    final rate = b.streamFor(60, last: 50);
-    expect(b.windows.toSet(), {settled});
-    expect(settled, 448 * _kib);
-    expect(rate, greaterThan(0.95 * link.bytesPerSecond));
-  });
-
-  test('a round trip measured late is bounded by the sub-reads', () {
-    // An echo the worker itself was late to read, 1.4 s, on a slow link:
-    // 2 × bandwidth × that would keep 7 MB in flight, 3 s of the link
-    // ahead of a stat. The first sub-read, 512 KiB, comes back in 220 ms.
-    final b = Bench(Link(2.5e6, 10000));
-    b.now = 1400000;
-    b.w.latency(0);
-    b.streamFor(20);
-    expect(b.w.window, lessThanOrEqualTo(1536 * _kib));
-  });
-
-  test('drops at most by half at a time', () {
-    final link = Link(125e6, 20000);
-    final b = Bench(link)..streamFor(5);
-    link
-      ..bytesPerSecond = 2.5e6
-      ..rttMicros = 10000;
-    // The bandwidth of the faster link counts for 10 s.
-    b.streamFor(30);
-    for (var i = 1; i < b.windows.length; i++) {
-      expect(b.windows[i], greaterThanOrEqualTo(b.windows[i - 1] ~/ 2));
-    }
-    // And it gets there.
-    expect(b.w.window, 448 * _kib);
-  });
-
-  test('stays under its ceiling', () {
-    // 1.25 GB/s and 100 ms: 125 MB in flight would fill it.
-    final b = Bench(Link(1.25e9, 100000))..streamFor(3);
-    expect(b.windows.reduce(max), lessThanOrEqualTo(pipelineMaxWindow));
-    expect(b.w.window, pipelineMaxWindow);
-  });
-
-  test('keeps the window within a quarter of the timeout', () {
-    // 1 MB/s and a 1 s round trip, with a 4 s timeout: the last request of
-    // a window waits window / 1 MB/s, which must stay well under 4 s.
-    const timeout = Duration(seconds: 4);
-    final capped = Bench(Link(1e6, 1000000), timeout: timeout)..streamFor(60);
-    expect(capped.w.window, lessThanOrEqualTo(1000000));
-    final free = Bench(Link(1e6, 1000000), timeout: Duration.zero)
-      ..streamFor(60);
-    expect(free.w.window, greaterThan(1000000));
-    // 100 KB/s with the same timeout: below the usual floor, not below
-    // 64 KiB.
-    final slow = Bench(Link(100e3, 10000), timeout: timeout)..streamFor(60);
-    expect(slow.w.window, inInclusiveRange(64 * _kib, 100000));
-  });
-
-  test('a slow reader does not lower it', () {
-    final b = Bench(Link(125e6, 20000))..streamFor(5);
-    final before = b.w.window;
-    // A player that takes 64 KiB every 250 ms, for 20 s: each read is
-    // limited by the player, not by the link.
-    for (var i = 0; i < 80; i++) {
-      b
-        ..read(64 * _kib)
-        ..idle(250000);
-    }
-    expect(b.w.window, greaterThanOrEqualTo(before * 0.9));
-  });
-
-  test('without a round trip it asks for one, once', () {
-    final b = Bench(Link(12.5e6, 20000));
-    b.w.reading();
-    expect(b.w.wantsRtt, isTrue);
-    b.echo();
-    expect(b.w.wantsRtt, isFalse);
-  });
-
-  test('after 10 s idle it starts again from 1 MiB', () {
-    final b = Bench(Link(2.5e6, 10000))..streamFor(10);
-    expect(b.w.window, lessThan(pipelineReadWindow));
-    b
-      ..idle(9 * 1000000)
-      ..read(64 * _kib);
-    expect(b.w.window, lessThan(pipelineReadWindow));
-    b
-      ..idle(11 * 1000000)
-      ..w.reading();
-    expect(b.w.window, pipelineReadWindow);
-    expect(b.w.subRead, pipelineSubRead);
-    // A round trip seen more than 10 s ago is measured again.
-    expect(b.w.wantsRtt, isTrue);
-  });
-
-  test("the server's MaxReadSize caps the sub-reads", () {
-    final w = ReadWindow.fixed(_mib, 512 * _kib, maxReadSize: 64 * _kib);
-    expect(w.subRead, 64 * _kib);
-    final a = ReadWindow(maxReadSize: 256 * _kib);
-    expect(a.subRead, 256 * _kib);
-    // Sized to the link, the window is a whole number of them.
-    final b = Bench(Link(125e6, 20000), maxReadSize: 96 * _kib)..streamFor(5);
-    expect(b.w.window, greaterThan(pipelineReadWindow));
-    expect(b.w.subRead, 96 * _kib);
-    expect(b.w.window % b.w.subRead, 0);
-  });
-
-  test('a fixed window does not move', () {
-    var t = 0;
-    final w = ReadWindow.fixed(_mib, 512 * _kib, clock: () => t);
-    for (var i = 0; i < 20; i++) {
-      final s = w.sent(512 * _kib);
-      t += 1000;
-      w
-        ..passEnded(full: true)
-        ..landed(s, 512 * _kib);
-    }
-    expect(w.window, _mib);
-    expect(w.subRead, 512 * _kib);
-    expect(w.wantsRtt, isFalse);
+  test('a request is no larger than the server takes, a fixed window '
+      'does not move', () {
+    final board = LinkBoard(LinkBoard.allocate(1), clock: () => 5000000);
+    expect(
+      LaneWindow(board, 0, write: false, maxSize: 20 * _kib).room.part,
+      20 * _kib,
+    );
+    expect(
+      LaneWindow.fixed(_mib, 256 * _kib, write: true, maxSize: 64 * _kib).room,
+      (window: _mib, part: 64 * _kib),
+    );
+    expect(LaneWindow.fixed(_kib, 256 * _kib, write: true).room, (
+      window: 256 * _kib,
+      part: 256 * _kib,
+    ));
   });
 }

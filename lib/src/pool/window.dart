@@ -2,365 +2,330 @@
 // All rights reserved.
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
-/// The read window of a pipelined worker, sized to the link from what its
-/// own requests measure: how fast the sub-reads come back, and the round
-/// trip of the small requests.
+/// How many bytes the pipelined workers of a pool keep in flight: one window
+/// for each direction of the link, shared by all of them and sized by how
+/// long an echo waits behind it.
 library;
 
+import 'dart:developer' show Timeline;
+import 'dart:ffi';
 import 'dart:math';
 
+import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
 
 import 'protocol.dart';
 
-/// How long a bandwidth sample counts: long enough that a window sized to
-/// a lower sample does not measure, and so set, a lower one still (on a
-/// slow link the window follows the bandwidth down to a few hundred KiB),
-/// short enough to follow a link that gets slower.
-const int _bandwidthSpan = 10 * 1000000;
-
-/// After this long without a sub-read the estimate starts over: the
-/// network may have changed meanwhile (a phone that moved from Wi-Fi to
-/// mobile data), and the values that work everywhere are better than an
-/// old estimate.
-const int _idleReset = 10 * 1000000;
-
-/// The time of the link the window covers at least, in microseconds, up
-/// to 1 MiB: a server and the hops between hold each request for a while
-/// that the round trip of an echo does not show, which on the benchmark's
-/// links leaves 1 MiB the smallest window that streams as fast as a larger
-/// one, from a loopback to a 100 Mbit link of 20 ms. On a 20 Mbit one of
-/// 10 ms, 200 ms of the link streams as fast as 1 MiB, and a stat waits
-/// behind half as much.
-const int _drain = 200000;
-
-/// The bandwidth samples it takes before the window follows them.
-const int _samplesNeeded = 4;
-
-/// The window over bandwidth × round trip on a link where that is more
-/// than 1 MiB: room for the hold of the server and the hops, which grows
-/// with the bytes in flight, besides the link's own.
-const double _gain = 2;
-
-/// The sub-reads in flight a window is split into at least, above the
-/// smallest sub-read: a server and the hops between answer a few large
-/// requests slower than many small ones of the same bytes (on a 100 Mbit
-/// link of 20 ms, 1 MiB of 512 KiB sub-reads streamed 10% slower than
-/// 1 MiB of 128 KiB ones).
-const int _subReadsPerWindow = 6;
-
-/// The bytes of sub-reads a pipelined worker keeps in flight, and the size
-/// they are split into, from the bandwidth and the round trip it measures,
-/// the way BBR sizes a TCP flight.
+/// What the lines of a pool share about the link they are all on: the window
+/// of each direction, the round trip and which lines move bytes.
 ///
-/// The bandwidth comes from the sub-reads: each records, when it goes out,
-/// the bytes delivered so far; when it lands, the bytes delivered since
-/// over the time taken is the rate the link carried them at. The time is
-/// the longer of the two over which those bytes came: from the landing
-/// before it went out to its own, and between the sends of the sub-reads
-/// that brought them, so a burst of replies that were waiting in the
-/// socket does not count as a fast link. The largest sample of the last
-/// 10 s is the bandwidth. A sample counts only when the window was the limit
-/// when its sub-read went out, or when it is as high as the bandwidth
-/// known: a reader that asks for little (a player in pause) measures
-/// itself, not the link, and must not shrink the window.
+/// The bytes in flight fill the queue of the link, whichever line they are
+/// on, and every short call waits behind that queue. So the window is the
+/// pool's, each line that moves bytes gets an equal part, and what sizes it
+/// is that wait itself. While bytes move, one line at a time sends an echo
+/// behind them; its time, less the round trip, is the wait of any stat:
 ///
-/// The round trip is the smallest since the estimate started among the
-/// small requests answered with no sub-read ahead of them (stats, statvfs,
-/// echoes, the echo the worker sends to measure it). A request behind
-/// sub-reads carries their queue, and would grow the window that made it.
-/// It does not expire: a long stream has nothing in front of it to measure
-/// with. A lone sample may carry a wait of the worker's own (a sync call in
-/// progress) and would make the window many times what the link needs, so
-/// the sub-reads bound it: none comes back in less than a round trip, and
-/// one that took less than the round trip known lowers it. The idle reset
-/// forgets it.
+/// - under the target, and with the window full, the window grows: it
+///   doubles until the first echo over the target, then goes up by 15%, and
+///   by 3% once the wait is over half the target;
+/// - over it on two echoes in a row (one alone may have waited for a packet
+///   sent again), it shrinks, by 40% at most;
+/// - over it at the smallest window, the wait is not the pool's: the route
+///   is longer now, or others use the link. It counts as the round trip for
+///   the next 30 seconds, and is then looked at again.
 ///
-/// From them, with bdp = bandwidth × round trip:
+/// An echo and not the time of the reads, which a slow disk makes long too,
+/// where a smaller window would only make it worse.
 ///
-///     window  = clamp(2 × bdp, lo, 16 MiB)
-///     lo      = clamp(bandwidth × 200 ms, 256 KiB, 1 MiB)
-///     subRead = clamp(pow2floor(window / 6), 64 KiB, 512 KiB)
-///
-/// So 1 MiB on most links, from a loopback to a 100 Mbit link of 20 ms;
-/// 200 ms of a slower one; and 2 × bdp where that is more. The window then
-/// stays under a quarter of what the link carries within the timeout
-/// (libsmb2 times a request from when it is queued, so the last of a
-/// window waits window / bandwidth), and above 64 KiB; it moves by a
-/// factor of 2 at most per update, so the throughput does not swing; and
-/// it is a whole number of sub-reads, which is what the worker keeps in
-/// flight. The sub-read is no larger than the server's MaxReadSize.
-///
-/// A smaller window could measure a lower bandwidth and shrink again. At
-/// 200 ms of the link it is many times most round trips and keeps the link
-/// full, a longer round trip is covered by 2 × bdp, and the largest sample
-/// of 10 s holds the bandwidth against a dip.
-///
-/// Until it has 4 bandwidth samples and a round trip, and again after
-/// 10 s without a sub-read, the window is 1 MiB and the sub-reads
-/// [pipelineSubRead]: the fixed values of the releases before, which keep
-/// the throughput of every link up to 1 MiB of bandwidth × round trip.
-///
-/// The clock is in microseconds, and injected so the tests drive it.
+/// The state is native memory that the isolates read and write with no lock,
+/// a word at a time. Two that step the window at once make one step of the
+/// two, and the next echo corrects it.
 @internal
-final class ReadWindow {
-  /// Whether it follows the link; a fixed window never moves.
-  final bool adaptive;
-
-  /// The timeout of a request, in microseconds; 0 for none.
-  final int _timeout;
-
-  /// The largest sub-read, and the size until the link is measured.
-  final int _maxSubRead;
-
-  /// The server's MaxReadSize; 0 when unknown.
-  final int _maxReadSize;
-
+final class LinkBoard {
+  final Pointer<Int64> _m;
   final int Function() _clock;
 
-  int _window;
-  int _subRead;
+  /// The board at [address], which [allocate] gave; [clock] counts
+  /// microseconds, the same in every isolate.
+  LinkBoard(int address, {int Function()? clock})
+    : _m = Pointer<Int64>.fromAddress(address),
+      _clock = clock ?? _monotonic;
 
-  final _Largest _bandwidth = _Largest(_bandwidthSpan);
-  double? _rtt;
+  static int _monotonic() => Timeline.now;
 
-  /// Bandwidth samples taken since the estimate started.
-  int _samples = 0;
+  /// The boards given back, for the pools to come. They are not freed: the
+  /// isolate of a worker stuck on a dead line may outlive its pool, and
+  /// write once more. What it writes there costs another pool one step.
+  static final List<int> _idle = [];
 
-  /// Bytes landed so far, the time of the last landing, and when the sub-
-  /// read that landed last was sent.
-  int _delivered = 0;
-  int _deliveredAt = 0;
-  int _firstSentAt = 0;
+  /// The address of a new board for [lines] workers, [maxLines] at most.
+  static int allocate(int lines) {
+    final address = _idle.isEmpty
+        ? malloc<Int64>(_slots + 2 * maxLines).address
+        : _idle.removeLast();
+    final m = Pointer<Int64>.fromAddress(address);
+    for (var i = 0; i < _slots + 2 * maxLines; i++) {
+      m[i] = 0;
+    }
+    m[_lines] = min(lines, maxLines);
+    LinkBoard(address)._restart();
+    return address;
+  }
 
-  /// Sub-reads in flight, and when one last went out or came back.
-  int _inFlight = 0;
-  int _lastActivity = 0;
+  /// Gives back the board at [address], once its pool is done.
+  static void giveBack(int address) => _idle.add(address);
 
-  /// The sub-reads sent in the current pass of the worker's sends.
-  final List<ReadSample> _pass = [];
+  /// The most lines it tells apart; those after share a place with them.
+  static const int maxLines = 64;
 
-  /// A window sized to the link, whose requests time out after [timeout]
-  /// (zero for never), with sub-reads of [maxSubRead] at most and of the
-  /// server's [maxReadSize] (0 when unknown); [clock] counts microseconds.
-  ReadWindow({
-    Duration timeout = Duration.zero,
-    int maxSubRead = pipelineSubRead,
-    int maxReadSize = 0,
-    int Function()? clock,
-  }) : adaptive = true,
-       _timeout = timeout.inMicroseconds,
-       _maxSubRead = maxSubRead,
-       _maxReadSize = maxReadSize,
-       _clock = clock ?? _stopwatch,
-       _window = pipelineReadWindow,
-       _subRead = maxSubRead;
+  // The words of the state.
+  static const _lines = 0;
 
-  /// A window of [window] bytes and sub-reads of [subRead], whatever the
-  /// link: for the tests and the benchmarks.
-  ReadWindow.fixed(
-    int window,
-    int subRead, {
-    int maxReadSize = 0,
-    int Function()? clock,
-  }) : adaptive = false,
-       _timeout = 0,
-       _maxSubRead = subRead,
-       _maxReadSize = maxReadSize,
-       _clock = clock ?? _stopwatch,
-       _window = window,
-       _subRead = subRead;
+  /// The round trip, 0 before one is known: the shortest seen, or the
+  /// longer one that the smallest window still waits.
+  static const _base = 1;
 
-  /// The bytes of sub-reads to keep in flight at most.
-  int get window => _window;
+  /// When the window last changed: an echo sent before says nothing of it.
+  static const _changedAt = 2;
 
-  /// The size of the next sub-reads.
-  int get subRead => _maxReadSize > 0 ? min(_subRead, _maxReadSize) : _subRead;
+  /// When the echo in flight went out; 0 for none.
+  static const _probeAt = 3;
+
+  /// The time of the echo before.
+  static const _last = 4;
+
+  /// When a line last moved bytes.
+  static const _activeAt = 5;
+
+  /// Two words each, the reads and the writes: the window; whether it still
+  /// doubles; and whether a line had more to send than its part let it.
+  static const _window = 6, _startup = 8, _limited = 10;
+
+  /// The shortest round trip seen, and when [_base] was made longer.
+  static const _shortest = 12, _raisedAt = 13;
+
+  /// Two words, the reads and the writes: whether the echo before found the
+  /// window as small as it goes, and too long a wait already.
+  static const _smallest = 14;
+
+  /// When each line last moved bytes, two words for each.
+  static const _slots = 16;
 
   /// The clock, in microseconds.
   int get now => _clock();
 
-  /// The bandwidth measured, in bytes per second; null before a sample.
-  double? get bandwidth => _bandwidth.value(now);
+  /// The round trip, in microseconds; 0 when it is not known.
+  int get roundTrip => _m[_base];
 
-  /// The round trip measured, in microseconds; null before a sample.
-  double? get rtt => _rtt;
+  /// The window of the pool, in bytes.
+  int window({required bool write}) => _m[_window + _dir(write)];
 
-  /// Whether it has no round trip to size the window with: the worker
-  /// sends an echo to measure one.
-  bool get wantsRtt => adaptive && _rtt == null;
+  static int _dir(bool write) => write ? 1 : 0;
 
-  /// A read is about to be split: an estimate older than 10 s of idle is
-  /// forgotten, and with it a round trip measured before.
-  void reading() {
-    if (!adaptive || _inFlight > 0 || _samples == 0) return;
+  void _restart() {
+    _m[_base] = _m[_shortest] = _m[_last] = _m[_changedAt] = 0;
+    for (var d = 0; d < 2; d++) {
+      _m[_window + d] = _firstWindow;
+      _m[_startup + d] = 1;
+      _m[_limited + d] = _m[_smallest + d] = 0;
+    }
+  }
+
+  /// [line] is about to move bytes. After a long pause of every line the
+  /// link may be another one (a phone that left the Wi-Fi): what was learned
+  /// of it is forgotten.
+  void starting(int line, {required bool write}) {
+    if (_m[_activeAt] != 0 && now - _m[_activeAt] > _idleReset) _restart();
+    active(line, write: write);
+  }
+
+  /// [line] moves bytes.
+  void active(int line, {required bool write}) {
     final t = now;
-    if (t - _lastActivity < _idleReset) return;
-    _samples = 0;
-    _bandwidth.clear();
-    _rtt = null;
-    _window = pipelineReadWindow;
-    _subRead = _maxSubRead;
+    _m[_activeAt] = t;
+    _m[_slots + 2 * (line % maxLines) + _dir(write)] = t;
   }
 
-  /// A sub-read of [n] bytes goes out; the sample is handed back to
-  /// [landed].
-  ReadSample sent(int n) {
+  /// The lines that moved bytes lately, among which the window is split.
+  int sharers({required bool write}) {
+    final since = now - max(_lately, 3 * _m[_base]);
+    var n = 0;
+    for (var i = _slots + _dir(write); i < _slots + 2 * _m[_lines]; i += 2) {
+      if (_m[i] > since) n++;
+    }
+    return max(1, n);
+  }
+
+  /// A line had more to send than its part of the window.
+  void limited({required bool write}) => _m[_limited + _dir(write)] = 1;
+
+  /// A small request with nothing ahead of it on its line took [took].
+  void quiet(int took) {
+    if (took <= 0) return;
+    if (_m[_base] == 0 || took < _m[_base]) _m[_base] = took;
+    if (_m[_shortest] == 0 || took < _m[_shortest]) _m[_shortest] = took;
+  }
+
+  /// When the echo that a line is to send now goes out, for [echoed]; null
+  /// when one is in flight, or just was. One lost with its line is given up
+  /// after a while.
+  int? takeProbe() {
     final t = now;
-    if (_inFlight == 0) {
-      // Nothing is landing: the next interval starts now, not at the last
-      // landing, which may be long ago.
-      _deliveredAt = t;
-      _firstSentAt = t;
-    }
-    _inFlight++;
-    _lastActivity = t;
-    final s = ReadSample._(t, _delivered, _deliveredAt, _firstSentAt);
-    if (adaptive) _pass.add(s);
-    return s;
+    final at = _m[_probeAt];
+    if (at != 0 && t - at < _probeLimit) return null;
+    if (t - _m[_changedAt] < _probeEvery) return null;
+    return _m[_probeAt] = t;
   }
 
-  /// The worker stopped sending: with [full], because the window had no
-  /// room left, so the sub-reads it sent were limited by the window;
-  /// otherwise because it had nothing left to send.
-  void passEnded({required bool full}) {
-    if (full) {
-      for (final s in _pass) {
-        s._windowLimited = true;
-      }
-    }
-    _pass.clear();
-  }
-
-  /// The sub-read of [s] came back with [got] bytes: 0 at the end of the
-  /// file, or when it failed.
-  void landed(ReadSample s, int got) {
-    final t = now;
-    _inFlight--;
-    _lastActivity = t;
-    _delivered += got;
-    _deliveredAt = t;
-    _firstSentAt = s._sentAt;
-    if (!adaptive || got <= 0) return;
-
-    final took = t - s._sentAt;
-    if (_rtt case final rtt? when took > 0 && took < rtt) {
-      _rtt = took.toDouble();
-    }
-    final known = _bandwidth.value(t);
-    final interval = max(s._sentAt - s._firstSentAt, t - s._deliveredAt);
-    // No guard against an interval shorter than the round trip, as TCP's
-    // BBR has: the round trip measured here carries the worker's own
-    // latency, which on a fast link is most of it, and the guard would
-    // throw away every true sample there. The interval above already
-    // spans a burst of replies that waited in the socket.
-    if (interval > 0) {
-      final rate = (_delivered - s._delivered) * 1e6 / interval;
-      if (s._windowLimited || known == null || rate >= known) {
-        _bandwidth.add(t, rate);
-        _samples++;
-      }
-    }
-    _update(t);
-  }
-
-  /// A small request queued at [sentAt], with no sub-read ahead of it, was
-  /// answered: its time is a round trip.
-  void latency(int sentAt) {
-    if (!adaptive) return;
+  /// The echo sent at [sentAt] is back, or has failed when [ok] is false.
+  void echoed(int sentAt, {bool ok = true}) {
+    if (_m[_probeAt] == sentAt) _m[_probeAt] = 0;
+    if (!ok || sentAt < _m[_changedAt]) return;
     final t = now;
     final took = t - sentAt;
-    if (took <= 0) return;
-    if (_rtt == null || took < _rtt!) _rtt = took.toDouble();
-    _update(t);
-  }
-
-  /// The window and the sub-reads for the estimate at [t].
-  void _update(int t) {
-    final bw = _bandwidth.value(t);
-    final rtt = _rtt;
-    if (_samples < _samplesNeeded || bw == null || rtt == null) return;
-    final lo = _clamp(
-      (bw * _drain / 1e6).round(),
-      pipelineMinWindow,
-      pipelineReadWindow,
-    );
-    var w = _clamp((_gain * bw * rtt / 1e6).round(), lo, pipelineMaxWindow);
-    if (_timeout > 0) w = min(w, (bw * _timeout / 1e6 / 4).round());
-    w = _clamp(w, max(_window ~/ 2, pipelineWindowFloor), _window * 2);
-    final sub = _clamp(
-      _pow2Floor(w ~/ _subReadsPerWindow),
-      min(pipelineMinSubRead, _maxSubRead),
-      _maxSubRead,
-    );
-    final unit = _maxReadSize > 0 ? min(sub, _maxReadSize) : sub;
-    _window = max(unit, w ~/ unit * unit);
-    _subRead = sub;
-  }
-}
-
-/// A sub-read in flight, as [ReadWindow.sent] saw it go out.
-@internal
-final class ReadSample {
-  final int _sentAt;
-
-  /// The bytes delivered when it went out, when the last of them landed,
-  /// and when the sub-read that brought them was sent.
-  final int _delivered;
-  final int _deliveredAt;
-  final int _firstSentAt;
-
-  /// Whether the window was full once it was sent.
-  bool _windowLimited = false;
-
-  ReadSample._(
-    this._sentAt,
-    this._delivered,
-    this._deliveredAt,
-    this._firstSentAt,
-  );
-}
-
-/// The largest of the samples of the last [span] microseconds, kept in ten
-/// slots of a tenth of it each; with none that recent, the last value it
-/// had.
-final class _Largest {
-  final int span;
-
-  /// (start of the slot, its largest sample), oldest first.
-  final List<(int, double)> _slots = [];
-  double? _last;
-
-  _Largest(this.span);
-
-  void add(int t, double v) {
-    _expire(t);
-    if (_slots.isNotEmpty && t - _slots.last.$1 < span ~/ 10) {
-      final (start, old) = _slots.removeLast();
-      _slots.add((start, max(old, v)));
-    } else {
-      _slots.add((t, v));
+    quiet(took);
+    final least = min(took, _m[_last]);
+    _m[_last] = took;
+    if (_m[_base] > _m[_shortest] && t - _m[_raisedAt] > _raisedFor) {
+      _m[_base] = _m[_shortest];
     }
+    for (final write in const [false, true]) {
+      if (_moving(write: write, since: sentAt)) _step(took, least, write);
+    }
+    _m[_changedAt] = t;
   }
 
-  double? value(int t) {
-    _expire(t);
-    if (_slots.isEmpty) return _last;
-    return _last = _slots.map((s) => s.$2).reduce(max);
+  /// Whether some line moved bytes that way since [since].
+  bool _moving({required bool write, required int since}) {
+    for (var i = _slots + _dir(write); i < _slots + 2 * _m[_lines]; i += 2) {
+      if (_m[i] >= since) return true;
+    }
+    return false;
   }
 
-  void clear() {
-    _slots.clear();
-    _last = null;
+  /// One step of a window after an echo that took [took], the shorter of it
+  /// and the one before being [least].
+  void _step(int took, int least, bool write) {
+    final d = _dir(write);
+    final base = _m[_base];
+    // Less than 4 ms on a line of a tenth of one: a loopback, 10 GbE.
+    // Half the round trip at least: the window follows an echo sent a round
+    // trip ago, and a smaller target would have it swing.
+    final target = max(min(_target, max(1000, 8 * base)), base ~/ 2);
+    final floor = 2 * _minPart * sharers(write: write);
+    var w = _m[_window + d].toDouble();
+    if (least - base >= target) {
+      _m[_startup + d] = 0;
+      // The first echo at the smallest window waited behind the bytes of the
+      // larger one before it.
+      final smallest = w <= floor;
+      if (smallest && _m[_smallest + d] != 0) {
+        _m[_base] = least;
+        _m[_raisedAt] = now;
+        // From there it has to find its size anew.
+        _m[_startup + d] = 1;
+      }
+      _m[_smallest + d] = smallest ? 1 : 0;
+      w *= max(0.6, 1 - 0.5 * (1 - target / (least - base)));
+    } else {
+      _m[_smallest + d] = 0;
+      if (took - base < target && _m[_limited + d] != 0) {
+        final low = took - base < target ~/ 2;
+        w *= low ? (_m[_startup + d] != 0 ? 2 : 1.15) : 1.03;
+      }
+    }
+    _m[_limited + d] = 0;
+    _m[_window + d] = min(max(w.round(), floor), pipelineMaxWindow);
   }
-
-  void _expire(int t) => _slots.removeWhere((s) => t - s.$1 > span);
 }
 
-int _clamp(int v, int lo, int hi) => v < lo ? lo : (v > hi ? hi : v);
+/// The window before the first echo is back: with four lines, two parts of
+/// 32 KiB on each.
+const int _firstWindow = 256 * 1024;
+
+/// The wait behind the window it aims at, in microseconds: half the round
+/// trip where that is more.
+const int _target = 4000;
+
+/// The smallest part of a transfer: below it the cost of each request shows.
+const int _minPart = 16 * 1024;
+
+/// The parts the pool's window is split into: a server and the hops between
+/// answer a few large requests slower than many small ones of the same
+/// bytes, and an echo waits behind the part being sent.
+const int _partsPerWindow = 8;
+
+/// How long after its last bytes a line keeps its part of the window, in
+/// microseconds: three round trips where that is more.
+const int _lately = 250000;
+
+/// The pause between two echoes, in microseconds.
+const int _probeEvery = 1000;
+
+/// How long the echo in flight keeps the others from sending one.
+const int _probeLimit = 2 * 1000000;
+
+/// How long a round trip that got longer is taken for true.
+const int _raisedFor = 30 * 1000000;
+
+/// The pause of every line after which the link is measured again.
+const int _idleReset = 10 * 1000000;
+
+/// What one worker keeps in flight in one direction: its part of the
+/// [LinkBoard]'s window, or a fixed size.
+@internal
+final class LaneWindow {
+  /// The shared state; null for a fixed window.
+  final LinkBoard? board;
+
+  /// The worker's place on the [board].
+  final int line;
+
+  /// Whether it is the one of the writes.
+  final bool write;
+
+  /// The largest part, and the server's limit for one; 0 when unknown.
+  final int _maxPart, _maxSize;
+  final int _fixed;
+
+  /// The part of the worker [line] in the window of [board]; its requests
+  /// are of [maxPart] bytes at most, and of [maxSize], the server's limit (0
+  /// when unknown).
+  LaneWindow(
+    LinkBoard this.board,
+    this.line, {
+    required this.write,
+    int maxPart = pipelineSubRead,
+    int maxSize = 0,
+  }) : _maxPart = maxPart,
+       _maxSize = maxSize,
+       _fixed = 0;
+
+  /// A window of [window] bytes and requests of [part], whatever the link:
+  /// for the tests and the benchmarks.
+  LaneWindow.fixed(int window, int part, {required this.write, int maxSize = 0})
+    : board = null,
+      line = 0,
+      _maxPart = part,
+      _maxSize = maxSize,
+      _fixed = window;
+
+  /// The bytes to keep in flight at most, and the size of the next request.
+  ({int window, int part}) get room {
+    final board = this.board;
+    final int window;
+    var part = _maxPart;
+    if (board == null) {
+      window = _fixed;
+    } else {
+      final whole = board.window(write: write);
+      window = whole ~/ board.sharers(write: write);
+      part = min(part, max(_minPart, _pow2Floor(whole ~/ _partsPerWindow)));
+    }
+    if (_maxSize > 0) part = min(part, _maxSize);
+    return (window: max(window, part), part: part);
+  }
+}
 
 /// The largest power of two up to [n], or 0.
 int _pow2Floor(int n) => n <= 0 ? 0 : 1 << (n.bitLength - 1);
-
-final Stopwatch _watch = Stopwatch()..start();
-int _stopwatch() => _watch.elapsedMicroseconds;

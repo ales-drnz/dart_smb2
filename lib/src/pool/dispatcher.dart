@@ -8,7 +8,7 @@ part of 'pool.dart';
 
 /// What every part of [Smb2Pool] works on: its workers and its dispatch.
 abstract class _PoolCore {
-  _PoolCore(this._slots, this._params);
+  _PoolCore(this._slots, this._params, this._board);
 
   /// The pool itself, which is the one class made of the core and its
   /// mixins: what its handles call back.
@@ -16,6 +16,10 @@ abstract class _PoolCore {
 
   final List<Slot> _slots;
   final ConnectParams _params;
+
+  /// The address of what the pipelined workers share about the link
+  /// ([LinkBoard]); 0 when they are not pipelined.
+  final int _board;
   final Set<Future<void>> _reconnects = {};
 
   /// Stops the watches in progress, for [Smb2Pool.disconnect].
@@ -690,7 +694,7 @@ abstract class _PoolCore {
     );
     _ensureStillOpen(null);
     if (failed.session != 0) _lostSessions.add(failed.session);
-    final worker = await _login(failed.session);
+    final worker = await _login(slot, failed.session);
     _watch(slot, worker);
     if (_closed) {
       await worker.close();
@@ -707,17 +711,17 @@ abstract class _PoolCore {
   /// not one for each worker. They wait [_firstLoginWait] at most, as a
   /// server that does not answer refuses nothing. [lost] is the session of
   /// the worker it takes the place of.
-  Future<Worker> _login(int lost) async {
+  Future<Worker> _login(Slot slot, int lost) async {
     final first = _firstLogin;
     if (first != null) {
       await first.future.timeout(_firstLoginWait, onTimeout: () {});
       _ensureStillOpen(null);
       if (_refusal case final refusal?) throw refusal;
-      return _connect(lost);
+      return _connect(slot, lost);
     }
     final mine = _firstLogin = Completer<void>();
     try {
-      return await _connect(lost);
+      return await _connect(slot, lost);
     } on Smb2Exception catch (e) {
       if (!e.isNetworkFailure && !_closed) _refuse(e);
       rethrow;
@@ -727,7 +731,7 @@ abstract class _PoolCore {
     }
   }
 
-  /// Spawns a worker that has the server close the session [lost], should it
+  /// Spawns a worker for [slot] that has the server close the session [lost], should it
   /// still hold it: its files are free at once, and nothing sent on the lost
   /// line lands after what the new one sends.
   ///
@@ -735,7 +739,7 @@ abstract class _PoolCore {
   /// again (ksmbd counts from 1), so that [lost] would name a session in
   /// use. It is not named when a live worker has it; and once a login gets
   /// the id of a session that was lost, no id from before it is.
-  Future<Worker> _connect(int lost) async {
+  Future<Worker> _connect(Slot slot, int lost) async {
     final free = _slots.every(
       (s) => !s.worker.isUsable || s.worker.session != lost,
     );
@@ -743,6 +747,8 @@ abstract class _PoolCore {
       _params,
       abort: _closing,
       previousSession: free && _lostSessions.contains(lost) ? lost : 0,
+      board: _board,
+      line: _slots.indexOf(slot),
     );
     if (_lostSessions.contains(worker.session)) {
       _lostSessions.clear();

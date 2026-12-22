@@ -19,12 +19,12 @@ part of 'worker_main.dart';
 /// the callback of its last request, or once the connection is closed
 /// under them ([_break]).
 ///
-/// A read is split into sub-reads of [ReadWindow.subRead] bytes at most
+/// A read is split into sub-reads of [LaneWindow.room] bytes at most
 /// (the server's MaxReadSize caps it), which go out in the order the reads
-/// came, with no more than [ReadWindow.window] bytes in flight on the
-/// connection: the replies a stat's waits behind. Both follow the link as
-/// the window measures it, from the sub-reads and the small requests that
-/// come back. libsmb2 may answer a sub-read short, sizing it to
+/// came, with no more bytes in flight on the connection than the worker's
+/// part of the pool's window: the replies a stat's waits behind. The window
+/// follows the link, as the echoes sent behind the transfers find it
+/// ([LinkBoard]). libsmb2 may answer a sub-read short, sizing it to
 /// the credits it holds; the rest is asked again, and a sub-read that comes
 /// back empty marks the end of the file. The read answers with the bytes
 /// up to it, in one buffer, as a sync read would. A [WriteHandle] is split
@@ -55,6 +55,10 @@ final class _Async {
   final Smb2Pipeline pipeline;
   final int wakeFd;
 
+  /// What it shares with the other workers of the pool about the link; null
+  /// with a fixed window.
+  final LinkBoard? board;
+
   /// The reads, and the writes: each direction of the link has its window.
   final _Lane reads;
   final _Lane writes;
@@ -84,7 +88,7 @@ final class _Async {
   /// by [settle] after each message, and by the event loop.
   final Queue<void Function()> _ready = Queue();
 
-  /// Whether an echo that measures the round trip is in flight.
+  /// Whether an echo that measures the round trip alone is in flight.
   bool _seeding = false;
   bool _scheduled = false;
 
@@ -101,10 +105,11 @@ final class _Async {
     this.server,
     this.pipeline,
     this.wakeFd, {
-    required ReadWindow read,
-    required ReadWindow write,
-  }) : reads = _Lane(read, write: false),
-       writes = _Lane(write, write: true);
+    required LaneWindow read,
+    required LaneWindow write,
+  }) : board = read.board,
+       reads = _Lane(read),
+       writes = _Lane(write);
 
   /// Takes [c] when it is served async, or held to keep its order on its
   /// handle, and returns whether it did; the others are served sync, at
@@ -526,13 +531,6 @@ final class _Async {
       writes.inFlight == 0 &&
       !_ops.values.any((o) => !o.timed);
 
-  /// A request sent at [at] with nothing ahead of it was answered: its
-  /// time is a round trip, for both windows.
-  void _latency(int at) {
-    reads.window.latency(at);
-    writes.window.latency(at);
-  }
-
   /// Queues [c] with [queue], answering it from the callback. A [timed]
   /// request, which the server answers at once, measures the round trip
   /// when no sub-read is ahead of it.
@@ -542,11 +540,11 @@ final class _Async {
     bool timed = false,
   }) {
     final key = _track(c, timed: timed);
-    final at = timed && _quiet ? reads.window.now : null;
+    final at = timed && _quiet ? board?.now : null;
     try {
       queue((value, e) {
         if (_ops.remove(key) == null) return;
-        if (at != null && e == null) _latency(at);
+        if (at != null && e == null) board!.quiet(board!.now - at);
         e == null ? server._reply(c, value) : server._fail(c, e);
         _nextTurns();
       });
@@ -829,8 +827,8 @@ final class _Async {
     _transfers[r.call.id] = r;
     (_io[r.handleId] ??= _HandleIo()).running.add(r);
     lane.toSend.add(r);
-    lane.window.reading();
-    if (lane.window.wantsRtt && !_seeding && _quiet) _seedRtt();
+    board?.starting(lane.window.line, write: r.write);
+    if (board?.roundTrip == 0 && !_seeding && _quiet) _seedRtt();
     _refill(lane);
   }
 
@@ -850,7 +848,8 @@ final class _Async {
   /// the sub-reads of a read that finds the window with no round trip,
   /// after a long idle.
   void _seedRtt({int again = 0}) {
-    final at = reads.window.now;
+    final board = this.board!;
+    final at = board.now;
     final quiet = _quiet;
     _seeding = true;
     try {
@@ -858,7 +857,7 @@ final class _Async {
         _seeding = false;
         if (e != null) return;
         // Behind a listing or an open, it times their replies too.
-        if (quiet) _latency(at);
+        if (quiet) board.quiet(board.now - at);
         if (again > 0 && _quiet && _broken == null) {
           _seedRtt(again: again - 1);
         }
@@ -866,6 +865,21 @@ final class _Async {
     } on Smb2Exception {
       // The requests that follow meet the failure, if it lasts.
       _seeding = false;
+    }
+  }
+
+  /// Sends an echo behind the transfers in flight, unless a worker of the
+  /// pool has one there: it waits as long as any short call would, which is
+  /// what sizes the window.
+  void _probeQueue() {
+    final board = this.board;
+    if (board == null || _down != null) return;
+    final at = board.takeProbe();
+    if (at == null) return;
+    try {
+      pipeline.echo((e) => board.echoed(at, ok: e == null));
+    } on Smb2Exception {
+      board.echoed(at, ok: false);
     }
   }
 
@@ -886,20 +900,21 @@ final class _Async {
         var full = false;
         while (lane.toSend.isNotEmpty) {
           final r = lane.toSend.first;
-          final range = r.take(window.subRead);
+          final room = window.room;
+          final range = r.take(room.part);
           if (range == null) {
             lane.toSend.removeFirst();
             continue;
           }
           final (start, n) = range;
-          if (lane.inFlight > 0 && lane.inFlight + n > window.window) {
+          if (lane.inFlight > 0 && lane.inFlight + n > room.window) {
             r.retries.add(range);
             full = true;
             break;
           }
           _sendPart(lane, r, start, n);
         }
-        window.passEnded(full: full);
+        if (full) board?.limited(write: window.write);
       } while (lane.again);
     } finally {
       lane.refilling = false;
@@ -908,7 +923,6 @@ final class _Async {
 
   /// Sends the sub-read, or the sub-write, of [n] bytes at [start] of [r].
   void _sendPart(_Lane lane, _Transfer r, int start, int n) {
-    final sample = lane.window.sent(n);
     r.inFlight++;
     lane.inFlight += n;
     final send = r.write ? pipeline.write : pipeline.read;
@@ -918,27 +932,27 @@ final class _Async {
         r.buf + start,
         server.faults.subReadLength(n),
         r.offset + start,
-        (got, e) => _landed(lane, r, start, n, sample, got, e),
+        (got, e) => _landed(lane, r, start, n, got, e),
       );
     } on Smb2Exception catch (e) {
-      _landed(lane, r, start, n, sample, 0, e);
+      _landed(lane, r, start, n, 0, e);
     }
   }
 
-  /// The reply to the part of [n] bytes at [start] of [r], sent as
-  /// [sample]: [got] bytes read or written, or [e].
+  /// The reply to the part of [n] bytes at [start] of [r]: [got] bytes read
+  /// or written, or [e].
   void _landed(
     _Lane lane,
     _Transfer r,
     int start,
     int n,
-    ReadSample sample,
     int got,
     Smb2Exception? e,
   ) {
     r.inFlight--;
     lane.inFlight -= n;
-    lane.window.landed(sample, e == null ? got : 0);
+    board?.active(lane.window.line, write: r.write);
+    _probeQueue();
     if (e != null) {
       r.error ??= e;
     } else if (got == 0 && r.write) {
@@ -1112,10 +1126,7 @@ final class _Turn {
 /// writes.
 final class _Lane {
   /// The bytes to keep in flight, and the size of the parts.
-  final ReadWindow window;
-
-  /// Whether it carries the writes.
-  final bool write;
+  final LaneWindow window;
 
   /// The transfers with bytes still to send, oldest first.
   final Queue<_Transfer> toSend = Queue();
@@ -1126,7 +1137,7 @@ final class _Lane {
   bool refilling = false;
   bool again = false;
 
-  _Lane(this.window, {required this.write});
+  _Lane(this.window);
 }
 
 /// The I/O of one handle of a pipelined worker: what is in flight on it,

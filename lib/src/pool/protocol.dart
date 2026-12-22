@@ -845,12 +845,11 @@ final class Init {
   final int? wakeFd;
 
   /// The bytes of reads a pipelined worker keeps in flight at most, fixed;
-  /// null to size them to the link as it measures it (window.dart).
+  /// null for the worker's part of the window of its pool ([board]).
   final int? readWindow;
 
   /// The size of the sub-reads a pipelined worker splits a read into, at
-  /// most: the server's MaxReadSize caps it. With [readWindow] null it is
-  /// also the size they start at.
+  /// most: the server's MaxReadSize caps it.
   final int subRead;
 
   /// The read end of the channel that interrupts the calls of a sync
@@ -869,6 +868,13 @@ final class Init {
   /// which the server closes at the logon; 0 for none.
   final int previousSession;
 
+  /// The address of the `LinkBoard` the pipelined workers of the pool share
+  /// (window.dart), 0 for none, and the worker's place on it.
+  final int board;
+
+  /// See [board].
+  final int line;
+
   /// The argument of a worker for [params].
   const Init(
     this.replies,
@@ -881,36 +887,15 @@ final class Init {
     this.interruptFd,
     this.cancelFd,
     this.previousSession = 0,
+    this.board = 0,
+    this.line = 0,
   });
 }
 
-/// The bytes of reads a pipelined worker keeps in flight until it has
-/// measured the link, and again after a long pause: a small call waits
-/// behind no more than this. Measured on one worker, 1 MiB keeps a
-/// stream's throughput and halves the wait of a stat on a 20 ms link,
-/// against 2 MiB.
-const int pipelineReadWindow = 1024 * 1024;
-
-/// The largest sub-read of a pipelined worker, and its size until the link
-/// is measured.
+/// The largest sub-read of a pipelined worker.
 const int pipelineSubRead = 512 * 1024;
 
-/// The smallest sub-read of a pipelined worker sized to the link, but on a
-/// link so slow that its whole window is smaller: below it the cost of
-/// each request shows on a fast link (at 64 KiB it does not, on a 1 Gbit
-/// one).
-const int pipelineMinSubRead = 64 * 1024;
-
-/// The smallest read window sized to the link, but on a link slower than
-/// it per second (see [pipelineWindowFloor]): short of it the per-request
-/// costs and the hiccups of the server leave a fast link idle.
-const int pipelineMinWindow = 256 * 1024;
-
-/// The read window on a link so slow that a second of it is less than
-/// [pipelineMinWindow]: where a stat would wait seconds behind the window.
-const int pipelineWindowFloor = 64 * 1024;
-
-/// The largest read window sized to the link: 256 credits of 64 KiB,
+/// The largest window of the pipelined workers: 256 credits of 64 KiB,
 /// which leaves room for the compound requests out of the 1024 libsmb2
 /// asks for.
 const int pipelineMaxWindow = 16 * 1024 * 1024;
