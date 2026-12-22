@@ -2,15 +2,12 @@
 
 ### libsmb2-r20
 **All platforms**
-- Built from upstream master e6b47fe: the logon takes its time from the server's challenge, so a server whose clock is off no longer refuses it.
-- The connections have TCP keepalive: a server gone without closing them is found in about 90 seconds, also while nothing is sent.
-- A sync call whose wait fails closes the connection, so the next call never reads the rest of its reply, and a call that already finished keeps its result.
-- An interrupted call closes every handle it opened and frees its replies, and a new connection takes over none of them.
-- `smb2_disconnect_share` waits for its reply instead of returning at once.
-- `rename` and `link` act on a symbolic link itself. On Samba, renaming a link made on the server used to rename the file it points to and leave the link broken; it now fails with `notFound` and changes nothing. A link made with `symlink` is still not to be renamed on Samba, see `doc/files.md`.
-- A notification that a server breaks an oplock or a lease no longer closes a signed or encrypted connection.
+- Built from upstream master e6b47fe: a server whose clock is off no longer refuses the logon, and an oplock or lease break no longer closes a signed or encrypted connection.
+- TCP keepalive finds a server gone without closing its connections in about 90 seconds.
 - `smb2_batch` keeps many removals, new directories or copies on the server in flight on one connection.
-- A connection can close the session of the one that dropped before it, with the files it had open.
+- A new connection can close the session of the one that dropped before it, with the files it had open.
+- An interrupted call closes every handle it opened, and one whose wait fails closes the connection, so the next call never reads its reply.
+- `rename` and `link` act on a symbolic link itself. On Samba, renaming a link made on the server fails with `notFound` instead of renaming the file it points to, see `doc/files.md`.
 
 ### Windows
 **Fixed**
@@ -18,49 +15,35 @@
 
 ### All platforms
 **Breaking**
-- `Smb2Pool.connect` without `workers` and `interactiveWorkers` opens five connections instead of four: four workers, and one kept for the short calls. With either of them given, or with `pipelined`, the pool has the workers it had. See MIGRATION.md.
-- `idleCheck` is a minute by default instead of off: a worker idle that long sends an echo, and its next call one before it. `Duration.zero` turns it off.
+- `Smb2Pool.connect` without `workers`, `interactiveWorkers` and `pipelined` opens five connections instead of four: the fifth is kept for the short calls, which no longer wait behind transfers. See MIGRATION.md.
+- `idleCheck` is a minute by default instead of off. `Duration.zero` turns it off.
 - A libsmb2 of your own, set through `hooks.user_defines`, must be a build of libsmb2-scripts at `libsmb2-r20`.
 
 **Added**
 - `Smb2Pool.checkConnections` checks the idle connections now, reconnects the lost ones, and tells whether every worker has a connection: for an app back in the foreground, or a device that changed network.
-- `Smb2Pool.pauseChecks` stops the echoes on a timer and the retries in the background until the next `checkConnections`, for an app that goes to the background.
+- `Smb2Pool.pauseChecks` stops the echoes and the retries in the background until the next `checkConnections`, for an app that goes to the background.
 
 **Changed**
-- `uploadFile` of a new file of up to 1 MiB takes one round trip instead of four, and two instead of four when it replaces one. The new file goes straight to its path: nobody can open it before it is whole, but a listing may show it empty for an instant. Cancelled while it is sent, the call waits up to 5 seconds and succeeds when the file arrived.
-- A cancelled `writeFile` or `writeFileRange` stops before its next request, instead of leaving the one in flight behind on a worker already serving other calls.
-- `downloadToFile`, and a `copy` that goes through this machine, open the file with its first part: a file of up to 960 KiB takes one round trip instead of three. `onProgress` gets that part first.
-- `copyTree` and `rmdir(recursive: true)` keep up to 64 small files or directories in flight on each worker, instead of one: 200 small files over a 20 ms link are copied in a third of a second, not in seven.
-- A worker that reconnects has the server close its lost session at once: files it had open are no longer in use until the server notices.
-- With streams or downloads on every other worker, a `stat` or a listing on the interactive worker of a default pool no longer waits for their chunks.
-- With `interactiveWorkers`, the short calls also go to the other workers while no transfer runs there, so many at once are not left to one worker.
-- With `interactiveWorkers`, the rename that ends an upload or a copy goes to the workers of the transfers: many small uploads at once no longer end one after the other on the interactive one.
-- An idle line that leaves the pool's echo unanswered is closed at once, without the logoff that took up to 5 seconds more.
-- `closeHandle` after a long idle checks the line first, as the other calls do, and ends when it is dead, instead of waiting out the timeout.
+- `copyTree` and `rmdir(recursive: true)` keep up to 64 small files or directories in flight on each worker: 200 small files over a 20 ms link are copied in a third of a second, not in seven.
+- `uploadFile` of a new file of up to 1 MiB takes one round trip instead of four, straight to its path: nobody can open it before it is whole, but a listing may show it empty for an instant. One that replaces a file takes two.
+- `downloadToFile`, and a `copy` that goes through this machine, take one round trip instead of three for a file of up to 960 KiB.
+- A worker that reconnects has the server close its lost session, so the files it had open are not in use until the server notices.
+- With `interactiveWorkers`, the short calls also use the other workers while no transfer runs there.
+- A cancelled `writeFile` or `writeFileRange` stops before its next request, and a cancelled `uploadFile` of a small new file waits up to 5 seconds and succeeds when the file arrived.
+- An idle line found dead is closed without the logoff that took up to 5 seconds more, and `closeHandle` checks an idle line first too.
 
 **Changed, with `pipelined` (experimental)**
-- Listings, opens for reading, closes, `readFile` and `readFileRange` of what one request carries, and the writes through handles, uploads included, are in flight together as the reads, stats and echoes were: a `stat` no longer waits for a chunk of an upload, and a tree walk lists four directories ahead on each worker.
-- The workers share the bytes in flight, sized by how long an echo waits behind them, instead of 1 MiB each: with four streams, a `stat` waits 11 ms instead of 116 on a Wi-Fi link and 33 instead of 240 on one of 100 Mbit and 20 ms, for up to 1.5% of the throughput.
-- An upload keeps its next chunk queued on a pool of one worker too.
-- Calls you do not await may end in another order than you made them. Those on one handle keep it.
+- Listings, opens for reading, closes, small whole-file reads and writes through handles are in flight together, as reads and stats were. Calls you do not await may end in another order than you made them, but for those on one handle.
+- The workers share the bytes in flight, instead of 1 MiB each: with four streams, a `stat` waits 11 ms instead of 116 on a Wi-Fi link.
 
 **Fixed**
-- A write repeated after a dropped connection, or sent after the check of an idle one, carries the bytes it was given, not what the caller put in the buffer meanwhile.
-- A handle call that waits for the check of an idle line is sent before a `closeHandle` made after it, instead of failing, and calls on one handle keep their order there, with a `cancelToken` or without.
-- Calls made before `disconnect` that wait for the check of an idle line are sent, as the others are, instead of failing with `state`.
-- The calls made together after a long idle are spread over the workers, instead of all going to the first ones checked.
-- On a `pipelined` worker, a call made after another had lost the connection fails and reconnects at once, instead of waiting out the timeout, or for ever with none.
-- Handles left open on a line that died no longer add up their timeouts: neither before the next call or `checkConnections`, nor in a worker that outlived `disconnect`.
-- A write or another change of a path made after a cancelled one waits until the server is done with the older one, instead of being overwritten by it now and then.
-- A cancelled `uploadFile` or `copy` no longer leaves its temporary file when the server opens it after its removal, and a `disconnect` leaves them the time to remove it.
-- Calls on one handle keep their order when the line drops or a call times out: a write repeated after the reconnect no longer lands over a later one.
-- An upload or a copy that fails because the line is down removes its temporary file at the next reconnect, instead of leaving it on the server.
+- A cancelled write, or one repeated after a reconnect, no longer lands over a newer one, and a repeated write carries the bytes it was given, not what the caller put in the buffer meanwhile.
+- A cancelled or failed `uploadFile` or `copy` no longer leaves its temporary file when the server opens it late or the line is down: it is removed then, or at the next reconnect.
+- Calls that wait for the check of an idle line keep their order on a handle, are sent before a `disconnect` made after them, and are spread over the workers.
+- Handles left open on a line that died no longer add up their timeouts, and a `pipelined` worker that lost its connection fails its next call at once.
 - A reconnect that failed ended the app, or left a call waiting for ever, when the call was made in an error zone (`runZonedGuarded`).
-- Workers that lose the connection together log in one first, so a changed password costs one refused login and not one for each; and when the retry five minutes later fails on the network, no worker stays disconnected.
-- A watch no longer loses a change made right after it starts, or right after the `overflow` event of its reconnect: it has started once the server has its request.
-
-### Docs
-- The connection topic shows `checkConnections` and `pauseChecks` in a Flutter app, and the settings with their new defaults.
+- After a changed password, workers that lose the connection together make one refused login, not one each.
+- A watch no longer loses a change made right after it starts, or right after the `overflow` event of its reconnect.
 
 ## [0.6.1] - 20-12-2026
 

@@ -59,7 +59,7 @@ def short_calls(t):
     d.seg(X0 + 12 * u, X0 + 13 * u - 3, y, 30, 'stat', role='ghost')
     d.bracket(gx, X0 + 13 * u - 3, y + 27, 'the stat waits for the reads queued before it', up=True)
     # interactiveWorkers: 1: the stat goes to a worker of its own.
-    d.heading(M, 190, 'interactiveWorkers: 1', sub='a worker of its own', mono=True)
+    d.heading(M, 190, 'interactiveWorkers: 1', sub='a worker of its own, the default', mono=True)
     y = 186
     for i, a in enumerate((0, 4, 8)):
         d.seg(X0 + a * u, X0 + (a + 4) * u - 3, y, 24, f'chunk {i + 2}')
@@ -75,8 +75,8 @@ def short_calls(t):
     d.seg(gx, gx + 1.5 * u - 3, 322, 24, 'stat', role='ghost')
     d.text(gx + 1.5 * u + 12, 326, 'sent between the sub-reads, waits only for the replies in the window',
            anchor='start')
-    d.caption('A sync worker serves one request at a time; a pipelined one keeps reads, stats and echoes '
-              'in flight together.')
+    d.caption('A sync worker serves one request at a time; a pipelined one keeps reads, writes, listings '
+              'and stats in flight together.')
     return d
 
 
@@ -93,11 +93,11 @@ def idle_check(t):
             d.seg(X0 + a * u, X0 + b * u - 3, y, 30, lab, role=role)
         d.bracket(gx, X0 + span * u - 3, y + 27, label, up=True)
 
-    d.heading(M, 70, 'idleCheck', sub='off, the default', mono=True)
+    d.heading(M, 70, 'idleCheck', sub='off', mono=True)
     row(76, [(0, 5, 'idle, the device sleeps', 'ghost'), (5, 12, 'the stat waits its timeout', 'fail'),
              (12, 14, 'reconnect', 'lib'), (14, 16, 'stat again', 'lib')], 16, 'timeout + reconnect')
     d.rule(142)
-    d.heading(M, 178, 'idleCheck', sub='1 minute', mono=True)
+    d.heading(M, 178, 'idleCheck', sub='1 minute, the default', mono=True)
     row(184, [(0, 5, 'idle, the device sleeps', 'ghost'), (5, 8.5, 'echo, 5 s at most', 'fail'),
               (8.5, 10.5, 'reconnect', 'lib'), (10.5, 12.5, 'stat', 'lib')], 12.5, '5 s + reconnect')
     d.caption('The worst case, a line that died silently. Idle workers are also checked on a timer, '

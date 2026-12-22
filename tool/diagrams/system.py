@@ -28,17 +28,17 @@ def architecture(t):
     d.node(570, 410, 680, 60, 'SMB server', 'Samba, Windows, a NAS', role='neutral', mono=False)
     for x in xs + (865,):
         d.arrow(f'M{x},296 L{x},376', kind='sec', both=True)
-    d.caption('With interactiveWorkers: 0, the default, every worker takes every call. '
-              'A lost connection gets a new worker.')
+    d.caption('One worker is kept for the short calls, which use the others too while no transfer '
+              'runs there. A lost connection gets a new worker.')
     return d
 
 
 def pool_lifecycle(t):
     d = D('pool_lifecycle', 230, t, 'Pool lifecycle: connect starts the workers in parallel and throws when one fails; '
-          'calls come from any isolate; disconnect lets sent requests finish, closes the files and logs off')
+          'calls come from the isolate that connected it; disconnect lets sent requests finish, closes the files and logs off')
     y = 70
     d.node(160, y, 260, 60, 'Smb2Pool.connect()', 'workers connect in parallel')
-    d.node(480, y, 260, 60, 'calls', 'from any isolate, many at once', role='app', mono=False)
+    d.node(480, y, 260, 60, 'calls', 'from your isolate, many at once', role='app', mono=False)
     d.node(800, y, 260, 60, 'disconnect()', 'sent requests finish, files close')
     d.arrow(f'M292,{y} L346,{y}')
     d.arrow(f'M612,{y} L666,{y}')
