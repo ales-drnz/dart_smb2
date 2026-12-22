@@ -276,12 +276,19 @@ final class Smb2Client implements Finalizable {
 
   void _disconnect({required bool logoff}) {
     if (_ctx == nullptr) return;
+    // Without a logoff nothing is sent: the context frees the handles.
     for (final w in _watchers.values.toList()) {
-      w.close();
+      logoff ? w.close() : w._fh = nullptr;
     }
+    _watchers.clear();
     for (final h in _handles) {
-      // Without a logoff the context frees them.
-      if (logoff) smb2_close(_ctx, h._fh);
+      if (logoff) {
+        final rc = smb2_close(_ctx, h._fh);
+        // The line is dead: each close after it would wait its timeout.
+        if (rc < 0 && _error(_ctx, 'Close failed', rc: rc).isNetworkFailure) {
+          logoff = false;
+        }
+      }
       h._fh = nullptr;
     }
     _handles.clear();

@@ -39,6 +39,8 @@
 - A handle call that waits for the check of an idle line is sent before a `closeHandle` made after it, instead of failing, and calls on one handle keep their order there, with a `cancelToken` or without.
 - Calls made before `disconnect` that wait for the check of an idle line are sent, as the others are, instead of failing with `state`.
 - The calls made together after a long idle are spread over the workers, instead of all going to the first ones checked.
+- On a `pipelined` worker, a call made after another had lost the connection fails and reconnects at once, instead of waiting out the timeout, or for ever with none.
+- Handles left open on a line that died no longer add up their timeouts: neither before the next call or `checkConnections`, nor in a worker that outlived `disconnect`.
 - A watch no longer loses a change made right after it starts, or right after the `overflow` event of its reconnect: it has started once the server has its request.
 
 ### Docs

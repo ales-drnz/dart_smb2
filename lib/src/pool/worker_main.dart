@@ -92,6 +92,11 @@ void workerMain(Init init) {
   commands.listen((Object? message) => server.handle(message! as Call));
 }
 
+/// How long a sync worker waits for the close of a handle nobody waits for
+/// (one garbage collected, or opened by a cancelled call), and then for the
+/// echo that tells whether the line is dead.
+const _unawaitedCloseSeconds = 5;
+
 final class _Server {
   final Smb2Client client;
   final SendPort replies;
@@ -154,7 +159,10 @@ final class _Server {
     }
     final async = this.async;
     try {
-      if (async == null || !async.serve(c)) {
+      if (async == null && c.id == 0 && r is CloseHandle) {
+        final h = handles.remove(r.id);
+        if (h != null) closeUnawaited(client, h, _unawaitedCloseSeconds);
+      } else if (async == null || !async.serve(c)) {
         final fd = interruptFd;
         final value = fd != null && c.id != 0 && _interruptible(r)
             ? interruptible(client, fd, c.id, () => _run(r, c.buffer))

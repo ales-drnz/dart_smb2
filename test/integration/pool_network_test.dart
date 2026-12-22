@@ -11,12 +11,18 @@ library;
 import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
 // ignore: implementation_imports, the fault injection is package-internal
+import 'package:dart_smb2/src/ffi/wake.dart';
+// ignore: implementation_imports, the fault injection is package-internal
 import 'package:dart_smb2/src/pool/test_hooks.dart';
+// ignore: implementation_imports, what a worker does with its client
+import 'package:dart_smb2/src/smb2_client.dart'
+    show Smb2Pipeline, dropConnection;
 import 'package:ffi/ffi.dart';
 import 'package:test/test.dart';
 
@@ -658,6 +664,71 @@ void main() {
         await eventually(() => poolWorkers(pool).every((w) => w.isUsable));
       } finally {
         await pool.disconnect();
+      }
+    });
+  });
+
+  group('a dead line does not add up the timeouts', () {
+    /// Runs [body] in an isolate of its own on a client connected through
+    /// [proxy], whose links [fail] kills in between.
+    Future<int> onClient(
+      void Function() fail,
+      int Function(Smb2Client client, void Function() failLine) body, {
+      int timeout = 4,
+    }) async {
+      final requests = ReceivePort();
+      final run = _isolated(proxy.host, requests.sendPort, timeout, body);
+      final sub = requests.listen((reply) {
+        fail();
+        File(reply as String).writeAsStringSync('done');
+      });
+      try {
+        return await run;
+      } finally {
+        await sub.cancel();
+      }
+    }
+
+    test('an async call after a sync one that lost it fails at once', () async {
+      final ms = await onClient(proxy.drop, _statAfterLostClose);
+      expect(ms, lessThan(1500));
+    });
+
+    test('a disconnect waits for one unanswered close, not for each', () async {
+      final ms = await onClient(proxy.freeze, _disconnectWithHandles);
+      // One timeout of 4 s for the first of the six, none after it.
+      expect(ms, lessThan(9000));
+    });
+
+    test('a connection dropped with a watch on sends nothing', () async {
+      final ms = await onClient(proxy.freeze, _dropWithWatch);
+      expect(ms, lessThan(1000));
+    });
+
+    test('checkConnections after closes nobody waits for', () async {
+      final p = await connectPool(
+        workers: 1,
+        host: proxy.host,
+        timeout: const Duration(seconds: 12),
+      );
+      try {
+        for (var i = 0; i < 3; i++) {
+          await p.openFile(seedFile);
+        }
+        proxy.freeze();
+        // As the garbage collector does with a handle left open.
+        final worker = poolWorkers(p).single;
+        for (var id = 1; id <= 3; id++) {
+          worker.post(CloseHandle(id));
+        }
+        final clock = Stopwatch()..start();
+        expect(await p.checkConnections(), isTrue);
+        // 5 s for the first close and 5 for its echo at most, and a second
+        // of libsmb2's clock for each; then the reconnect.
+        expect(clock.elapsed, lessThan(const Duration(seconds: 14)));
+        expect((await p.stat(seedFile)).size, greaterThan(0));
+      } finally {
+        await p.disconnect();
       }
     });
   });
@@ -1856,4 +1927,86 @@ void main() {
       }
     });
   });
+}
+
+/// [_withClient] in an isolate, from a scope that captures nothing else.
+Future<int> _isolated(
+  String host,
+  SendPort requests,
+  int timeout,
+  int Function(Smb2Client client, void Function() failLine) body,
+) => Isolate.run(() => _withClient(host, requests, timeout, body));
+
+/// Connects a client to [host], runs [body] on it and disconnects it. Its
+/// `failLine` asks the test, through [requests], to kill the line, and
+/// waits until it has: the isolate runs no event loop meanwhile.
+int _withClient(
+  String host,
+  SendPort requests,
+  int timeout,
+  int Function(Smb2Client client, void Function() failLine) body,
+) {
+  final client = Smb2Client()
+    ..connect(
+      host: host,
+      share: server.share,
+      user: server.user,
+      password: server.password,
+      timeout: Duration(seconds: timeout),
+    );
+  final dir = Directory.systemTemp.createTempSync('dart_smb2_test');
+  try {
+    return body(client, () {
+      final done = File('${dir.path}/done');
+      requests.send(done.path);
+      while (!done.existsSync()) {
+        sleep(const Duration(milliseconds: 10));
+      }
+      sleep(const Duration(milliseconds: 50));
+    });
+  } finally {
+    client.disconnect();
+    dir.deleteSync(recursive: true);
+  }
+}
+
+int _statAfterLostClose(Smb2Client client, void Function() failLine) {
+  final pipeline = Smb2Pipeline.of(client);
+  final wake = WakeChannel.open();
+  final handle = client.openFile(seedFile);
+  failLine();
+  client.closeHandle(handle);
+  final clock = Stopwatch()..start();
+  var done = false;
+  pipeline.stat(seedFile, (_, _) => done = true);
+  try {
+    while (!done) {
+      pipeline.service(wake.readFd, WakeChannel.pollEvents, 1000);
+    }
+  } on Smb2Exception catch (e) {
+    if (e.type != Smb2ErrorType.connection) rethrow;
+  }
+  wake.close();
+  return clock.elapsedMilliseconds;
+}
+
+int _disconnectWithHandles(Smb2Client client, void Function() failLine) {
+  for (var i = 0; i < 6; i++) {
+    client.openFile(seedFile);
+  }
+  failLine();
+  final clock = Stopwatch()..start();
+  client.disconnect();
+  return clock.elapsedMilliseconds;
+}
+
+int _dropWithWatch(Smb2Client client, void Function() failLine) {
+  final watcher = client.watch('');
+  client.openFile(seedFile);
+  failLine();
+  final clock = Stopwatch()..start();
+  dropConnection(client);
+  final ms = clock.elapsedMilliseconds;
+  if (!watcher.isClosed || client.isConnected) return 1 << 30;
+  return ms;
 }

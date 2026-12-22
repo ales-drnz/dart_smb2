@@ -656,6 +656,34 @@ void echoWithin(Smb2Client client, int seconds) {
 @internal
 void dropConnection(Smb2Client client) => client._disconnect(logoff: false);
 
+/// Closes [handle], which nobody waits for, within [seconds] and not the
+/// client's timeout, as the calls queued behind it wait too. When the
+/// server does not answer it nor an echo, the connection is closed, so
+/// those calls fail at once instead of waiting in turn.
+@internal
+void closeUnawaited(Smb2Client client, Smb2Handle handle, int seconds) {
+  if (handle.isClosed) return;
+  client._owned(handle);
+  final ctx = client._ctx;
+  final fh = handle._fh;
+  final own = client._timeoutSeconds;
+  smb2_set_timeout(ctx, own == 0 || own > seconds ? seconds : own);
+  final int rc;
+  try {
+    handle._fh = nullptr;
+    client._handles.remove(handle);
+    rc = smb2_close(ctx, fh);
+  } finally {
+    smb2_set_timeout(ctx, own);
+  }
+  if (rc >= 0 || !_error(ctx, 'Close failed', rc: rc).isNetworkFailure) return;
+  try {
+    echoWithin(client, seconds);
+  } on Smb2Exception {
+    smb2_close_context(ctx);
+  }
+}
+
 /// Runs [body] with [fd] able to interrupt the sync calls it makes: once
 /// [token] comes on [fd], the call in progress fails with a
 /// [Smb2ErrorType.cancelled] error and the connection stays up; its

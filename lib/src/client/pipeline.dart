@@ -724,6 +724,15 @@ final class Smb2Pipeline {
   bool service(int wakeFd, int wakeEvents, int timeoutMs) {
     _client._ensureConnected();
     final ctx = _client._ctx;
+    if (smb2GetFd(ctx) < 0) {
+      // A sync call lost the connection, and libsmb2 closed it: nothing
+      // answers a request queued since, and polling no socket would only
+      // wait for its timeout, or for ever without one.
+      throw const Smb2Exception(
+        'Not connected to a server',
+        type: Smb2ErrorType.connection,
+      );
+    }
     final polled = pollSocketAndWake(
       smb2GetFd(ctx),
       smb2_which_events(ctx),
