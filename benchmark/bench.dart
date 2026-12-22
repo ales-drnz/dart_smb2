@@ -24,6 +24,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+// ignore: deprecated_member_use, --window has no other way (see above)
 import 'dart:mirrors';
 import 'dart:typed_data';
 

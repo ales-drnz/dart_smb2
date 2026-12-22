@@ -167,7 +167,7 @@ jobs:
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.22'
+          go-version: '1.24'
       - name: Patched headers of the pinned release
         run: |
           commit="$(jq -r .source.commit tool/libsmb2_manifest.json)"
