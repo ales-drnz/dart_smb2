@@ -1,3 +1,47 @@
+## [Unreleased]
+
+### libsmb2-r20
+**All platforms**
+- Built from upstream master 399f686: the logon takes its time from the server's challenge, so a server whose clock is off no longer refuses it.
+- The connections have TCP keepalive: a server gone without closing them is found in about 90 seconds, also while nothing is sent.
+- A sync call whose wait fails closes the connection, so the next call never reads the rest of its reply, and a call that already finished keeps its result.
+- An interrupted call closes every handle it opened and frees its replies, and a new connection takes over none of them.
+- `smb2_disconnect_share` waits for its reply instead of returning at once.
+
+### Windows
+**Fixed**
+- `smb2_get_fd` and `smb2_set_interrupt_fd` are bound with a socket's real width on 64-bit Windows.
+
+### All platforms
+**Breaking**
+- `Smb2Pool.connect` without `workers` and `interactiveWorkers` opens five connections instead of four: four workers, and one kept for the short calls. With either of them given, or with `pipelined`, the pool has the workers it had. See MIGRATION.md.
+- `idleCheck` is a minute by default instead of off: a worker idle that long sends an echo, and its next call one before it. `Duration.zero` turns it off.
+- A libsmb2 of your own, set through `hooks.user_defines`, must be a build of libsmb2-scripts at `libsmb2-r20`.
+
+**Added**
+- `Smb2Pool.checkConnections` checks the idle connections now, reconnects the lost ones, and tells whether every worker has a connection: for an app back in the foreground, or a device that changed network.
+- `Smb2Pool.pauseChecks` stops the echoes on a timer and the retries in the background until the next `checkConnections`, for an app that goes to the background.
+
+**Changed**
+- With streams or downloads on every other worker, a `stat` or a listing on the interactive worker of a default pool no longer waits for their chunks.
+- With `interactiveWorkers`, the short calls also go to the other workers while no transfer runs there, so many at once are not left to one worker.
+- An idle line that leaves the pool's echo unanswered is closed at once, without the logoff that took up to 5 seconds more.
+- `closeHandle` after a long idle checks the line first, as the other calls do, instead of waiting out the timeout on a dead one.
+
+**Changed, with `pipelined` (experimental)**
+- Listings, opens for reading, closes, `readFile` and `readFileRange` of what one request carries, and the writes through handles, uploads included, are in flight together as the reads, stats and echoes were: a `stat` no longer waits for a chunk of an upload, and a tree walk lists four directories ahead on each worker.
+- The bytes a worker keeps in flight follow the link, measured as it reads and writes, instead of being fixed: more on a fast link with a long round trip, less on a slow one.
+- An upload keeps its next chunk queued on a pool of one worker too.
+- Calls you do not await may end in another order than you made them. Those on one handle keep it, and a call on a path waits for the `writeToHandle`s sent to it.
+
+**Fixed**
+- A write repeated after a dropped connection, or sent after the check of an idle one, carries the bytes it was given, not what the caller put in the buffer meanwhile.
+- A handle call that waits for the check of an idle line is sent before a `closeHandle` made after it, instead of failing.
+- A watch no longer loses a change made right after it starts, or right after the `overflow` event of its reconnect: it has started once the server has its request.
+
+### Docs
+- The connection topic shows `checkConnections` and `pauseChecks` in a Flutter app, and the settings with their new defaults.
+
 ## [0.6.1] - 20-12-2026
 
 ### libsmb2-r19

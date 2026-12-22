@@ -82,7 +82,6 @@ final pool = await Smb2Pool.connect(
   workers: 3,
   interactiveWorkers: 1,
   connectTimeout: const Duration(seconds: 5),
-  idleCheck: const Duration(minutes: 1),
 );
 
 // Browsing, on the interactive worker, while a track plays.

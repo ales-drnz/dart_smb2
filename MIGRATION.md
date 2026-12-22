@@ -1,3 +1,58 @@
+# Migrating to 0.7.0
+
+0.7.0 removes no API. Code that builds with 0.6.1 builds with 0.7.0
+unchanged. Three things behave differently.
+
+## A fifth connection
+
+A pool connected without `workers` and `interactiveWorkers` has five
+workers, so five connections and a `workerCount` of 5, where it had four.
+Four serve every call, and the fifth only the short ones (`stat`,
+listings, `mkdir`, ...), which no longer wait when transfers keep the
+others busy.
+
+Nothing changes for a pool given `workers` or `interactiveWorkers`, or a
+`pipelined` one. To have the four of before, for a server that limits its
+connections:
+
+```dart
+final pool = await Smb2Pool.connect(
+  host: 'nas.local',
+  share: 'Music',
+  workers: 4,
+);
+```
+
+A pool with a number of `workers` of your own keeps none for the short
+calls unless you ask: `workers: 3, interactiveWorkers: 1`.
+
+## Idle connections are checked
+
+`idleCheck` is a minute by default, where it was off. A worker idle that
+long sends an echo, and its next call waits one round trip for another;
+when the line is dead it is replaced after about 5 seconds instead of the
+30 of the default `timeout`. `idleCheck: Duration.zero` turns it off.
+
+An app that knows when it goes to the background can stop the echoes
+there with `pauseChecks`, and check every connection as it comes back
+with `checkConnections`.
+
+## libsmb2-r20
+
+The hook bundles `libsmb2-r20`. A libsmb2 of your own that
+`hooks.user_defines` points at must be a build of libsmb2-scripts at
+`libsmb2-r20`: with any other release, connecting fails with an
+`Smb2Exception` of type `notSupported` that names the release it found.
+
+## With pipelined
+
+`pipelined` stays experimental and off by default. Its workers now keep
+listings, opens, closes, small whole-file reads and handle writes in
+flight too, so calls you do not await may end in another order than you
+made them, as they may across workers. Await a call before one that
+depends on it. The calls on one handle keep their order, and a call on a
+path waits for the `writeToHandle`s sent to it.
+
 # Migrating to 0.6.0
 
 0.6.0 adds HarmonyOS, Tizen and tvOS and removes no API. Code that
