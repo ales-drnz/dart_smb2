@@ -87,6 +87,8 @@ final target = await pool.readlink('Shortcuts/Music');
 
 A hard link is a second name for the same file, on the same share. A symbolic link stores its target as given: relative to the link's directory, or absolute when it starts with a separator or a drive letter. Pass `directory: true` for a link to a directory, which Windows types apart. Windows lets only administrators create symbolic links by default, and Samba keeps one only on a share that allows it; elsewhere `symlink` fails with `accessDenied` or `notSupported`.
 
+`rename` and `link` act on a symbolic link itself, never on what it points to. Samba with its default settings does not open a link made on the server that way: `rename` fails with `notFound` and leaves the link and its target as they were, so rename it on the server. Do not rename a link made with `symlink` on Samba either: seen on 4.23.8, the server reports success and leaves an empty file in its place, while the target stays as it was. Delete the link and make it again under the new name.
+
 ## Copying
 
 ```dart

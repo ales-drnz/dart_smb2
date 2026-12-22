@@ -2,11 +2,13 @@
 
 ### libsmb2-r20
 **All platforms**
-- Built from upstream master 399f686: the logon takes its time from the server's challenge, so a server whose clock is off no longer refuses it.
+- Built from upstream master e6b47fe: the logon takes its time from the server's challenge, so a server whose clock is off no longer refuses it.
 - The connections have TCP keepalive: a server gone without closing them is found in about 90 seconds, also while nothing is sent.
 - A sync call whose wait fails closes the connection, so the next call never reads the rest of its reply, and a call that already finished keeps its result.
 - An interrupted call closes every handle it opened and frees its replies, and a new connection takes over none of them.
 - `smb2_disconnect_share` waits for its reply instead of returning at once.
+- `rename` and `link` act on a symbolic link itself. On Samba, renaming a link made on the server used to rename the file it points to and leave the link broken; it now fails with `notFound` and changes nothing. A link made with `symlink` is still not to be renamed on Samba, see `doc/files.md`.
+- A notification that a server breaks an oplock or a lease no longer closes a signed or encrypted connection.
 
 ### Windows
 **Fixed**
