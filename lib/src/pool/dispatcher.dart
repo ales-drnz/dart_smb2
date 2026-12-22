@@ -45,6 +45,12 @@ abstract class _PoolCore {
   /// Cancelled on [Smb2Pool.disconnect], to abort the spawns of reconnects.
   final Smb2CancelToken _closing = Smb2CancelToken();
   int _next = 0;
+
+  /// Set as [Smb2Pool.disconnect] is called: no new call is taken.
+  bool _ending = false;
+
+  /// Set once the calls made before the disconnect are sent: the workers
+  /// are closing.
   bool _closed = false;
 
   /// The [Smb2Pool.disconnect] in progress or done, for the calls after the first.
@@ -130,29 +136,31 @@ abstract class _PoolCore {
       return Future.value();
     }
     Smb2Pool.debugProbes++;
-    final probe = worker
+    final echo = slot.echo = worker
         .call(const Probe(_probeSeconds))
-        .then<void>(
+        .then<Object?>((_) => null, onError: (Object e) => e);
+    final probe = echo.then((e) async {
+      if (e is Smb2Exception && e.isNetworkFailure && !_closed) {
+        await _reconnect(slot, worker, silent: true).then<void>(
           (_) {},
-          onError: (Object e) async {
-            if (e is Smb2Exception && e.isNetworkFailure && !_closed) {
-              await _reconnect(slot, worker, silent: true).then<void>(
-                (_) {},
-                onError: (Object why) {
-                  if (why is Smb2Exception) slot.lost = (worker, why);
-                },
-              );
-            }
+          onError: (Object why) {
+            if (why is Smb2Exception) slot.lost = (worker, why);
           },
         );
-    return slot.probe = probe.whenComplete(() => slot.probe = null);
+      }
+    });
+    return slot.probe = probe.whenComplete(() {
+      slot
+        ..probe = null
+        ..echo = null;
+    });
   }
 
   /// Number of workers.
   int get workerCount => _slots.length;
 
   /// Whether [Smb2Pool.disconnect] has been called.
-  bool get isClosed => _closed;
+  bool get isClosed => _ending;
 
   /// The workers, for the concurrency tests' fault injection.
   @internal
@@ -170,15 +178,21 @@ abstract class _PoolCore {
     }
   }
 
+  /// Fails a new call once [Smb2Pool.disconnect] was called.
   void _ensureOpen(String? path) {
-    if (_closed) {
-      throw Smb2Exception(
-        'The pool is closed',
-        type: Smb2ErrorType.state,
-        path: path,
-      );
-    }
+    if (_ending) throw _poolClosed(path);
   }
+
+  /// Fails a call that waited while the pool closed.
+  void _ensureStillOpen(String? path) {
+    if (_closed) throw _poolClosed(path);
+  }
+
+  static Smb2Exception _poolClosed(String? path) => Smb2Exception(
+    'The pool is closed',
+    type: Smb2ErrorType.state,
+    path: path,
+  );
 
   /// Whether some slots are interactive workers ([Smb2Pool.connect]'s
   /// `interactiveWorkers`).
@@ -207,6 +221,22 @@ abstract class _PoolCore {
     return _pickAmong((_) => true);
   }
 
+  /// [_pickNow] among the slots that need no check before a call; null
+  /// when none serves [request].
+  Slot? _pickChecked(Request<Object?> request) {
+    final every = _params.idleCheck;
+    return _pickAmong(
+      (s) =>
+          s.probe == null &&
+          s.worker.isUsable &&
+          (every <= Duration.zero || s.worker.idleFor < every) &&
+          (!_hasInteractive ||
+              (request is Interactive
+                  ? s.interactive || !s.worker.inTransfer
+                  : !s.interactive)),
+    );
+  }
+
   Slot? _pickAmong(bool Function(Slot) serves) {
     final start = _next++;
     Slot? best;
@@ -221,7 +251,7 @@ abstract class _PoolCore {
   static bool _better(Slot a, Slot b) {
     final aLive = a.worker.isUsable, bLive = b.worker.isUsable;
     if (aLive != bLive) return aLive;
-    final byLoad = a.worker.load.compareTo(b.worker.load);
+    final byLoad = a.load.compareTo(b.load);
     if (byLoad != 0) return byLoad < 0;
     // Among equals an interactive one, which is only ever compared with
     // the others for a short call: they stay free for the transfers.
@@ -234,7 +264,7 @@ abstract class _PoolCore {
       await Future.any(
         _slots.map((s) => s.reconnecting ?? Future<void>.value()),
       ).catchError((Object _) {});
-      _ensureOpen(null);
+      _ensureStillOpen(null);
       final slot = _pickNow(request);
       if (slot != null) return slot;
     }
@@ -295,13 +325,19 @@ abstract class _PoolCore {
     for (var tries = 0; tries < _slots.length; tries++) {
       final check = _checkBeforeUse(slot, cancelToken, path);
       if (check == null) break;
-      await check;
+      slot.held++;
+      try {
+        await check;
+      } finally {
+        slot.held--;
+      }
       checked = true;
-      _ensureOpen(path);
+      _ensureStillOpen(path);
       if (slot.worker.isUsable && slot.reconnecting == null) break;
       // The reconnect failed, or another call's is under way: a live
-      // worker may take the call.
+      // worker may take the call, best one that needs no check.
       slot =
+          _pickChecked(request) ??
           _pickNow(request) ??
           await _orCancel(_pickLater(request), cancelToken, path);
     }
@@ -373,22 +409,34 @@ abstract class _PoolCore {
     _ensureHandleOpen(handle);
     cancelToken?.throwIfCancelled(path: path);
     final check = _checkBeforeUse(handle.slot, cancelToken, path);
+    // Calls on the handle that wait already are sent before this one, also
+    // when the check they wait for ends just now.
+    final before = handle.waiting;
+    final waits = check != null || before.isNotEmpty;
     // A close that comes while the call waits for the check is sent after
     // it. Not while it waits for a reconnect: the file goes with the old
     // worker, and the call would fail all the same once the handle closed.
-    final sent = check == null ? null : handle.started();
+    final sent = waits ? handle.started() : null;
     final Worker worker;
     final Future<T> first;
     try {
-      if (check != null) {
-        await check;
-        _ensureOpen(path);
+      if (waits) {
+        handle.slot.held++;
+        try {
+          if (check != null) await check;
+          if (before.isNotEmpty) {
+            await _orCancel(Future.wait(before), cancelToken, path);
+          }
+        } finally {
+          handle.slot.held--;
+        }
+        _ensureStillOpen(path);
         if (handle.slot.lostOnProbe case final why?) throw why;
       }
       final reconnecting = handle.slot.reconnecting;
       if (reconnecting != null) {
         await _orCancel(reconnecting, cancelToken, path);
-        _ensureOpen(path);
+        _ensureStillOpen(path);
         if (sent == null) _ensureHandleOpen(handle);
       }
       // A handle closed meanwhile is not opened again: [_reopen] fails.
@@ -524,12 +572,12 @@ abstract class _PoolCore {
     // line that is only slow, it is what makes sure that a write sent
     // before does not land after those of the new connection.
     await failed.close(logoff: !silent || failed.load != 0);
-    _ensureOpen(null);
+    _ensureStillOpen(null);
     final worker = await Worker.spawn(_params, abort: _closing);
     _watch(slot, worker);
     if (_closed) {
       await worker.close();
-      _ensureOpen(null);
+      _ensureStillOpen(null);
     }
     slot.worker = worker;
     slot.generation++;
@@ -540,7 +588,7 @@ abstract class _PoolCore {
   /// failure, 1, 2, 4, ... up to 32 seconds apart, until it succeeds or the
   /// pool closes.
   void _scheduleRetry(Slot slot) {
-    if (_closed || _paused) return;
+    if (_ending || _paused) return;
     final delay = Duration(seconds: 1 << min(slot.failures++, 5));
     slot.retry = Timer(delay, () {
       slot.retry = null;
@@ -555,7 +603,7 @@ abstract class _PoolCore {
   /// calls, so retries do not lock an account out.
   void _refuse(Smb2Exception refusal) {
     _refusal = refusal;
-    if (_closed || _refusalRetry != null) return;
+    if (_ending || _refusalRetry != null) return;
     _refusalRetry = Timer(Smb2Pool.debugRefusedRetry, () async {
       _refusalRetry = null;
       _refusal = null;
@@ -579,18 +627,22 @@ abstract class _PoolCore {
 
 /// [future], or the cancellation of [token] if that comes first. The work
 /// behind [future] goes on; its outcome is dropped.
+///
+/// It takes as many turns with a [token] as without: calls that wait for
+/// the same [future] go on in the order they were made.
 Future<T> _orCancel<T>(Future<T> future, Smb2CancelToken? token, String? path) {
-  if (token == null) return future;
-  if (token.isCancelled) {
+  if (token != null && token.isCancelled) {
     future.ignore();
     return Future.error(token.cancelledException(path: path));
   }
   final completer = Completer<T>();
-  final unregister = token.register(() {
-    if (!completer.isCompleted) {
-      completer.completeError(token.cancelledException(path: path));
-    }
-  });
+  final unregister =
+      token?.register(() {
+        if (!completer.isCompleted) {
+          completer.completeError(token.cancelledException(path: path));
+        }
+      }) ??
+      _noop;
   unawaited(
     future.then(
       (value) {

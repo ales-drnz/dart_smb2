@@ -26,17 +26,19 @@
 - With streams or downloads on every other worker, a `stat` or a listing on the interactive worker of a default pool no longer waits for their chunks.
 - With `interactiveWorkers`, the short calls also go to the other workers while no transfer runs there, so many at once are not left to one worker.
 - An idle line that leaves the pool's echo unanswered is closed at once, without the logoff that took up to 5 seconds more.
-- `closeHandle` after a long idle checks the line first, as the other calls do, instead of waiting out the timeout on a dead one.
+- `closeHandle` after a long idle checks the line first, as the other calls do, and ends when it is dead, instead of waiting out the timeout.
 
 **Changed, with `pipelined` (experimental)**
 - Listings, opens for reading, closes, `readFile` and `readFileRange` of what one request carries, and the writes through handles, uploads included, are in flight together as the reads, stats and echoes were: a `stat` no longer waits for a chunk of an upload, and a tree walk lists four directories ahead on each worker.
 - The bytes a worker keeps in flight follow the link, measured as it reads and writes, instead of being fixed: more on a fast link with a long round trip, less on a slow one.
 - An upload keeps its next chunk queued on a pool of one worker too.
-- Calls you do not await may end in another order than you made them. Those on one handle keep it, and a call on a path waits for the `writeToHandle`s sent to it.
+- Calls you do not await may end in another order than you made them. Those on one handle keep it.
 
 **Fixed**
 - A write repeated after a dropped connection, or sent after the check of an idle one, carries the bytes it was given, not what the caller put in the buffer meanwhile.
-- A handle call that waits for the check of an idle line is sent before a `closeHandle` made after it, instead of failing.
+- A handle call that waits for the check of an idle line is sent before a `closeHandle` made after it, instead of failing, and calls on one handle keep their order there, with a `cancelToken` or without.
+- Calls made before `disconnect` that wait for the check of an idle line are sent, as the others are, instead of failing with `state`.
+- The calls made together after a long idle are spread over the workers, instead of all going to the first ones checked.
 - A watch no longer loses a change made right after it starts, or right after the `overflow` event of its reconnect: it has started once the server has its request.
 
 ### Docs

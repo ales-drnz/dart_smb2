@@ -513,6 +513,130 @@ void main() {
         await write;
         expect(await pool.readFile(file), data);
       });
+
+      test('keeps its order, with a cancel token or without', () async {
+        final token = Smb2CancelToken();
+        final probes = Smb2Pool.debugProbes;
+        final first = handle.write(
+          Uint8List(100)..fillRange(0, 100, 1),
+          cancelToken: token,
+        );
+        final second = handle.write(Uint8List(100)..fillRange(0, 100, 2));
+        final third = pool.writeToHandle(
+          handle,
+          Uint8List(4)..fillRange(0, 4, 3),
+          cancelToken: token,
+        );
+        final cut = pool.ftruncateHandle(handle, 10);
+        await Future.wait([first, second, third, cut]);
+        expect(Smb2Pool.debugProbes, probes + 1);
+        await handle.close();
+        expect(await pool.readFile(file), [3, 3, 3, 3, 2, 2, 2, 2, 2, 2]);
+      });
+
+      test('is sent before a disconnect that follows it at once', () async {
+        final data = Uint8List.fromList(List.generate(64, (i) => i));
+        final writes = [
+          handle.write(data),
+          pool.writeFile('$file.whole', data),
+        ];
+        final gone = pool.disconnect();
+        expect(pool.isClosed, isTrue);
+        await expectLater(
+          pool.stat(file),
+          throwsA(
+            isA<Smb2Exception>().having(
+              (e) => e.type,
+              'type',
+              Smb2ErrorType.state,
+            ),
+          ),
+        );
+        await Future.wait(writes);
+        await gone;
+        final other = await connectPool(workers: 1);
+        expect(await other.readFile(file), data);
+        expect(await other.readFile('$file.whole'), data);
+        await other.disconnect();
+      });
+
+      test('holds up a disconnect for its echo only', () async {
+        proxy
+          ..mode = ProxyMode.blackhole
+          ..freeze();
+        final write = handle.write(Uint8List(64));
+        final clock = Stopwatch()..start();
+        await Future.wait([
+          expectLater(write, throwsA(isA<Smb2Exception>())),
+          pool.disconnect(),
+        ]);
+        expect(clock.elapsed, lessThan(const Duration(seconds: 9)));
+      });
+    });
+
+    test(
+      'calls made together after an idle are spread over the workers',
+      () async {
+        Smb2Pool.debugIdleTimer = false;
+        addTearDown(() => Smb2Pool.debugIdleTimer = true);
+        for (final idle in [const Duration(seconds: 1), Duration.zero]) {
+          final pool = await Smb2Pool.connect(
+            host: proxy.host,
+            share: server.share,
+            user: server.user,
+            password: server.password,
+            workers: 5,
+            interactiveWorkers: 1,
+            idleCheck: idle,
+            pipelined: pipelinedRun,
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 1200));
+          // Without idleCheck the app's own check is under way.
+          final check = idle == Duration.zero ? pool.checkConnections() : null;
+          final workers = poolWorkers(pool);
+          final peak = List.filled(5, 0);
+          final stats = [
+            for (var i = 0; i < 100; i++)
+              pool.stat(seedFile).then((_) {
+                for (final (i, w) in workers.indexed) {
+                  peak[i] = max(peak[i], w.load);
+                }
+              }),
+          ];
+          await Future.wait(stats);
+          await check;
+          expect(peak.reduce(max), lessThan(45), reason: '$peak');
+          expect(peak.reduce(min), greaterThan(5), reason: '$peak');
+          await pool.disconnect();
+        }
+      },
+    );
+
+    test('a close on a dead line does not wait for the reconnect', () async {
+      Smb2Pool.debugIdleTimer = false;
+      addTearDown(() => Smb2Pool.debugIdleTimer = true);
+      final pool = await Smb2Pool.connect(
+        host: proxy.host,
+        share: server.share,
+        user: server.user,
+        password: server.password,
+        workers: 1,
+        timeout: const Duration(seconds: 12),
+        idleCheck: const Duration(seconds: 1),
+      );
+      try {
+        final handle = await pool.openFile(seedFile);
+        proxy
+          ..mode = ProxyMode.blackhole
+          ..freeze();
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        final clock = Stopwatch()..start();
+        await handle.close();
+        expect(clock.elapsed, lessThan(const Duration(seconds: 8)));
+      } finally {
+        proxy.mode = ProxyMode.forward;
+        await pool.disconnect();
+      }
     });
 
     test('a line that drops has the idle others checked', () async {

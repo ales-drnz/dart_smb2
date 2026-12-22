@@ -79,8 +79,9 @@ final class Smb2Pool extends _PoolCore
   /// for the echo rather than for its own [timeout] on a dead line. A
   /// minute by default; with [Duration.zero] it is off, and an idle pool
   /// sends no request, only the system's TCP keepalive. [pauseChecks]
-  /// stops the timer while the app is in the background. Whatever it is, when one line drops the other idle workers are checked
-  /// at once, and a call on one of them waits for its check.
+  /// stops the timer while the app is in the background. Whatever it is,
+  /// when one line drops the other idle workers are checked at once, and a
+  /// call on one of them waits for its check.
   ///
   /// After a network failure the pool reconnects the worker and repeats
   /// the call once, when repeating cannot change the outcome: reads,
@@ -149,9 +150,9 @@ final class Smb2Pool extends _PoolCore
   ///
   /// Calls on one handle keep their order: a close, a flush or a truncation
   /// waits for the reads and writes sent before it, and a write for those of
-  /// the same range. A call on a path waits for the [writeToHandle]s sent to
-  /// it. Other calls you do not await may end in another order than you made
-  /// them, as across workers.
+  /// the same range. Other calls you do not await may end in another order
+  /// than you made them, as across workers: a [stat] of a file still being
+  /// written through a handle may give the size of before.
   ///
   /// [cancelToken] ends the connect at once with a
   /// [Smb2ErrorType.cancelled] error: the workers' isolates are dropped,
@@ -376,9 +377,16 @@ final class Smb2Pool extends _PoolCore
   Future<void> disconnect() => _disconnecting ??= _disconnect();
 
   Future<void> _disconnect() async {
+    _ending = true;
+    _stopChecks();
+    if (_slots.any((slot) => slot.held > 0)) {
+      // The calls made before wait for an echo, 5 seconds at most: they are
+      // sent as they would be without the check, unless the line is dead.
+      await Future.wait([for (final slot in _slots) ?slot.echo]);
+      await Future<void>.delayed(Duration.zero);
+    }
     _closed = true;
     _closing.cancel();
-    _stopChecks();
     _refusalRetry?.cancel();
     _refusalRetry = null;
     await Future.wait([for (final stop in _watches.toList()) stop()]);

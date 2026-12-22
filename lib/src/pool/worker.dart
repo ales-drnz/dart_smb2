@@ -154,11 +154,14 @@ final class Worker {
   /// included: the worker still runs them, in order.
   int get load => _pending.length + _abandoned.length;
 
-  /// Whether one of the requests of [load] is not [Interactive]: a part of
-  /// a transfer, which a short call would wait for.
+  /// Whether one of the requests of [load] is neither [Interactive] nor a
+  /// [Probe]: a part of a transfer, which a short call would wait for.
   bool get inTransfer =>
-      _pending.values.any((p) => p.request is! Interactive) ||
-      _abandoned.values.any((a) => a.request is! Interactive);
+      _pending.values.any((p) => _isTransfer(p.request)) ||
+      _abandoned.values.any((a) => _isTransfer(a.request));
+
+  static bool _isTransfer(Request<Object?> r) =>
+      r is! Interactive && r is! Probe;
 
   /// Spawns a worker and waits until it is connected.
   ///

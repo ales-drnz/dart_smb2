@@ -287,8 +287,8 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   }
 
   /// Replaces the content of [path] with [chunks], written in order through
-  /// one handle, so only one chunk is in memory at a time, and returns the
-  /// bytes written.
+  /// one handle, so only two chunks at most are in memory at a time, and
+  /// returns the bytes written.
   ///
   /// Each chunk goes to its own offset, so after a network failure the pool
   /// reconnects, reopens the file (without emptying it again) and writes the

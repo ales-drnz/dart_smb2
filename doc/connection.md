@@ -1,8 +1,8 @@
 Connect a pool to a share, list the shares of a server and disconnect.
 
-`Smb2Pool` is the entry point. It runs a few worker isolates, each with its own connection to the share and its own `Smb2Client`, the synchronous client over libsmb2. Your code calls the pool from any isolate. Each call goes to the least busy worker, and its result comes back without blocking the caller.
+`Smb2Pool` is the entry point. It runs a few worker isolates, each with its own connection to the share and its own `Smb2Client`, the synchronous client over libsmb2. Your code calls the pool from the isolate that connected it, the UI one too. Each call goes to the least busy worker, and its result comes back without blocking the caller.
 
-<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/architecture.png" width="100%" alt="Architecture: your code calls Smb2Pool, which sends each call to the least busy of its worker isolates (with interactiveWorkers, one of them takes the short calls); each worker runs an Smb2Client with its own connection to the SMB server, and a watch runs in an isolate of its own">
+<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/architecture.png" width="100%" alt="Architecture: your code calls Smb2Pool, which sends each call to the least busy of its worker isolates (one of them is kept for the short calls); each worker runs an Smb2Client with its own connection to the SMB server, and a watch runs in an isolate of its own">
 
 ## Connecting a pool
 
@@ -12,21 +12,20 @@ final pool = await Smb2Pool.connect(
   share: 'Music',
   user: 'alice',
   password: 'secret',
-  workers: 4,
 );
 ```
 
-The workers connect in parallel. When one of them cannot, the others are closed and `connect` throws that worker's `Smb2Exception`: `auth` for wrong credentials, `notFound` for a share that does not exist, a network failure for a host that does not answer.
+The workers connect in parallel. When one of them cannot, the others are closed and `connect` throws that worker's `Smb2Exception`: `auth` for wrong credentials, `notFound` for a share that does not exist, a network failure for a host that does not answer. A server that takes fewer connections than the pool has workers refuses it as a whole: give it fewer `workers`.
 
-<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/pool_lifecycle.png" width="100%" alt="Pool lifecycle: connect starts the workers in parallel and throws when one fails, closing the others; calls come from any isolate; disconnect ends the watches, lets sent requests finish, closes the files and logs off, and kills a worker still busy after 5 seconds">
+<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/pool_lifecycle.png" width="100%" alt="Pool lifecycle: connect starts the workers in parallel and throws when one fails, closing the others; calls come from the isolate that connected it, the UI one too; disconnect ends the watches, lets sent requests finish, closes the files and logs off, and kills a worker still busy after 5 seconds">
 
 ## Connection options
 
 | Argument | Default | Description |
 | :--- | :--- | :--- |
 | `user`, `password`, `domain` | none | NTLM credentials. A null password, or no user and an empty password, means an anonymous logon, the one a share for guests takes; `password: ''` with a user logs on to an account without a password |
-| `workers` | 4, and one interactive | Isolates, each with its own connection |
-| `interactiveWorkers` | 1 without `workers`, else 0 | How many of the `workers` are kept for the short calls (`stat`, listings, `mkdir`, ...), so they never wait behind a transfer; a `pipelined` pool has none by default |
+| `workers` | 5, or 4 when `interactiveWorkers` or `pipelined` is given | Isolates, each with its own connection |
+| `interactiveWorkers` | 1 when neither `workers` nor `pipelined` is given, else 0 | How many of the `workers` are kept for the short calls (`stat`, listings, `mkdir`, ...), so they never wait behind a transfer |
 | `pipelined` | `false` | Experimental: each worker keeps several reads and writes through handles (streams, downloads and uploads too), and the listings, opens for reading, closes, small whole-file reads, stats and echoes, in flight on its connection |
 | `timeout` | 30 s | Bounds every request, the connection included |
 | `connectTimeout` | `timeout` | Bounds the connections and reconnects instead, so a host that does not answer is given up sooner |

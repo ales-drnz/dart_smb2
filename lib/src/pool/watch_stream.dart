@@ -204,7 +204,7 @@ mixin _PoolWatch on _PoolCore {
 
   /// Why a watch of [path] with [filter] cannot start; null when it can.
   Smb2Exception? _watchRefusal(String path, int filter) {
-    if (_closed) {
+    if (_ending) {
       return Smb2Exception(
         'The pool is closed',
         type: Smb2ErrorType.state,

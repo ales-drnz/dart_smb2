@@ -70,7 +70,7 @@ mixin _PoolCalls on _PoolCore {
       _startIdleChecks();
     }
     await _orCancel(Future.wait(_slots.map(_restore)), cancelToken, null);
-    _ensureOpen(null);
+    _ensureStillOpen(null);
     return _slots.every((slot) => slot.worker.isUsable);
   }
 
@@ -82,7 +82,7 @@ mixin _PoolCalls on _PoolCore {
   /// the server refused is still tried once every five minutes. Does
   /// nothing on a closed pool.
   void pauseChecks() {
-    if (_closed) return;
+    if (_ending) return;
     _paused = true;
     _stopChecks();
   }
@@ -463,11 +463,13 @@ mixin _PoolCalls on _PoolCore {
   ///
   /// After a long idle the worker's line is checked first, as before any
   /// call: when it is dead the file went with it, and there is nothing to
-  /// wait the pool's timeout for.
+  /// wait for, neither the pool's timeout nor the reconnect.
   Future<void> _sendClose(Smb2PoolHandle handle) {
-    if (!_closed && !handle.isStale) {
+    if (!_ending && !handle.isStale) {
       final check = _checkBeforeUse(handle.slot, null, handle.path);
-      if (check != null) return check.then((_) => _closeNow(handle));
+      if (check != null) {
+        return (handle.slot.echo ?? check).then((_) => _closeNow(handle));
+      }
     }
     return _closeNow(handle);
   }

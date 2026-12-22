@@ -100,7 +100,7 @@ final upload = File('/storage/music/01 - Intro.flac')
 await pool.streamWrite('Backup/01 - Intro.flac', upload);
 ```
 
-The chunks go through one handle, each at its own offset, so only one is in memory at a time and a reconnect repeats just the chunk that failed. `onProgress` gets the bytes the server has taken after each chunk and the `length` you pass, or -1 without one:
+The chunks go through one handle, each at its own offset, so two at most are in memory at a time and a reconnect repeats just the chunk that failed. `onProgress` gets the bytes the server has taken after each chunk and the `length` you pass, or -1 without one:
 
 ```dart
 final file = File('/storage/music/01 - Intro.flac');

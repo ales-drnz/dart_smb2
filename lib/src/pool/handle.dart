@@ -40,6 +40,16 @@ final class Slot {
   /// to, while there is one.
   Future<void>? probe;
 
+  /// Calls that wait for [probe], not sent yet.
+  int held = 0;
+
+  /// What a new call would find before it: the requests of [worker] and
+  /// the calls held.
+  int get load => worker.load + held;
+
+  /// The echo of [probe] alone, with the error it failed with or null.
+  Future<Object?>? echo;
+
   /// The worker a [Probe] found dead, with why its reconnect then failed:
   /// a call that waited for that probe fails with it instead of trying the
   /// same reconnect again at once.
@@ -200,13 +210,16 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
     if (_closed) return null;
     _closed = true;
     Smb2PoolHandle._finalizer.detach(this);
-    return [for (final c in _started) c.future];
+    return waiting;
   }
 
   /// The worker and id to close the file on, once the calls started
   /// before the close are sent; null when the worker was replaced, and the
   /// file went with it.
   (Worker, int)? get closeTarget => isStale ? null : (_slot.worker, _id);
+
+  /// The calls started and not sent yet (see [started]), as they are now.
+  List<Future<void>> get waiting => [for (final c in _started) c.future];
 
   /// Registers a call that has to wait before it is sent (the check of
   /// its worker's line): a close that comes meanwhile is sent after it, as

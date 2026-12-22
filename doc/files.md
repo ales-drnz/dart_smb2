@@ -19,7 +19,7 @@ await for (final e in pool.streamDirectory('Album', recursive: true)) {
 }
 ```
 
-`streamDirectory` lists one directory per request, and the next one only when the listener asks for more, so pausing or cancelling the subscription stops it. With `recursive`, each directory is followed by its contents, and each entry's `name` is its path relative to the directory asked for. Links are listed, not followed, and a link never makes a loop: see Trees below for the links Samba follows. A tree deeper than 256 levels fails with `notSupported`.
+`streamDirectory` lists one directory per request, a few ahead of the listener, one for each worker; pausing or cancelling the subscription stops it. With `recursive`, each directory is followed by its contents, and each entry's `name` is its path relative to the directory asked for. Links are listed, not followed, and a link never makes a loop: see Trees below for the links Samba follows. A tree deeper than 256 levels fails with `notSupported`.
 
 ## Stat, size and existence
 

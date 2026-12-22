@@ -1,7 +1,7 @@
 # Migrating to 0.7.0
 
 0.7.0 removes no API. Code that builds with 0.6.1 builds with 0.7.0
-unchanged. Three things behave differently.
+unchanged. Four things behave differently.
 
 ## A fifth connection
 
@@ -11,9 +11,12 @@ Four serve every call, and the fifth only the short ones (`stat`,
 listings, `mkdir`, ...), which no longer wait when transfers keep the
 others busy.
 
-Nothing changes for a pool given `workers` or `interactiveWorkers`, or a
-`pipelined` one. To have the four of before, for a server that limits its
-connections:
+A pool given `workers` or `interactiveWorkers`, or a `pipelined` one, has
+the connections it had. With `interactiveWorkers`, its short calls now
+also go to the other workers while no transfer runs there.
+
+`connect` fails when the server refuses one of the connections. To have
+the four of before, for a server that limits them:
 
 ```dart
 final pool = await Smb2Pool.connect(
@@ -50,8 +53,7 @@ The hook bundles `libsmb2-r20`. A libsmb2 of your own that
 listings, opens, closes, small whole-file reads and handle writes in
 flight too, so calls you do not await may end in another order than you
 made them, as they may across workers. Await a call before one that
-depends on it. The calls on one handle keep their order, and a call on a
-path waits for the `writeToHandle`s sent to it.
+depends on it. The calls on one handle keep their order.
 
 # Migrating to 0.6.0
 
