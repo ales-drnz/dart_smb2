@@ -9,6 +9,8 @@
 - `smb2_disconnect_share` waits for its reply instead of returning at once.
 - `rename` and `link` act on a symbolic link itself. On Samba, renaming a link made on the server used to rename the file it points to and leave the link broken; it now fails with `notFound` and changes nothing. A link made with `symlink` is still not to be renamed on Samba, see `doc/files.md`.
 - A notification that a server breaks an oplock or a lease no longer closes a signed or encrypted connection.
+- `smb2_batch` keeps many removals, new directories or copies on the server in flight on one connection.
+- A connection can close the session of the one that dropped before it, with the files it had open.
 
 ### Windows
 **Fixed**
@@ -25,6 +27,10 @@
 - `Smb2Pool.pauseChecks` stops the echoes on a timer and the retries in the background until the next `checkConnections`, for an app that goes to the background.
 
 **Changed**
+- `uploadFile` of a new file of up to 1 MiB takes one round trip instead of four, and two instead of four when it replaces one. The new file goes straight to its path: nobody can open it before it is whole, but a listing may show it empty for an instant. Cancelled while it is sent, the call waits up to 5 seconds and succeeds when the file arrived.
+- `downloadToFile`, and a `copy` that goes through this machine, open the file with its first part: a file of up to 960 KiB takes one round trip instead of three. `onProgress` gets that part first.
+- `copyTree` and `rmdir(recursive: true)` keep up to 64 small files or directories in flight on each worker, instead of one: 200 small files over a 20 ms link are copied in a third of a second, not in seven.
+- A worker that reconnects has the server close its lost session at once: files it had open are no longer in use until the server notices.
 - With streams or downloads on every other worker, a `stat` or a listing on the interactive worker of a default pool no longer waits for their chunks.
 - With `interactiveWorkers`, the short calls also go to the other workers while no transfer runs there, so many at once are not left to one worker.
 - With `interactiveWorkers`, the rename that ends an upload or a copy goes to the workers of the transfers: many small uploads at once no longer end one after the other on the interactive one.
@@ -33,7 +39,7 @@
 
 **Changed, with `pipelined` (experimental)**
 - Listings, opens for reading, closes, `readFile` and `readFileRange` of what one request carries, and the writes through handles, uploads included, are in flight together as the reads, stats and echoes were: a `stat` no longer waits for a chunk of an upload, and a tree walk lists four directories ahead on each worker.
-- The bytes a worker keeps in flight follow the link, measured as it reads and writes, instead of being fixed: more on a fast link with a long round trip, less on a slow one.
+- The workers share the bytes in flight, sized by how long an echo waits behind them, instead of 1 MiB each: with four streams, a `stat` waits 11 ms instead of 116 on a Wi-Fi link and 33 instead of 240 on one of 100 Mbit and 20 ms, for up to 1.5% of the throughput.
 - An upload keeps its next chunk queued on a pool of one worker too.
 - Calls you do not await may end in another order than you made them. Those on one handle keep it.
 

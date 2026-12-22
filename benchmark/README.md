@@ -86,8 +86,8 @@ others keep it out of the way.
 
 ## The read window
 
-Pipelined workers size the bytes of reads they keep in flight to the
-link (0.7.0 on); before, the window was 1 MiB. `--window fixed` brings
+Pipelined workers share the bytes they keep in flight, sized by how long
+an echo waits behind them (0.7.0 on); before, each had 1 MiB. `--window fixed` brings
 back the 1 MiB of the releases before, `--window adaptive` asks for the
 sized one, and each line records which. Compare them on one build, with
 the same ref on both sides and the window of each in `BENCH_ARGS_BASE`

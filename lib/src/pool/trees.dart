@@ -82,7 +82,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
   ///
   /// With [recursive], removes everything below it first, like `rm -r`:
   /// files, links (not what they point at) and directories, deepest first,
-  /// as many at once as there are workers. The whole tree is listed before
+  /// up to 64 at once on each worker. The whole tree is listed before
   /// anything is removed. An entry that is gone already is skipped, so the
   /// removal is repeated after a network failure. At the first entry it
   /// cannot remove it stops, waits for the removals in flight and throws,
@@ -337,9 +337,9 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
   /// Lists the whole tree first, so [onProgress] gets the bytes copied so
   /// far and the total of all the files. Directories are created as needed
   /// and merge with existing ones; files are copied as [copy] does, on the
-  /// server when it can, as many at once as the pool has workers for
-  /// transfers, and an existing file fails the copy unless [overwrite] is
-  /// set. Symbolic links are skipped, and so are the links to a
+  /// server when it can, and an existing file fails the copy unless
+  /// [overwrite] is set. Each worker for transfers copies one file at a time,
+  /// or up to 64 together when they are of 1 MiB at most. Symbolic links are skipped, and so are the links to a
   /// directory that Samba shows as the directory, when [streamDirectory]
   /// would not enter them. A failure starts no further file, waits for the
   /// ones under way, and leaves what was copied.

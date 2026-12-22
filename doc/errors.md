@@ -10,7 +10,7 @@ Every call on a connected pool takes an `Smb2CancelToken`, except `closeHandle` 
 | `writeFile`, `writeFileRange`, a write to a handle | never sent | interrupted: part of the data may be written | a write to a handle: what is in flight finishes and the rest is not sent, so part of the data may be written; the others finish on the server, their result dropped |
 | `mkdir`, `rmdir`, `rename`, `deleteFile` | never sent | runs to its end | runs to its end |
 
-A file a cancelled call opened is closed. `uploadFile` writes to a temporary file and renames it into place only when complete, so a cancelled upload leaves the destination as it was.
+A file a cancelled call opened is closed. `uploadFile` writes to a temporary file and renames it into place only when complete, so a cancelled upload leaves the destination as it was. A new file of up to 1 MiB goes in one request instead: cancelled while it is sent, the call waits for it, 5 seconds at most, and succeeds when the file arrived whole.
 
 ```dart
 final token = Smb2CancelToken();

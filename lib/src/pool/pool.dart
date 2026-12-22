@@ -133,15 +133,16 @@ final class Smb2Pool extends _PoolCore
   /// transfer or for each other:
   ///
   /// - the reads and writes through a handle, with the streams, downloads
-  ///   and uploads made of them, in requests of 64 to 512 KiB, with as many
-  ///   bytes on the way as the link needs to stay busy, as each worker
-  ///   measures it (1 MiB on most links, 200 ms of a slower one, up to
-  ///   16 MiB on a fast one with a long round trip): a [stat] waits behind
-  ///   those bytes only;
+  ///   and uploads made of them, in requests of 16 to 512 KiB. The workers
+  ///   share the bytes on the way, only as many as keep the link busy: while
+  ///   they move, an echo measures how long a short call waits behind them,
+  ///   and the pool aims at 4 ms over the round trip, or half of it when
+  ///   that is more. Another program on the same link gets the larger part
+  ///   of it;
   /// - [stat], [exists], [fileSize], [statvfs], [echo], [listDirectory], the
   ///   opens for reading, the closes, and [readFile] and [readFileRange] of
-  ///   what one request carries: 32 at most, and the next ones wait their
-  ///   turn.
+  ///   what one request carries, the small uploads and the batches of
+  ///   [copyTree] and [rmdir]: 32 at most, and the next ones wait their turn.
   ///
   /// The changes to paths ([mkdir], [rename], [deleteFile], [writeFile],
   /// ...), the opens for writing and the other calls are served in turn, and

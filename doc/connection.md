@@ -26,7 +26,7 @@ The workers connect in parallel. When one of them cannot, the others are closed 
 | `user`, `password`, `domain` | none | NTLM credentials. A null password, or no user and an empty password, means an anonymous logon, the one a share for guests takes; `password: ''` with a user logs on to an account without a password |
 | `workers` | 5, or 4 when `interactiveWorkers` or `pipelined` is given | Isolates, each with its own connection |
 | `interactiveWorkers` | 1 when neither `workers` nor `pipelined` is given, else 0 | How many of the `workers` are kept for the short calls (`stat`, listings, `mkdir`, ...), so they never wait behind a transfer |
-| `pipelined` | `false` | Experimental: each worker keeps several reads and writes through handles (streams, downloads and uploads too), and the listings, opens for reading, closes, small whole-file reads, stats and echoes, in flight on its connection |
+| `pipelined` | `false` | Experimental: each worker keeps several reads and writes through handles (streams, downloads and uploads too), and the listings, opens for reading, closes, small whole-file reads, small uploads, stats and echoes, in flight on its connection, and the pool keeps no more bytes on the way than the link needs |
 | `timeout` | 30 s | Bounds every request, the connection included |
 | `connectTimeout` | `timeout` | Bounds the connections and reconnects instead, so a host that does not answer is given up sooner |
 | `idleCheck` | 1 min | A worker idle this long (the device's sleep included) sends an echo that gives up after 5 s, on a timer and before its next call, and reconnects when its line is dead; `Duration.zero` turns it off, and a value under a second is refused |

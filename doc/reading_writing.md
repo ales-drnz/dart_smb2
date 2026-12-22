@@ -124,6 +124,8 @@ final sent = await pool.uploadFile(
 
 The counterpart of `downloadToFile`: the file is read in chunks of `chunkSize` and written to a temporary file next to the destination, which replaces the destination only once complete (a rename with `overwrite`), so readers of the destination never see half a file. A failure or a cancellation removes the temporary file and leaves the destination as it was.
 
+A new file of up to 1 MiB goes straight to its path, in one request: nobody can open it before it is whole, but a listing may show it empty for an instant. If another program picks up files as they appear, have it open them, not look at their size. When the connection is lost, or does not answer, the call may fail and the whole file be there.
+
 ### Write handles
 
 ```dart

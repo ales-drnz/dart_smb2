@@ -1,7 +1,7 @@
 # Migrating to 0.7.0
 
 0.7.0 removes no API. Code that builds with 0.6.1 builds with 0.7.0
-unchanged. Four things behave differently.
+unchanged. Five things behave differently.
 
 ## A fifth connection
 
@@ -39,6 +39,17 @@ when the line is dead it is replaced after about 5 seconds instead of the
 An app that knows when it goes to the background can stop the echoes
 there with `pauseChecks`, and check every connection as it comes back
 with `checkConnections`.
+
+## Small uploads go straight to their path
+
+`uploadFile` of a new file of up to 1 MiB creates it at its path in one
+request, where it wrote a temporary file and renamed it. Nobody can open
+the file before it is whole, and it is never left half written, but a
+listing may show it with a size of 0 for an instant. A larger file, and
+one that replaces another, still goes through the temporary file.
+
+A `cancelToken` cancelled while that request is on its way waits for its
+end, 5 seconds at most: the upload succeeds when the file arrived.
 
 ## libsmb2-r20
 
