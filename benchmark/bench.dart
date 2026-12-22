@@ -254,14 +254,15 @@ Future<List<double>> _timeCalls(
 Future<double> _stream(Smb2Pool pool, int mib, {double? pace}) async {
   final sw = Stopwatch()..start();
   var n = 0;
-  await for (final chunk in pool.streamFile(_big)) {
+  // Up to its end: a stream left in the middle has its next chunk on the way,
+  // which the next measure would wait behind.
+  await for (final chunk in pool.streamFile(_big, end: mib * _mib)) {
     n += chunk.length;
     if (pace != null) {
       final due = Duration(microseconds: (n / _mib / pace * 1e6).round());
       final wait = due - sw.elapsed;
       if (wait > Duration.zero) await Future<void>.delayed(wait);
     }
-    if (n >= mib * _mib) break;
   }
   return n / _mib / (sw.elapsedMicroseconds / 1e6);
 }
