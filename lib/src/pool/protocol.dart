@@ -22,6 +22,9 @@ import 'buffers.dart';
 /// switches over them all, so a request it does not serve does not compile.
 sealed class Request<T> {
   const Request();
+
+  /// Whether the pool's interactive workers serve it: see [Interactive].
+  bool get isInteractive => this is Interactive;
 }
 
 /// A request that conflicts with a file still open on the server: it waits
@@ -240,8 +243,22 @@ final class Rename extends Request<void> implements Mutation, Interactive {
   /// Whether a file at [newPath] is replaced.
   final bool overwrite;
 
+  /// Whether it puts the temporary file of an upload or a copy in its
+  /// place: a part of that transfer, which goes to the workers of the
+  /// transfers. Many small uploads at once would otherwise all end on the
+  /// interactive worker, one after the other.
+  final bool endsTransfer;
+
   /// Renames [oldPath] to [newPath].
-  const Rename(this.oldPath, this.newPath, {required this.overwrite});
+  const Rename(
+    this.oldPath,
+    this.newPath, {
+    required this.overwrite,
+    this.endsTransfer = false,
+  });
+
+  @override
+  bool get isInteractive => !endsTransfer;
 
   @override
   List<String> get conflicts => [oldPath, newPath];

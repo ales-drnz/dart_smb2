@@ -49,6 +49,10 @@ abstract class _PoolCore {
   final Smb2CancelToken _closing = Smb2CancelToken();
   int _next = 0;
 
+  /// Temporary files of failed uploads and copies that the lost connection
+  /// left on the server: see [_removePart].
+  final Set<String> _leftovers = {};
+
   /// Set as [Smb2Pool.disconnect] is called: no new call is taken.
   bool _ending = false;
 
@@ -212,7 +216,7 @@ abstract class _PoolCore {
 
   /// How many slots may serve [request]: every one for an [Interactive]
   /// request, and those that are not interactive workers for the rest.
-  int _lanesFor(Request<Object?> request) => request is Interactive
+  int _lanesFor(Request<Object?> request) => request.isInteractive
       ? _slots.length
       : _slots.where((s) => !s.interactive).length;
 
@@ -225,7 +229,7 @@ abstract class _PoolCore {
   /// other slots. Any slot will do when none of those is live.
   Slot? _pickNow([Request<Object?>? request]) {
     if (request != null && _hasInteractive) {
-      final own = request is Interactive
+      final own = request.isInteractive
           ? _pickAmong((s) => s.interactive || !s.worker.inTransfer)
           : _pickAmong((s) => !s.interactive);
       if (own != null && own.worker.isUsable) return own;
@@ -243,7 +247,7 @@ abstract class _PoolCore {
           s.worker.isUsable &&
           (every <= Duration.zero || s.worker.idleFor < every) &&
           (!_hasInteractive ||
-              (request is Interactive
+              (request.isInteractive
                   ? s.interactive || !s.worker.inTransfer
                   : !s.interactive)),
     );
@@ -602,6 +606,7 @@ abstract class _PoolCore {
       if (identical(slot.reconnecting, future)) slot.reconnecting = null;
       if (outcome is Worker) {
         slot.failures = 0;
+        _removeLeftovers();
       } else if (outcome is Smb2Exception && !outcome.isNetworkFailure) {
         _refuse(outcome);
       } else {
@@ -660,6 +665,28 @@ abstract class _PoolCore {
     } finally {
       _firstLogin = null;
       mine.complete();
+    }
+  }
+
+  /// Removes [part], the temporary file of a failed upload or copy. With no
+  /// connection to do it on, the next reconnect does.
+  Future<void> _removePart(String part) async {
+    try {
+      await _run<void>(DeleteFile(part), path: part);
+    } on Smb2Exception catch (e) {
+      if (!_ending && (e.isNetworkFailure || _refusal != null)) {
+        _leftovers.add(part);
+      }
+    }
+  }
+
+  /// Removes the [_leftovers], now that a worker is connected.
+  void _removeLeftovers() {
+    if (_ending || _leftovers.isEmpty) return;
+    final parts = _leftovers.toList();
+    _leftovers.clear();
+    for (final part in parts) {
+      _removePart(part).ignore();
     }
   }
 

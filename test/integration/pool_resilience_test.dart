@@ -353,6 +353,45 @@ void main() {
       await split.closeHandle(await open.timeout(const Duration(seconds: 30)));
     });
 
+    test('an upload puts its file in place on the workers of the '
+        'transfers', () async {
+      final [interactive, bulk] = poolWorkers(split);
+      // The interactive worker answers nothing until all is uploaded.
+      var free = false;
+      interactive.busy(3000);
+      final busy = interactive.skipped().then((_) => free = true);
+      // Always a transfer on the other worker, so that it takes no short
+      // call of the caller's.
+      var reading = true;
+      Future<void> read() async {
+        while (reading) {
+          await split.readFile(seedFile);
+        }
+      }
+
+      final reads = [read(), read()];
+      final tmp = Directory.systemTemp.createTempSync('dart_smb2_up');
+      try {
+        final local = File('${tmp.path}/up.bin')
+          ..writeAsBytesSync(pattern(5000, 3));
+        final names = [for (var i = 0; i < 6; i++) scratch.path('own_$i')];
+        for (final n in names) {
+          await split.uploadFile(local.path, n);
+        }
+        expect(bulk.inTransfer, isTrue);
+        expect(free, isFalse);
+        reading = false;
+        await Future.wait(reads);
+        await busy;
+        for (final n in names) {
+          expect(await split.readFile(n), pattern(5000, 3));
+        }
+      } finally {
+        reading = false;
+        tmp.deleteSync(recursive: true);
+      }
+    });
+
     test('a pool of no given size has four workers and one of them', () async {
       Future<Smb2Pool> connect({int? workers, bool pipelined = false}) =>
           Smb2Pool.connect(

@@ -27,6 +27,7 @@
 **Changed**
 - With streams or downloads on every other worker, a `stat` or a listing on the interactive worker of a default pool no longer waits for their chunks.
 - With `interactiveWorkers`, the short calls also go to the other workers while no transfer runs there, so many at once are not left to one worker.
+- With `interactiveWorkers`, the rename that ends an upload or a copy goes to the workers of the transfers: many small uploads at once no longer end one after the other on the interactive one.
 - An idle line that leaves the pool's echo unanswered is closed at once, without the logoff that took up to 5 seconds more.
 - `closeHandle` after a long idle checks the line first, as the other calls do, and ends when it is dead, instead of waiting out the timeout.
 
@@ -44,6 +45,7 @@
 - On a `pipelined` worker, a call made after another had lost the connection fails and reconnects at once, instead of waiting out the timeout, or for ever with none.
 - Handles left open on a line that died no longer add up their timeouts: neither before the next call or `checkConnections`, nor in a worker that outlived `disconnect`.
 - Calls on one handle keep their order when the line drops or a call times out: a write repeated after the reconnect no longer lands over a later one.
+- An upload or a copy that fails because the line is down removes its temporary file at the next reconnect, instead of leaving it on the server.
 - A reconnect that failed ended the app, or left a call waiting for ever, when the call was made in an error zone (`runZonedGuarded`).
 - Workers that lose the connection together log in one first, so a changed password costs one refused login and not one for each; and when the retry five minutes later fails on the network, no worker stays disconnected.
 - A watch no longer loses a change made right after it starts, or right after the `overflow` event of its reconnect: it has started once the server has its request.

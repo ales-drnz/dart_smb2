@@ -990,6 +990,49 @@ void main() {
       }
     });
 
+    test('an upload the lost connection ended leaves no temporary file once '
+        'the pool is connected again', () async {
+      final pool = await connectPool(host: proxy.host);
+      final direct = await connectPool(workers: 1);
+      final tmp = Directory.systemTemp.createTempSync('dart_smb2_up');
+      try {
+        final local = File('${tmp.path}/up.bin')
+          ..writeAsBytesSync(pattern(4 << 20, 7));
+        final remote = scratch.path('cut_upload.bin');
+        await expectLater(
+          pool.uploadFile(
+            local.path,
+            remote,
+            chunkSize: 1 << 20,
+            onProgress: (_, _) {
+              proxy.mode = ProxyMode.refuse;
+              proxy.drop();
+            },
+          ),
+          throwsA(
+            isA<Smb2Exception>().having((e) => e.isNetworkFailure, 'net', true),
+          ),
+        );
+        Future<List<String>> parts() async => [
+          for (final e in await direct.listDirectory(scratch.dir))
+            if (e.name.startsWith('cut_upload')) e.name,
+        ];
+        expect(await parts(), [contains('.part-')]);
+        proxy.mode = ProxyMode.forward;
+        // The retry in the background is enough: no call is made.
+        final clock = Stopwatch()..start();
+        while ((await parts()).isNotEmpty && clock.elapsed.inSeconds < 20) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+        expect(await parts(), isEmpty);
+      } finally {
+        proxy.mode = ProxyMode.forward;
+        tmp.deleteSync(recursive: true);
+        await pool.disconnect();
+        await direct.disconnect();
+      }
+    });
+
     test(
       'mid-upload leaves a whole file and no temporary one',
       // The connection that hung keeps the temporary file open on the

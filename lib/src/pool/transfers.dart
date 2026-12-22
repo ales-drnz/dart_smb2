@@ -535,8 +535,8 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   }
 
   /// Runs [write] on a new temporary path next to [path], then renames it
-  /// over [path]; on any failure removes the temporary file, as far as the
-  /// connection allows, and rethrows.
+  /// over [path]; on any failure removes the temporary file, once there is
+  /// a connection to do it on, and rethrows.
   Future<T> _viaPart<T>(
     String path,
     Future<T> Function(String part) write,
@@ -547,15 +547,13 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     try {
       final result = await write(part);
       cancelToken?.throwIfCancelled(path: path);
-      await rename(part, path, overwrite: overwrite);
+      await _rename(
+        Rename(part, path, overwrite: overwrite, endsTransfer: true),
+        null,
+      );
       return result;
     } catch (_) {
-      if (!_closed) {
-        await _run<void>(
-          DeleteFile(part),
-          path: part,
-        ).catchError((Object _) {}, test: (e) => e is Smb2Exception);
-      }
+      if (!_closed) await _removePart(part);
       rethrow;
     }
   }

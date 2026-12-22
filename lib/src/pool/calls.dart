@@ -120,19 +120,23 @@ mixin _PoolCalls on _PoolCore {
     String newPath, {
     bool overwrite = false,
     Smb2CancelToken? cancelToken,
-  }) => _verified(
-    Rename(oldPath, newPath, overwrite: overwrite),
-    path: oldPath,
-    done: () async {
-      if (pathKey(oldPath) == pathKey(newPath)) return null;
-      final oldThere = await exists(oldPath, cancelToken: cancelToken);
-      final newThere = await exists(newPath, cancelToken: cancelToken);
-      if (!oldThere && newThere) return true;
-      if (oldThere && (!newThere || overwrite)) return false;
-      return null;
-    },
-    cancelToken: cancelToken,
-  );
+  }) => _rename(Rename(oldPath, newPath, overwrite: overwrite), cancelToken);
+
+  Future<void> _rename(Rename request, Smb2CancelToken? cancelToken) =>
+      _verified(
+        request,
+        path: request.oldPath,
+        done: () async {
+          final Rename(:oldPath, :newPath, :overwrite) = request;
+          if (pathKey(oldPath) == pathKey(newPath)) return null;
+          final oldThere = await exists(oldPath, cancelToken: cancelToken);
+          final newThere = await exists(newPath, cancelToken: cancelToken);
+          if (!oldThere && newThere) return true;
+          if (oldThere && (!newThere || overwrite)) return false;
+          return null;
+        },
+        cancelToken: cancelToken,
+      );
 
   /// Runs [request], which changes the share and is not repeated blindly:
   /// after a network failure, once the slot has reconnected, [done] looks

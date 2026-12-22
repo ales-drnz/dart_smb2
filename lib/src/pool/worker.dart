@@ -166,7 +166,7 @@ final class Worker {
       _abandoned.values.any((a) => _isTransfer(a.request));
 
   static bool _isTransfer(Request<Object?> r) =>
-      r is! Interactive && r is! Probe;
+      !r.isInteractive && r is! Probe;
 
   /// Spawns a worker and waits until it is connected.
   ///
