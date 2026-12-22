@@ -1,3 +1,22 @@
+# Migrating to 0.7.1
+
+0.7.1 removes no API. Code that builds with 0.7.0 builds with 0.7.1
+unchanged. Two things behave differently.
+
+## libsmb2-r21
+
+The hook bundles `libsmb2-r21`. A libsmb2 of your own that
+`hooks.user_defines` points at must be a build of libsmb2-scripts at
+`libsmb2-r21`: with any other release, connecting fails with an
+`Smb2Exception` of type `notSupported` that names the release it found.
+
+## A file gone while it is written
+
+When the connection drops while a file is written, and someone else has
+removed or renamed the file by the time the pool reconnects, `streamWrite`
+and `writeToHandle` fail with `notFound`. They made the file again before,
+without what had been written to it.
+
 # Migrating to 0.7.0
 
 0.7.0 removes no API. Code that builds with 0.6.1 builds with 0.7.0

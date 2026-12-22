@@ -1,11 +1,15 @@
-## [Unreleased]
+## [0.7.1] - 22-12-2026
 
-### libsmb2
+### libsmb2-r21
 **All platforms**
+- libcrypto is OpenSSL 3.5.10's.
 - `setFileTimes` on a line that stalls in the middle of the reply no longer reads memory already freed.
 - An echo answered after its timeout no longer closes an encrypted connection.
 
 ### All platforms
+**Changed**
+- A libsmb2 of your own, set through `hooks.user_defines`, must be a build of libsmb2-scripts at `libsmb2-r21`.
+
 **Fixed**
 - With `seal: true`, calls on a connection lost while a file was being closed failed with `io`, each time, and the worker did not reconnect: they are `connection` failures now, and it does.
 - A file being written that someone else removed or renamed while the line was down is no longer made again, with only what was written after: the write fails with `notFound`.
