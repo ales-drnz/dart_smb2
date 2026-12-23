@@ -1,3 +1,11 @@
+## [0.7.3] - 23-12-2026
+
+**Changed**
+- libsmb2 is now [libsmb2-r22](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r22).
+
+**Fixed**
+- On macOS, `flutter test` no longer fails when the path of your project is long.
+
 ## [0.7.2] - 23-12-2026
 
 - New README, guides, images and logo.
