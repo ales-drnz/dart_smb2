@@ -1,3 +1,12 @@
+## [0.7.4] - 23-12-2026
+
+**Changed**
+- A password without a user, and `signing: true` without a password, now fail with `accessDenied` before anything is sent.
+- libsmb2 is now [libsmb2-r23](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r23).
+
+**Fixed**
+- With `pipelined: true`, cancelling a call no longer cuts short a `writeFile` that was waiting behind another write, and cancelling that `writeFile` now works.
+
 ## [0.7.3] - 23-12-2026
 
 **Contributions**
