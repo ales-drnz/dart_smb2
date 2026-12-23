@@ -3,8 +3,8 @@
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
 /// Drives a subset of the hostile-server cases against the pinned
-/// binary through `Smb2Client`, and records what the Dart layer and the VM
-/// do with each one.
+/// binary through `Smb2Client` and `Smb2Pool`, and holds each one to what
+/// the Dart layer makes of it: the result, or the type of the error.
 ///
 /// The fake server is libsmb2-scripts' verify/hostile/hostile_server.py.
 /// Point the suite at that directory and run it on its own preset:
@@ -12,10 +12,10 @@
 ///     DART_SMB2_HOSTILE_DIR=../libsmb2-scripts/verify/hostile \
 ///         dart test -P hostile test/hostile
 ///
-/// Each case runs the client in a child process (hostile_client.dart) so a
-/// crash or a hang of the VM is an outcome this suite reports rather than
-/// the end of the run. The `_overrun` guard lives in the read and write
-/// paths; the cases that reach it are `read_datalen_*` and `write_count_*`.
+/// Each case runs the client in a child process (hostile_client.dart,
+/// built once), so a crash or a hang of the VM is an outcome this suite
+/// reports rather than the end of the run. The server says when it sends
+/// what the case is about, so one the client never reaches fails too.
 @Tags(['hostile'])
 library;
 
@@ -24,6 +24,121 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+/// A case of hostile_cases.py, the op of hostile_client.dart that reaches
+/// it, and what the client prints: `{'result': ...}`, or `{'error': type}`.
+typedef Case = (String name, String op, Map<String, Object?> outcome);
+
+Map<String, Object?> ok(Object? result) => {'result': result};
+Map<String, Object?> fails(String type) => {'error': type};
+
+/// The bytes the ops `read` and `pread` get from the fake file.
+final whole = ok([1, 0, 100, 0, 4096, 0]);
+
+/// The well-behaved server: what the others are compared with.
+final baselines = <Case>[
+  ('none', 'echo', ok('ok')),
+  ('none', 'read', whole),
+  ('none', 'pecho', ok('ok')),
+  ('none', 'pread', whole),
+  ('none', 'plist', ok([28, 4, 8])),
+  ('none', 'popen', ok(300000)),
+  ('none', 'pwrite', ok('ok')),
+];
+
+final syncCases = <Case>[
+  // A READ of more than was asked breaks the connection before a byte lands
+  // past the caller's buffer.
+  ('read_datalen_gt_asked_all_sent', 'read', fails('connection')),
+  ('read_datalen_asked_plus1', 'read', fails('connection')),
+  ('read_datalen_1m_for_100', 'read', fails('connection')),
+  ('read_datalen_ffffffff', 'read', fails('connection')),
+  ('read_datalen_gt_sent_consistent', 'read', fails('connection')),
+  // A WRITE that counts more than was sent. libsmb2 refuses it, and so does
+  // the Dart side after it (_overrun).
+  ('write_count_gt_sent', 'write', fails('io')),
+  ('write_count_sent_plus1', 'write', fails('io')),
+  ('write_count_ffffffff', 'write', fails('io')),
+  // The length of the NetBIOS packet.
+  ('nb_len_00ffffff_close_echo', 'echo', fails('connection')),
+  ('nb_len_63_echo', 'echo', fails('connection')),
+  // The decoders of a listing, a stat and a link. The name of a stat is not
+  // read, so its length does no harm.
+  ('qdir_next_entry_ffffffff', 'list', fails('unknown')),
+  ('qdir_name_length_ffffffff', 'list', fails('unknown')),
+  ('qinfo_all_info_name_length_ffffffff', 'stat', ok([300000, 1755526400000])),
+  ('readlink_substitute_len_ffff', 'readlink', fails('connection')),
+  ('readlink_buffer_cut_8', 'readlink', fails('connection')),
+  // Share enumeration (DCE/RPC NDR).
+  ('shareenum_count_ffffffff', 'shares', fails('unknown')),
+  ('shareenum_string_actual_gt_max', 'shares', fails('unknown')),
+  ('shareenum_stub_cut_mid_string', 'shares', fails('unknown')),
+  // The acknowledgement of a break had no callback, and the reply to it
+  // made the client call address 0: the VM died with SIGSEGV.
+  ('unsolicited_oplock_break_x5', 'echo', ok('ok')),
+  ('unsolicited_oplock_break_flood', 'echo', ok('ok')),
+  // A reply that stopped after its header, or a session setup that never
+  // ended, kept the call waiting whatever the timeout said.
+  ('negotiate_header_only', 'echo', fails('timeout')),
+  ('nb_len_plus100_stall_negotiate', 'echo', fails('timeout')),
+  ('session_setup2_body_cut_to_4', 'echo', fails('timeout')),
+  ('tree_connect_header_only', 'echo', fails('timeout')),
+  ('ss_more_processing_forever', 'echo', fails('accessDenied')),
+  ('echo_header_only', 'echo', fails('timeout')),
+  ('read_header_only', 'read', fails('timeout')),
+  ('read_datalen_gt_sent_stall', 'read', fails('timeout')),
+];
+
+/// Through a pipelined worker, whose reads, listings, opens, closes, stats
+/// and echoes are libsmb2's async calls. A reply that breaks the connection
+/// has the pool reconnect and repeat a read, which then succeeds, never
+/// with bytes past what was asked.
+final pipelinedCases = <Case>[
+  ('write_count_gt_sent', 'pwrite', fails('io')),
+  ('write_count_sent_plus1', 'pwrite', fails('io')),
+  ('write_count_ffffffff', 'pwrite', fails('io')),
+  ('write_count_0', 'pwrite', fails('io')),
+  ('write_count_short', 'pwrite', ok('ok')),
+  ('read_datalen_gt_asked_all_sent', 'pread', whole),
+  ('read_datalen_asked_plus1', 'pread', whole),
+  ('read_datalen_1m_for_100', 'pread', whole),
+  ('read_datalen_ffffffff', 'pread', whole),
+  ('read_datalen_gt_sent_consistent', 'pread', whole),
+  ('read_header_only', 'pread', whole),
+  ('read_datalen_gt_sent_stall', 'pread', whole),
+  ('qinfo_all_info_name_length_ffffffff', 'pstat', ok([300000, 1755526400000])),
+  ('echo_header_only', 'pecho', fails('connection')),
+  ('nb_len_00ffffff_close_echo', 'pecho', fails('connection')),
+  ('unsolicited_oplock_break_flood', 'pecho', ok('ok')),
+];
+
+/// A server may answer a READ with fewer bytes than the file has there. The
+/// fake file is 300000 bytes and its first READ, the one in the compound
+/// with the open, gets 7: the call reads the rest instead of taking them
+/// for the end of the file.
+final shortReadCases = <Case>[
+  ('read_short_first', 'readfile', ok(300000)),
+  ('read_short_first', 'readrange', ok(200000)),
+  ('read_short_first', 'preadfile', ok(300000)),
+  ('read_short_first', 'prange', ok(200000)),
+  ('read_short_first', 'pstream', ok(300000)),
+];
+
+/// A server of SMB 2.0.2 keeps MaxReadSize and MaxTransactSize at 64 KiB.
+/// The first read goes with the open all the same, as large as one request
+/// carries, and so does the next part's: the bytes, and the compounds.
+final smallMaxCases = <Case>[
+  ('neg_max_sizes_65536', 'pcompounds', ok([300000, 2])),
+  ('neg_max_sizes_65536', 'rangecompounds', ok([200000, 1])),
+  ('neg_max_sizes_65536', 'readfile', ok(300000)),
+  ('neg_max_sizes_65536', 'readrange', ok(200000)),
+  ('neg_max_sizes_65536', 'prange', ok(200000)),
+  ('neg_max_sizes_65536', 'pstream', ok(300000)),
+];
+
+/// The cases with no single reply to announce: the server misbehaves for as
+/// long as the client asks, or not at all.
+const unannounced = {'none', 'ss_more_processing_forever'};
 
 String get _hostileDir {
   final d = Platform.environment['DART_SMB2_HOSTILE_DIR'];
@@ -35,335 +150,116 @@ String get _hostileDir {
   return d;
 }
 
-Map<String, String> get _noPreload {
-  final e = Map<String, String>.from(Platform.environment);
-  e.remove('LD_PRELOAD');
-  return e;
-}
+final Map<String, String> _noPreload = {...Platform.environment}
+  ..remove('LD_PRELOAD');
 
-typedef CaseRun = ({
-  String outcome,
-  Map<String, Object?>? error,
-  Object? result,
-  int exitCode,
-});
+late final Directory _build;
+String get _client => '${_build.path}/bundle/bin/hostile_client';
 
-/// One client run against one case: starts the fake server on a free port,
-/// runs hostile_client.dart as a child, and returns what happened.
-Future<CaseRun> run(String caseName, String op, {String? version}) async {
-  final picker = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-  final port = picker.port;
-  await picker.close();
-
+/// One client run against one case: what the client printed, and whether
+/// the server got to send what the case is about.
+Future<({Map<String, Object?> printed, bool fired})> run(
+  String caseName,
+  String op,
+) async {
   final server = await Process.start('python3', [
     '$_hostileDir/hostile_server.py',
     '--port',
-    '$port',
+    '0',
     '--case',
     caseName,
   ], environment: _noPreload);
-  final serverErr = StringBuffer();
-  unawaited(server.stdout.drain<void>());
-  server.stderr.transform(utf8.decoder).listen(serverErr.write);
-  await _waitListening(port);
+  final errors = StringBuffer();
+  server.stderr.transform(utf8.decoder).listen(errors.write);
+  final port = Completer<String?>();
+  var fired = false;
+  final said = server.stdout
+      .transform(utf8.decoder)
+      .transform(const LineSplitter())
+      .forEach((line) {
+        if (line.startsWith('PORT ')) port.complete(line.substring(5));
+        if (line == 'FIRED') fired = true;
+      })
+      .whenComplete(() {
+        if (!port.isCompleted) port.complete(null);
+      });
 
   try {
-    final client =
-        await Process.run(Platform.resolvedExecutable, [
-          'run',
-          'test/hostile/hostile_client.dart',
-          '$port',
-          op,
-          ?version,
-        ], environment: _noPreload).timeout(
-          const Duration(seconds: 30),
-          onTimeout: () => ProcessResult(0, -99, '', 'client timed out'),
-        );
-    final line = const LineSplitter()
-        .convert(client.stdout as String)
-        .firstWhere((l) => l.trim().startsWith('{'), orElse: () => '');
-    // Dart prints a crash dump on a native fault; exit != 0 with no JSON is
-    // a VM crash or hang.
-    if (line.isEmpty) {
-      return (
-        outcome: client.exitCode == 0 ? 'no-output' : 'vm-crash',
-        error: null,
-        result: null,
-        exitCode: client.exitCode,
+    final listening = await port.future;
+    if (listening == null) fail('the fake server did not start: $errors');
+    final client = await Process.run(_client, [
+      listening,
+      op,
+    ], environment: _noPreload).timeout(const Duration(seconds: 30));
+    // A crash of the VM prints a dump instead of the line of JSON.
+    if (client.exitCode != 0) {
+      fail(
+        'the client ended with ${client.exitCode}\n'
+        '${client.stdout}${client.stderr}',
       );
     }
-    final decoded = jsonDecode(line) as Map<String, Object?>;
-    if (decoded.containsKey('error')) {
-      return (
-        outcome: 'clean-error',
-        error: decoded['error']! as Map<String, Object?>,
-        result: null,
-        exitCode: client.exitCode,
-      );
-    }
-    return (
-      outcome: 'accepted',
-      error: null,
-      result: decoded['result'],
-      exitCode: client.exitCode,
-    );
+    final line = const LineSplitter().convert(client.stdout as String).first;
+    server.kill();
+    await said;
+    return (printed: jsonDecode(line) as Map<String, Object?>, fired: fired);
   } finally {
     server.kill();
     await server.exitCode;
   }
 }
 
-/// Waits until something accepts a connection on [port] (the fake server is
-/// up) or a short deadline passes.
-Future<void> _waitListening(int port) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 5));
-  while (DateTime.now().isBefore(deadline)) {
-    try {
-      final s = await Socket.connect(
-        InternetAddress.loopbackIPv4,
-        port,
-        timeout: const Duration(milliseconds: 200),
-      );
-      await s.close();
-      s.destroy();
-      return;
-    } on SocketException {
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-    }
-  }
-}
-
 void main() {
-  // The cases this suite drives, and the client op that reaches each.
-  // "survive" is the hard assertion: the VM must come back, with either a
-  // clean Smb2Exception or an accepted (and self-consistent) result. A
-  // vm-crash fails the test, except where it is the documented finding.
-  const cases = <(String, String, String?)>[
-    // Baselines.
-    ('none', 'echo', null),
-    ('none', 'read', null),
-    // The _overrun paths named in the claim.
-    ('read_datalen_gt_asked_all_sent', 'read', null),
-    ('read_datalen_asked_plus1', 'read', null),
-    ('read_datalen_1m_for_100', 'read', null),
-    ('read_datalen_ffffffff', 'read', null),
-    ('read_datalen_gt_sent_consistent', 'read', null),
-    ('write_count_gt_sent', 'write', null),
-    ('write_count_sent_plus1', 'write', null),
-    ('write_count_ffffffff', 'write', null),
-    // NetBIOS length edits the claim asks about.
-    ('nb_len_00ffffff_close_echo', 'echo', null),
-    ('nb_len_63_echo', 'echo', null),
-    // Directory / info / readlink decoders.
-    ('qdir_next_entry_ffffffff', 'list', null),
-    ('qdir_name_length_ffffffff', 'list', null),
-    ('qinfo_all_info_name_length_ffffffff', 'stat', null),
-    ('readlink_substitute_len_ffff', 'readlink', null),
-    ('readlink_buffer_cut_8', 'readlink', null),
-    // Share enumeration (DCE/RPC NDR).
-    ('shareenum_count_ffffffff', 'shares', null),
-    ('shareenum_string_actual_gt_max', 'shares', null),
-    ('shareenum_stub_cut_mid_string', 'shares', null),
-  ];
-
-  group('the VM survives a hostile server', () {
-    for (final (caseName, op, version) in cases) {
-      test('$caseName ($op)', () async {
-        final r = await run(caseName, op, version: version);
-        printOnFailure(
-          'outcome=${r.outcome} exit=${r.exitCode} '
-          'error=${r.error} result=${r.result}',
-        );
-        expect(
-          r.outcome,
-          isNot('vm-crash'),
-          reason: 'the VM crashed instead of throwing',
-        );
-        expect(r.outcome, anyOf('clean-error', 'accepted'));
-      });
-    }
+  setUpAll(() async {
+    _build = await Directory.systemTemp.createTemp('dart_smb2_hostile_');
+    final built = await Process.run(Platform.resolvedExecutable, [
+      'build',
+      'cli',
+      '--target',
+      'test/hostile/hostile_client.dart',
+      '--output',
+      _build.path,
+    ], environment: _noPreload);
+    if (built.exitCode != 0) fail('${built.stdout}${built.stderr}');
   });
+  tearDownAll(() => _build.delete(recursive: true));
 
-  group('a CHANGE_NOTIFY the server refuses', () {
-    // libsmb2 passes the failed reply as a negative errno and records its
-    // NT status on the context: the exception carries that status.
-    test('is notSupported, with its NT status', () async {
-      final r = await run('none', 'watch');
-      printOnFailure('${r.outcome} ${r.error}');
-      expect(r.outcome, 'clean-error');
-      expect(r.error?['type'], 'notSupported');
-      expect(r.error?['ntStatus'], 0xC00000BB);
-    });
-  });
-
-  group('_overrun and the read/write accounting', () {
-    // READ returning more than asked: the native patch_read_write_eof.py
-    // layer (smb2_process_read_fixed) rejects "Read returned N bytes, M
-    // were asked for" before the Dart `_overrun` is reached, so the Dart
-    // call sees a clean error, never bytes past its buffer.
-    test('READ reporting more than asked is a clean error', () async {
-      final r = await run('read_datalen_gt_asked_all_sent', 'read');
-      printOnFailure('${r.outcome} ${r.error}');
-      expect(r.outcome, 'clean-error');
-    });
-
-    // WRITE reporting more than sent: the native side passes the inflated
-    // Count through, and the Dart `_overrun` guard in the write path is
-    // what turns it into an error.
-    test('WRITE reporting more than sent is a clean error', () async {
-      final r = await run('write_count_gt_sent', 'write');
-      printOnFailure('${r.outcome} ${r.error}');
-      expect(r.outcome, 'clean-error');
-      expect(r.error?['type'], 'io');
-    });
-  });
-
-  // The same cases through a pipelined worker, whose reads, listings,
-  // opens, closes, stats and echoes are libsmb2's async calls.
-  group('a pipelined worker survives a hostile server', () {
-    for (final (caseName, op) in const [
-      ('none', 'pecho'),
-      ('none', 'pread'),
-      ('none', 'plist'),
-      ('none', 'popen'),
-      ('none', 'pwrite'),
-      ('write_count_gt_sent', 'pwrite'),
-      ('write_count_sent_plus1', 'pwrite'),
-      ('write_count_ffffffff', 'pwrite'),
-      ('write_count_0', 'pwrite'),
-      ('write_count_short', 'pwrite'),
-      ('read_datalen_gt_asked_all_sent', 'pread'),
-      ('read_datalen_asked_plus1', 'pread'),
-      ('read_datalen_1m_for_100', 'pread'),
-      ('read_datalen_ffffffff', 'pread'),
-      ('read_datalen_gt_sent_consistent', 'pread'),
-      ('read_header_only', 'pread'),
-      ('read_datalen_gt_sent_stall', 'pread'),
-      ('qinfo_all_info_name_length_ffffffff', 'pstat'),
-      ('echo_header_only', 'pecho'),
-      ('nb_len_00ffffff_close_echo', 'pecho'),
-      ('unsolicited_oplock_break_flood', 'pecho'),
-    ]) {
-      test('$caseName ($op)', () async {
-        final r = await run(caseName, op);
-        printOnFailure(
-          'outcome=${r.outcome} exit=${r.exitCode} '
-          'error=${r.error} result=${r.result}',
-        );
-        expect(r.outcome, anyOf('clean-error', 'accepted'));
-      });
-    }
-
-    // The reply breaks the connection, as in the sync worker; the pool
-    // reconnects and repeats the read, so it may well succeed, but never
-    // with bytes past what was asked.
-    test('READ reporting more than asked never overruns', () async {
-      final r = await run('read_datalen_gt_asked_all_sent', 'pread');
-      printOnFailure('${r.outcome} ${r.error} ${r.result}');
-      if (r.outcome == 'accepted') {
-        expect(r.result, [1, 0, 100, 0, 4096, 0]);
-      } else {
-        expect(r.outcome, 'clean-error');
-        expect(r.error?['type'], anyOf('connection', 'io', 'timeout'));
+  for (final (what, cases) in [
+    ('a server that behaves', baselines),
+    ('a client', syncCases),
+    ('a pipelined worker', pipelinedCases),
+    ('a short first read is not the end of the file', shortReadCases),
+    ('MaxReadSize and MaxTransactSize of 64 KiB', smallMaxCases),
+  ]) {
+    group(what, () {
+      for (final (name, op, outcome) in cases) {
+        test('$name ($op)', () async {
+          final (:printed, :fired) = await run(name, op);
+          printOnFailure('$printed');
+          expect(switch (printed) {
+            {'error': {'type': final Object? type}} => {'error': type},
+            _ => printed,
+          }, outcome);
+          expect(
+            fired,
+            unannounced.contains(name) ? isFalse : isTrue,
+            reason: 'the server never got to send what the case is about',
+          );
+        });
       }
     });
-  });
+  }
 
-  // A server may answer a READ with fewer bytes than the file has there.
-  // The fake file is 300000 bytes and its first READ, the one in the
-  // compound with the open, gets 7: the call reads the rest instead of
-  // taking them for the end of the file.
-  group('a short first read', () {
-    for (final (op, expected) in const [
-      ('readfile', 300000),
-      ('readrange', 200000),
-      ('preadfile', 300000),
-      ('prange', 200000),
-      ('pstream', 300000),
-    ]) {
-      test('is not the end of the file ($op)', () async {
-        final r = await run('read_short_first', op);
-        printOnFailure('outcome=${r.outcome} ${r.error} ${r.result}');
-        expect(r.outcome, 'accepted');
-        expect(r.result, expected);
-      });
-    }
-  });
-
-  // A server of SMB 2.0.2 keeps MaxReadSize and MaxTransactSize at 64 KiB.
-  // The first read goes with the open all the same, as large as one
-  // request carries, and so does the next part's: two compounds.
-  group('MaxReadSize and MaxTransactSize of 64 KiB', () {
-    test('a whole file is read with its opens', () async {
-      final r = await run('neg_max_sizes_65536', 'pcompounds');
-      printOnFailure('outcome=${r.outcome} ${r.error} ${r.result}');
-      expect(r.outcome, 'accepted');
-      expect(r.result, [300000, 2]);
-    });
-
-    test('a range past one request is read with its open', () async {
-      final r = await run('neg_max_sizes_65536', 'rangecompounds');
-      printOnFailure('outcome=${r.outcome} ${r.error} ${r.result}');
-      expect(r.outcome, 'accepted');
-      expect(r.result, [200000, 1]);
-    });
-
-    for (final (op, expected) in const [
-      ('readfile', 300000),
-      ('readrange', 200000),
-      ('prange', 200000),
-      ('pstream', 300000),
-    ]) {
-      test('$op reads all of it', () async {
-        final r = await run('neg_max_sizes_65536', op);
-        printOnFailure('outcome=${r.outcome} ${r.error} ${r.result}');
-        expect(r.outcome, 'accepted');
-        expect(r.result, expected);
-      });
-    }
-  });
-
-  // What libsmb2-r12 did with these, and r13 no longer does.
-  group('libsmb2-r13', () {
-    // The acknowledgement of a break had no callback, and the reply to it
-    // made the client call address 0: the VM died with SIGSEGV.
-    for (final name in const [
-      'unsolicited_oplock_break_x5',
-      'unsolicited_oplock_break_flood',
-    ]) {
-      test('$name does not stop the VM', () async {
-        final r = await run(name, 'echo');
-        printOnFailure('outcome=${r.outcome} exit=${r.exitCode}');
-        expect(r.outcome, 'accepted');
-      });
-    }
-
-    // A reply that stopped after its header, or a session setup that never
-    // ended, kept the call waiting whatever the timeout said: the child
-    // was killed after 30 seconds.
-    for (final (name, op) in const [
-      ('negotiate_header_only', 'echo'),
-      ('nb_len_plus100_stall_negotiate', 'echo'),
-      ('session_setup2_body_cut_to_4', 'echo'),
-      ('tree_connect_header_only', 'echo'),
-      ('ss_more_processing_forever', 'echo'),
-      ('echo_header_only', 'echo'),
-      ('read_header_only', 'read'),
-      ('read_datalen_gt_sent_stall', 'read'),
-    ]) {
-      test('$name ends in an error', () async {
-        final r = await run(name, op);
-        printOnFailure('outcome=${r.outcome} ${r.error}');
-        expect(r.outcome, 'clean-error');
-        // Since r14 a session setup cut after sixteen legs fails with
-        // EACCES, as upstream fails the others: accessDenied.
-        expect(
-          r.error?['type'],
-          name == 'ss_more_processing_forever'
-              ? 'accessDenied'
-              : anyOf('timeout', 'connection'),
-        );
-      });
-    }
+  // libsmb2 passes the failed reply as a negative errno and records its NT
+  // status on the context: the exception carries that status.
+  test('a CHANGE_NOTIFY the server refuses is notSupported, with its NT '
+      'status', () async {
+    final (:printed, fired: _) = await run('none', 'watch');
+    expect(
+      printed['error'],
+      allOf(
+        containsPair('type', 'notSupported'),
+        containsPair('ntStatus', 0xC00000BB),
+      ),
+    );
   });
 }
