@@ -1,21 +1,27 @@
-# dart_smb2
+<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/banner.svg" width="100%" alt="dart_smb2. SMB2 and SMB3 file shares for Dart and Flutter."></picture>
 
-#### SMB2/3 client for Dart and Flutter.
+<p>
+<a href="https://pub.dev/packages/dart_smb2"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_pub.svg" width="93" alt="pub 0.7.2"></picture></a>
+<a href="https://github.com/ales-drnz/libsmb2-scripts"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_engine.svg" width="106" alt="libsmb2 r21"></picture></a>
+<a href="LICENSE"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_license.svg" width="120" alt="BSD-3-Clause"></picture></a>
+<a href="https://github.com/ales-drnz/dart_smb2"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_stars.svg" width="64" alt="Star"></picture></a>
+<a href="https://discord.gg/g2Qf4Mq9MP"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_discord.svg" width="86" alt="Discord"></picture></a>
+<a href="https://www.patreon.com/cw/ales_drnz"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_patreon.svg" width="86" alt="Patreon"></picture></a>
+<a href="https://www.buymeacoffee.com/ales.drnz"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_coffee.svg" width="136" alt="Buy Me a Coffee"></picture></a>
+</p>
 
-[![](https://img.shields.io/pub/v/dart_smb2.svg?style=for-the-badge&logo=dart&logoColor=white)](https://pub.dev/packages/dart_smb2)
-[![](https://img.shields.io/badge/libsmb2-r21-orange.svg?style=for-the-badge)](https://github.com/ales-drnz/libsmb2-scripts)
-[![](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg?style=for-the-badge)](LICENSE)
-[![](https://img.shields.io/github/stars/ales-drnz/dart_smb2?style=for-the-badge&logo=github&logoColor=white)](https://github.com/ales-drnz/dart_smb2)
-[![](https://img.shields.io/discord/1485588004029333516?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/g2Qf4Mq9MP)
-[![](https://img.shields.io/badge/Patreon-F96854?style=for-the-badge&logo=patreon&logoColor=white)](https://www.patreon.com/cw/ales_drnz)
-[![](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/ales.drnz)
+An SMB2 and SMB3 client for Dart and Flutter, built on libsmb2. It lists, reads, streams and writes files on Samba, Windows and NAS shares without mounting them. Command-line tools and servers can use it too, since it does not depend on Flutter.
 
-<table>
-<tr>
-<td valign="middle" width="90"><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/dart_smb2.png" width="70" alt="logo"></td>
-<td valign="middle"><code>dart_smb2</code> is a Dart client for SMB2 and SMB3 file shares, built on libsmb2. It lists, reads, streams, downloads and writes files on Samba, Windows and NAS shares from worker isolates that reconnect on their own.</td>
-</tr>
-</table>
+<p><a href="#documentation"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/link_guides.svg" width="114" alt="Guides"></picture></a><a href="https://pub.dev/documentation/dart_smb2/latest/"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/link_api.svg" width="160" alt="API reference"></picture></a><a href="https://pub.dev/packages/dart_smb2/changelog"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/link_changelog.svg" width="140" alt="Changelog"></picture></a></p>
+
+```sh
+dart pub add dart_smb2
+```
+
+```dart
+final pool = await Smb2Pool.connect(host: '192.168.1.10', share: 'Music');
+final entries = await pool.listDirectory('Night Ferry');
+```
 
 ---
 
@@ -23,253 +29,231 @@
 
 <table>
 <tr>
-<td valign="middle" width="48"><img src="https://raw.githubusercontent.com/ales-drnz/svg-icons/main/png/package.png" width="32"></td>
-<td valign="middle" width="45%"><b>libsmb2 included</b><br>no Flutter plugin and nothing to install: a build hook bundles libsmb2 for Android, iOS, Linux, macOS, Windows, HarmonyOS, Tizen and tvOS, checked against pinned SHA-256s.</td>
-<td valign="middle" width="48"><img src="https://raw.githubusercontent.com/ales-drnz/svg-icons/main/png/layers.png" width="32"></td>
-<td valign="middle" width="45%"><b>Worker isolates</b><br><a href="https://pub.dev/documentation/dart_smb2/latest/topics/Connection-topic.html"><code>Smb2Pool</code></a> runs one connection per isolate and sends each call to the least busy one; the UI isolate never waits on the network.</td>
+<td width="50%" valign="top">
+<h3><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/icon_1.svg" width="28" align="absmiddle" alt=""></picture> Signing and encryption</h3>
+<p><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/feature_1.svg" width="100%" alt="What signing: true and seal: true use for each dialect: 3.1.1 signs with AES-GMAC, or AES-CMAC if the server has no GMAC, and offers AES-128-GCM, AES-256-GCM and AES-128-CCM; 3.0 uses AES-CMAC and AES-128-CCM; SMB 2 signs with HMAC-SHA256 and cannot encrypt"></picture></p>
+<p><code>signing: true</code> and <code>seal: true</code> ask for both. If the server cannot provide them, connecting fails with <code>accessDenied</code>.</p>
+</td>
+<td width="50%" valign="top">
+<h3><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/icon_2.svg" width="28" align="absmiddle" alt=""></picture> Listings with metadata</h3>
+<p><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/feature_2.svg" width="100%" alt="listDirectory returns the entries with name, size and times. For a small directory it is one compound request: CREATE, two QUERY_DIRECTORY and CLOSE. The entries are an example"></picture></p>
+<p><code>listDirectory</code> gives each name with its size, type and times. <code>streamDirectory</code> can walk a whole tree.</p>
+</td>
 </tr>
+<tr></tr>
 <tr>
-<td valign="middle"><img src="https://raw.githubusercontent.com/ales-drnz/svg-icons/main/png/activity.png" width="32"></td>
-<td valign="middle"><b>Reconnects</b><br>a dropped connection is <a href="https://pub.dev/documentation/dart_smb2/latest/topics/Errors%20and%20cancellation-topic.html">reconnected once</a> for every caller, the call repeated when that is safe, and open files reopened.</td>
-<td valign="middle"><img src="https://raw.githubusercontent.com/ales-drnz/svg-icons/main/png/download.png" width="32"></td>
-<td valign="middle"><b>Streaming, downloads and uploads</b><br><a href="https://pub.dev/documentation/dart_smb2/latest/topics/Reading%20and%20writing-topic.html"><code>streamFile()</code></a> reads ahead while you play; <a href="https://pub.dev/documentation/dart_smb2/latest/topics/Reading%20and%20writing-topic.html"><code>downloadToFile()</code></a> and <code>uploadFile()</code> report their progress and never leave a half-written file in place.</td>
+<td width="50%" valign="top">
+<h3><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/icon_3.svg" width="28" align="absmiddle" alt=""></picture> Reads by range</h3>
+<p><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/feature_3.svg" width="100%" alt="A file of 31.4 MB drawn to scale, with the 256 KiB that are read: under one hundredth. Below, the messages between client and server: readFileRange takes one round trip, openFile, read and close take three"></picture></p>
+<p><code>readFileRange</code> reads only the bytes you ask for, such as the tags at the start of a track.</p>
+</td>
+<td width="50%" valign="top">
+<h3><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/icon_4.svg" width="28" align="absmiddle" alt=""></picture> Streams with read-ahead</h3>
+<p><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/feature_4.svg" width="100%" alt="streamFile in chunks of 4 MiB: while your listener handles one chunk the next two are read ahead. While it is paused no new read is sent"></picture></p>
+<p><code>streamFile</code> keeps two chunks ahead of your listener, and sends no new read while it is paused.</p>
+</td>
 </tr>
+<tr></tr>
 <tr>
-<td valign="middle"><img src="https://raw.githubusercontent.com/ales-drnz/svg-icons/main/png/zap.png" width="32"></td>
-<td valign="middle"><b>Cancellation</b><br>every call on a connected pool but the closing ones takes an <a href="https://pub.dev/documentation/dart_smb2/latest/topics/Errors%20and%20cancellation-topic.html"><code>Smb2CancelToken</code></a>, the same as dart_plex's and dart_jellyfin's.</td>
-<td valign="middle"><img src="https://raw.githubusercontent.com/ales-drnz/svg-icons/main/png/triangle-alert.png" width="32"></td>
-<td valign="middle"><b>Typed errors</b><br>every failure is a <a href="https://pub.dev/documentation/dart_smb2/latest/topics/Errors%20and%20cancellation-topic.html"><code>Smb2Exception</code></a> classified from the server's NT status: auth, not found, network, transient, cancelled.</td>
-</tr>
-<tr>
-<td valign="middle"><img src="https://raw.githubusercontent.com/ales-drnz/svg-icons/main/png/cpu.png" width="32"></td>
-<td valign="middle"><b>No extra copies</b><br>reads land in native buffers that reach your isolate without a copy.</td>
-<td valign="middle"><img src="https://raw.githubusercontent.com/ales-drnz/svg-icons/main/png/key-round.png" width="32"></td>
-<td valign="middle"><b>SMB3 security</b><br>NTLM sign-in, <a href="https://pub.dev/documentation/dart_smb2/latest/topics/Connection-topic.html">AES-GCM encryption and signing</a>, and the dialect you choose, up to SMB 3.1.1.</td>
-</tr>
-<tr>
-<td valign="middle"><img src="https://raw.githubusercontent.com/ales-drnz/svg-icons/main/png/folder.png" width="32"></td>
-<td valign="middle"><b>Files and directories</b><br>listings with metadata, recursive listings, <code>mkdir -p</code> and <code>rm -r</code>, copies, renames that replace, links, directory watches, timestamps and share enumeration.</td>
-<td valign="middle"><img src="https://raw.githubusercontent.com/ales-drnz/svg-icons/main/png/terminal.png" width="32"></td>
-<td valign="middle"><b>Synchronous client</b><br><a href="https://pub.dev/documentation/dart_smb2/latest/topics/Synchronous%20client-topic.html"><code>Smb2Client</code></a>, the client the workers run, for code that manages its own isolates.</td>
+<td width="50%" valign="top">
+<h3><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/icon_5.svg" width="28" align="absmiddle" alt=""></picture> Copies on the server</h3>
+<p><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/feature_5.svg" width="100%" alt="copy asks the server to copy: requests of 16 MiB, each 16 chunks of 1 MiB, into a temporary file that takes the final name once complete. If the server refuses, the data goes through your machine. A taken name fails before any data"></picture></p>
+<p><code>copy</code> lets the server move the data itself. If it refuses, the data goes through your machine instead.</p>
+</td>
+<td width="50%" valign="top">
+<h3><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/icon_6.svg" width="28" align="absmiddle" alt=""></picture> Directory changes</h3>
+<p><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/feature_6.svg" width="100%" alt="watch gives each change with its action and path: added, modified, removed. overflow means some were lost and the directory must be listed again. After a dropped line it waits 1, 2, 4, 8, 16 and then 32 seconds between tries, with no limit"></picture></p>
+<p><code>watch</code> gives the changes made by any client, reconnects by itself and says when some may be lost.</p>
+</td>
 </tr>
 </table>
 
 ---
 
-## Getting started
+## Install
 
 ```yaml
 dependencies:
-  dart_smb2: ^0.7.1
+  dart_smb2: ^0.7.2
 ```
 
-The build downloads the libsmb2 binary for each target and checks its SHA-256, so the first build needs network access.
+Needs Dart 3.10 or later, and Flutter 3.47 or later in a Flutter app. The first build downloads libsmb2 and checks its SHA-256.
 
-| Platform | Minimum | Architectures | Size |
-| :--- | :--- | :--- | :---: |
-| Android | 7.0 (SDK 24) | arm64-v8a, armeabi-v7a, x86_64 | 2.4, 1.8, 3.3 MB |
-| iOS | 13.0 | arm64, x86_64 | 1.4, 2.3 MB |
-| macOS | 10.15 | arm64, x86_64 | 1.4, 2.3 MB |
-| tvOS | 13.0 | arm64, simulator arm64 and x86_64 | 1.4, 2.3 MB |
-| Tizen | 6.0 (TVs from 2021) | armv7l, emulator x86_64 | 1.3, 3.3 MB |
-| HarmonyOS | API 12 (HarmonyOS 5.0), OpenHarmony | arm64-v8a, x86_64 | 2.1, 3.0 MB |
-| Windows | 10 | arm64, x86_64 | 1.8, 2.9 MB |
-| Linux | glibc 2.31 (Ubuntu 20.04, Debian 11) | aarch64, x86_64 | 2.6, 3.6 MB |
+| Platform&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Minimum | Architectures | Size |
+| :--- | :--- | :--- | :--- |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_android.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Android | 7.0 (SDK 24) | `arm64-v8a` `armeabi-v7a` `x86_64` | 2.4,&nbsp;1.8,&nbsp;3.3&nbsp;MB |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_apple.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;iOS, tvOS | 13.0 | `arm64` `x86_64` | 1.4,&nbsp;2.3&nbsp;MB |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_apple.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;macOS | 10.15 | `arm64` `x86_64` | 1.4,&nbsp;2.3&nbsp;MB |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_windows.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Windows | 10 | `arm64` `x86_64` | 1.8,&nbsp;2.9&nbsp;MB |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_linux.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Linux | glibc 2.31 | `aarch64` `x86_64` | 2.6,&nbsp;3.6&nbsp;MB |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_tizen.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Tizen | 6.0 | `armv7l`<br>Emulator: `x86_64` | 1.3,&nbsp;3.3&nbsp;MB |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_harmonyos.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;HarmonyOS | 5.0 (API 12) | `arm64-v8a` `x86_64` | 2.1,&nbsp;3.0&nbsp;MB |
 
-Each library carries OpenSSL's libcrypto, linked in for SMB3 encryption with AES-GCM: that is most of its size.
+---
 
-The package needs Dart 3.10 or later, and Flutter 3.47 or later in a Flutter app (Flutter-OH from 3.41.9, below). It is a plain Dart package: command-line tools and servers use it as well.
-
-HarmonyOS, Tizen and tvOS are built with forks of Flutter, whose builds run the same hook:
-
-- **HarmonyOS** and OpenHarmony: [Flutter-OH](https://gitcode.com/CPF-Flutter/flutter_flutter) 3.41.9 or later. The hook knows the build from the OpenHarmony SDK's compiler; set `ohos: true` if yours sits elsewhere, which also gives the app's Linux desktop build the HarmonyOS library.
-- **Tizen**: [flutter-tizen](https://github.com/flutter-tizen/flutter-tizen). An arm build is for the TVs; the x64 build for the TV emulator needs the user define `tizen: true`, which also gives the app's Linux desktop build the Tizen library. A 32-bit arm Linux build gets the Tizen library by default, so a tool for a Linux other than Tizen there sets `tizen: false`.
-- **tvOS**: [flutter-tvos](https://fluttertv.dev) on Flutter 3.50 or later, which runs build hooks only after `flutter config --enable-dart-data-assets`. The hook bundles the Apple TV slice; set `tvos_simulator: true` for the simulator.
-
-```yaml
-hooks:
-  user_defines:
-    dart_smb2:
-      tizen: true
-```
-
-### Read a share
+## Quick start
 
 ```dart
-import 'package:dart_smb2/dart_smb2.dart';
+final pool = await Smb2Pool.connect(
+  host: '192.168.1.10',
+  share: 'Music',
+  user: 'alice',
+  password: 'secret',
+);
 
-Future<void> main() async {
-  final pool = await Smb2Pool.connect(
-    host: '192.168.1.10',
-    share: 'Music',
-    user: 'alice',
-    password: 'secret',
-  );
-  try {
-    // List the share's root.
-    for (final entry in await pool.listDirectory('')) {
-      print('${entry.name}  ${entry.isDirectory ? 'dir' : '${entry.size} B'}');
-    }
-
-    // Read a small file whole.
-    final cover = await pool.readFile('Album/cover.jpg');
-    print('cover: ${cover.length} bytes');
-
-    // Download a large one to disk.
-    final bytes = await pool.downloadToFile(
-      'Album/01 - Intro.flac',
-      '/tmp/intro.flac',
-      onProgress: (received, total) => print('$received / $total'),
-    );
-    print('downloaded $bytes bytes');
-  } on Smb2Exception catch (e) {
-    print('SMB error: ${e.type.name}: ${e.message}');
-  } finally {
-    await pool.disconnect();
-  }
+for (final entry in await pool.listDirectory('')) {
+  print('${entry.name}  ${entry.size}');
 }
+
+await pool.disconnect();
 ```
 
-### How it works
-
-`Smb2Pool` is the entry point. It runs a few worker isolates, each with its own connection to the share and its own `Smb2Client`, the synchronous client over libsmb2. Your code calls the pool from the isolate that connected it, the UI one too. Each call goes to the least busy worker, and its result comes back without blocking the caller.
-
-<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/architecture.png" width="100%" alt="Architecture: your code calls Smb2Pool, which sends each call to the least busy of its worker isolates (one of them is kept for the short calls); each worker runs an Smb2Client with its own connection to the SMB server, and a watch runs in an isolate of its own">
+Paths are relative to the share, and `''` is its root. A pool serves one share.
 
 ---
 
 ## Working with the pool
 
-### Connecting
+### <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/title_folder.svg" width="28" align="absmiddle" alt=""></picture> Files and directories
 
 ```dart
-final pool = await Smb2Pool.connect(
-  host: 'nas.local',
-  share: 'Private',
-  user: 'alice',
-  password: 'secret',
-  seal: true, // require SMB3 encryption
-);
-```
-
-Paths are relative to the share, and `''` is its root. See [Connection](https://pub.dev/documentation/dart_smb2/latest/topics/Connection-topic.html) for the options, listing the shares of a server and disconnecting.
-
-### Files and directories
-
-```dart
-final entries = await pool.listDirectory('Album');
-final stat = await pool.stat('Album/01 - Intro.flac');
 await pool.mkdir('Backup/2026/11', recursive: true);
 await pool.rename('Backup/log.new', 'Backup/log.bin', overwrite: true);
 await pool.copyTree('Album', 'Backup/Album');
 pool.watch('Inbox').listen((e) => print('${e.action.name} ${e.path}'));
 ```
 
-A listing carries each entry's metadata, so no request per entry is needed. See [Files and directories](https://pub.dev/documentation/dart_smb2/latest/topics/Files%20and%20directories-topic.html) for metadata, share space, links, copies, watches and the other operations.
+`copyTree` has the server move the data, and goes through your machine only when the server refuses. See [Files and directories](https://pub.dev/documentation/dart_smb2/latest/topics/Files%20and%20directories-topic.html).
 
-### Reading, writing and streaming
+### <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/title_edit_document.svg" width="28" align="absmiddle" alt=""></picture> Reading and writing
 
 ```dart
-final header = await pool.readFileRange('Album/01 - Intro.flac', length: 64 * 1024);
+final header = await pool.readFileRange('Album/01.flac', length: 64 * 1024);
 await pool.writeFile('Notes/todo.txt', utf8.encode('buy milk\n'));
-await for (final chunk in pool.streamFile('Album/01 - Intro.flac')) {
-  print('${chunk.length} bytes');
+```
+
+To read one file in several steps, `withFile` keeps it open and closes it on every exit path. See [Reading and writing](https://pub.dev/documentation/dart_smb2/latest/topics/Reading%20and%20writing-topic.html).
+
+### <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/title_waves.svg" width="28" align="absmiddle" alt=""></picture> Streaming
+
+```dart
+await for (final chunk in pool.streamFile('Album/01.flac', start: offset)) {
+  decoder.add(chunk);
 }
 ```
 
-See [Reading and writing](https://pub.dev/documentation/dart_smb2/latest/topics/Reading%20and%20writing-topic.html) for handles, `withFile`, downloads to disk and streamed writes.
+The next two chunks are already on their way while you handle the current one. See [Reading and writing](https://pub.dev/documentation/dart_smb2/latest/topics/Reading%20and%20writing-topic.html).
 
-### Cancellation and errors
+### <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/title_swap_vert.svg" width="28" align="absmiddle" alt=""></picture> Downloads and uploads
+
+```dart
+await pool.downloadToFile('Album/01.flac', '/tmp/01.flac',
+    onProgress: (received, total) => print('$received / $total'));
+await pool.uploadFile('/tmp/cover.jpg', 'Album/cover.jpg');
+```
+
+The new file takes the place of the old one only once complete, so a reader never sees half of it. See [Reading and writing](https://pub.dev/documentation/dart_smb2/latest/topics/Reading%20and%20writing-topic.html).
+
+### <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/title_lock.svg" width="28" align="absmiddle" alt=""></picture> Signing and encryption
+
+```dart
+final pool = await Smb2Pool.connect(
+  host: '192.168.1.10',
+  share: 'Music',
+  user: 'alice',
+  password: 'secret',
+  seal: true, // SMB3 encryption, or signing: true to sign only
+);
+```
+
+By default a session is signed or encrypted only when the server requires it, so ask for it on a network you do not trust. Both need a user and a password, because a guest session has no key. See [Connection](https://pub.dev/documentation/dart_smb2/latest/topics/Connection-topic.html).
+
+### <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/title_cancel.svg" width="28" align="absmiddle" alt=""></picture> Errors and cancellation
 
 ```dart
 final token = Smb2CancelToken();
 try {
-  await pool.downloadToFile('Album/01 - Intro.flac', '/tmp/intro.flac', cancelToken: token);
+  await pool.listDirectory('Album', cancelToken: token);
 } on Smb2Exception catch (e) {
-  if (e.isAuthError) print('ask for the password again');
-  if (e.isTransient) print('try again later');
+  if (e.isCancelled) return;
+  if (e.isAuthError) return askPassword();
+  if (e.isTransient) return tryLater();
+  rethrow;
 }
 ```
 
-A dropped connection is reconnected once for every caller, and the call repeated when that is safe. See [Errors and cancellation](https://pub.dev/documentation/dart_smb2/latest/topics/Errors%20and%20cancellation-topic.html) for every error type and what the pool repeats.
-
-### Your own isolates
-
-`Smb2Client` is the blocking client the workers run. See [Synchronous client](https://pub.dev/documentation/dart_smb2/latest/topics/Synchronous%20client-topic.html) to use it from an isolate of your own.
+Every failure has the same `type` on every platform. When a connection drops, the pool connects again and repeats a read or a listing once, while the other workers go on. See [Errors and cancellation](https://pub.dev/documentation/dart_smb2/latest/topics/Errors%20and%20cancellation-topic.html).
 
 ---
 
-## Permissions
+## Platform setup
 
-### Android
+| Platform&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | What the app declares |
+| :--- | :--- |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_android.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Android | `android.permission.INTERNET` in the manifest |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_apple.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;iOS, tvOS | `NSLocalNetworkUsageDescription` in `Info.plist` |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_apple.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;macOS | `com.apple.security.network.client` in both entitlements files |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_harmonyos.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;HarmonyOS | `ohos.permission.INTERNET` in `module.json5`. Builds with [Flutter-OH](https://gitcode.com/CPF-Flutter/flutter_flutter) 3.41.9 or later |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_tizen.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Tizen | `http://tizen.org/privilege/internet` in `tizen-manifest.xml`. Builds with [flutter-tizen](https://github.com/flutter-tizen/flutter-tizen), and the x64 emulator needs the user define `tizen: true` |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_apple.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;tvOS | Builds with [flutter-tvos](https://fluttertv.dev) on Flutter 3.50 or later, after `flutter config --enable-dart-data-assets`. The simulator needs `tvos_simulator: true` |
 
-Add this permission to your app's manifest:
+Windows and Linux need nothing. User defines go under `hooks: user_defines: dart_smb2:` in the app's `pubspec.yaml`.
 
-```xml
-<uses-permission android:name="android.permission.INTERNET" />
-```
+---
 
-### HarmonyOS
+## How it works
 
-Add the permission to `ohos/entry/src/main/module.json5`:
+<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/architecture.svg" width="100%" alt="Your app calls Smb2Pool, which gives each call to the least busy of five worker isolates, here worker 4. Each has a queue, an Smb2Client and a TCP connection to port 445 of the share. Worker 1 takes short calls only, a watch has its own isolate. Answers come back in native buffers."></picture>
 
-```json5
-"requestPermissions": [
-  { "name": "ohos.permission.INTERNET" }
-]
-```
+---
 
-### Tizen
+## Limits
 
-Add the privilege to `tizen/tizen-manifest.xml`:
-
-```xml
-<privileges>
-  <privilege>http://tizen.org/privilege/internet</privilege>
-</privileges>
-```
-
-### iOS and tvOS
-
-From iOS and tvOS 14, the system asks the user before the app reaches a server on the local network. Add the reason it shows to `ios/Runner/Info.plist`, or `tvos/Runner/Info.plist`:
-
-```xml
-<key>NSLocalNetworkUsageDescription</key>
-<string>Reads the files on your network shares.</string>
-```
-
-### macOS
-
-Add to `DebugProfile.entitlements` and `Release.entitlements`:
-
-```xml
-<key>com.apple.security.network.client</key>
-<true/>
-```
+- SMB 2.0.2 to 3.1.1, without SMB1. Sign-in is NTLM, without Kerberos.
+- The default pool opens five connections. If the server accepts fewer, `connect` fails: pass a lower `workers`.
+- After a reconnect a file is reopened by its path. If someone replaced it meanwhile, a read goes on in the new file.
+- No web, where Dart has no `dart:ffi`.
 
 ---
 
 ## Documentation
 
-- [API reference](https://pub.dev/documentation/dart_smb2/latest/), with these guides:
-  - [Connection](https://pub.dev/documentation/dart_smb2/latest/topics/Connection-topic.html): connecting a pool, its options, listing shares, paths and disconnecting
-  - [Files and directories](https://pub.dev/documentation/dart_smb2/latest/topics/Files%20and%20directories-topic.html): listings, metadata, share space, managing files and trees, links, copies and watching a directory
-  - [Reading and writing](https://pub.dev/documentation/dart_smb2/latest/topics/Reading%20and%20writing-topic.html): ranges, handles, streaming, downloads, uploads and writes
-  - [Errors and cancellation](https://pub.dev/documentation/dart_smb2/latest/topics/Errors%20and%20cancellation-topic.html): cancel tokens, error types and reconnects
-  - [Synchronous client](https://pub.dev/documentation/dart_smb2/latest/topics/Synchronous%20client-topic.html): `Smb2Client` in an isolate of your own
+The guides:
+
+- [Connection](https://pub.dev/documentation/dart_smb2/latest/topics/Connection-topic.html): connecting a pool, its options, listing shares, paths and disconnecting
+- [Files and directories](https://pub.dev/documentation/dart_smb2/latest/topics/Files%20and%20directories-topic.html): listings, metadata, share space, managing files and trees, links, copies and watching a directory
+- [Reading and writing](https://pub.dev/documentation/dart_smb2/latest/topics/Reading%20and%20writing-topic.html): ranges, handles, streaming, downloads, uploads and writes
+- [Errors and cancellation](https://pub.dev/documentation/dart_smb2/latest/topics/Errors%20and%20cancellation-topic.html): cancel tokens, error types and reconnects
+- [Synchronous client](https://pub.dev/documentation/dart_smb2/latest/topics/Synchronous%20client-topic.html): `Smb2Client` in an isolate of your own
+
+And also:
+
+- [API reference](https://pub.dev/documentation/dart_smb2/latest/): every class and method
 - [Example](example/)
 - [CHANGELOG](CHANGELOG.md) and [MIGRATION](MIGRATION.md)
 
-## Licenses
+---
 
-The package is BSD-3-Clause. The [libsmb2](https://github.com/sahlberg/libsmb2) it bundles, by Ronnie Sahlberg, is LGPL-2.1, with [OpenSSL](https://www.openssl.org)'s libcrypto (Apache-2.0) linked in. [NOTICE](NOTICE) has what an app that bundles them should include.
+## The ecosystem
 
-## Project background
+The four packages share one style and work on their own. Together they take a track from a server to the speaker.
 
-I wrote the bindings, the client, the pool and the build hook with Claude Code.
-
-Samba is a trademark of the Software Freedom Conservancy, and Windows a trademark of Microsoft. dart_smb2 is not affiliated with either.
+<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/ecosystem.svg" width="100%" alt="dart_jellyfin and dart_plex give the URLs of the music on a Jellyfin or Plex server, dart_smb2 the files on a NAS or a PC. mpv_audio_kit plays them on phones, computers, TVs, watches and the web"></picture>
 
 ---
 
-*Developed by Alessandro Di Ronza*
+## Star history
+
+<a href="https://star-history.com/#ales-drnz/mpv_audio_kit&ales-drnz/dart_smb2&ales-drnz/dart_jellyfin&ales-drnz/dart_plex&Date"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/stars.svg" width="100%" alt="GitHub stars on 2026-12-23: mpv_audio_kit 49, dart_smb2 10, dart_jellyfin 2, dart_plex 1"></picture></a>
+
+---
+
+## License
+
+BSD-3-Clause. The bundled [libsmb2](https://github.com/sahlberg/libsmb2) ([libsmb2-r21](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r21)), by Ronnie Sahlberg, is LGPL-2.1, with OpenSSL's libcrypto (Apache-2.0) linked in. [NOTICE](NOTICE) has what your app should include.
+
+Samba is a trademark of the Software Freedom Conservancy, and Windows a trademark of Microsoft. dart_smb2 is not affiliated with either.
+
+If these packages help you, you can support the work on [Patreon](https://www.patreon.com/cw/ales_drnz) or [Buy Me a Coffee](https://www.buymeacoffee.com/ales.drnz).
+
+<p><a href="https://ales-drnz.com"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/foot_author.svg" width="50%" alt="Alessandro Di Ronza"></picture></a><a href="https://claude.com/claude-code"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/foot_claude.svg" width="50%" alt="Made with Claude"></picture></a></p>

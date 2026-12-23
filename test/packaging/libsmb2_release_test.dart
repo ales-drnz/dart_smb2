@@ -33,6 +33,14 @@ void main() {
     expect(named, {pin});
   });
 
+  // The badge is a picture: tool/update_libsmb2.sh cannot rewrite it.
+  test('the libsmb2 badge of the README shows the pinned release', () {
+    expect(
+      File('imgs/figures/badge_engine.svg').readAsStringSync(),
+      contains('aria-label="libsmb2 $pin"'),
+    );
+  });
+
   test('a libsmb2 of the pinned release passes', () {
     expect(libsmb2Mismatch(pin), isNull);
   });

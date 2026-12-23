@@ -1,90 +1,105 @@
-Cancel calls, branch on the type of a failure and see what the pool does when a connection drops.
+Every failure in this package is an `Smb2Exception`, and it tells you what went wrong in a form that your code can check. This page shows how to turn it into the right message, how to cancel a call, and what the pool does by itself when the connection drops.
 
-## Cancellation
-
-Every call on a connected pool takes an `Smb2CancelToken`, except `closeHandle` and `disconnect`. A cancelled call throws an `Smb2Exception` of type `cancelled` at once, also while it waits for a reconnect. What happens to its request depends on where it is:
-
-| The call | Waiting for its worker | On a sync worker | On a pipelined worker |
-| :--- | :--- | :--- | :--- |
-| A read, listing, stat or open for reading | never sent | interrupted, the connection stays up | what is in flight finishes, its result dropped; a read's sub-reads not yet sent, and a call still waiting its turn on the worker, are not sent |
-| A write to a handle | never sent | interrupted: part of the data may be written | what is in flight finishes and the rest is not sent: part of the data may be written |
-| `writeFile`, `writeFileRange` | never sent | the request in flight finishes and the rest is not sent: part of the data may be written | as on a sync worker |
-| `mkdir`, `rmdir`, `rename`, `deleteFile` | never sent | runs to its end | runs to its end |
-
-A later call of the pool that changes the same path waits for what a cancelled one still has on its way, 5 seconds at most, so an older write never lands over a newer one.
-
-A file a cancelled call opened is closed. `uploadFile` writes to a temporary file and renames it into place only when complete, so a cancelled upload leaves the destination as it was. A new file of up to 1 MiB goes in one request instead: cancelled while it is sent, the call waits for it, 5 seconds at most, and succeeds when the file arrived whole. On a link too slow to finish in that time it fails, and the file may still arrive.
+## Handling a failure
 
 ```dart
-final token = Smb2CancelToken();
-final download = pool.downloadToFile(
-  'Album/01 - Intro.flac',
-  '/tmp/intro.flac',
-  cancelToken: token,
-);
-
-// The user pressed stop:
-token.cancel();
-
-try {
-  await download;
-} on Smb2Exception catch (e) {
-  if (!e.isCancelled) rethrow;
-}
-```
-
-One token cancels any number of calls, once. Make a new token for the next page, folder or download.
-
-## Error types
-
-Every failure is an `Smb2Exception`. Its `type` comes from the NT status the server answered with, from the errno libsmb2 reported, or from a transport failure, and reads the same on every platform.
-
-| Type | Meaning |
-| :--- | :--- |
-| `connection` | The connection failed or was lost, the host name does not resolve, or the server dropped the session or a handle |
-| `timeout` | The server did not answer within the timeout |
-| `auth` | Wrong credentials, or the account cannot log on |
-| `notFound` | The path or the share does not exist |
-| `accessDenied` | No permission for the operation |
-| `notADirectory`, `isADirectory` | A file where a directory was expected, or the opposite |
-| `alreadyExists`, `notEmpty` | The target exists; the directory has entries |
-| `inUse` | Another client holds the file open or locked, or the server is out of resources for the moment |
-| `diskFull` | Out of space or over quota |
-| `io`, `invalidParam`, `notSupported` | A read or write failure, a bad argument, an unsupported operation, or a libsmb2 of another release than the one the package pins |
-| `state` | Closed pool, closed handle, client not connected |
-| `cancelled` | Cancelled through an `Smb2CancelToken` |
-| `unknown` | Anything else |
-
-The predicates group them the way dart_plex and dart_jellyfin do:
-
-```dart
-try {
-  await pool.listDirectory('Album');
-} on Smb2Exception catch (e) {
-  if (e.isAuthError) {
-    print('ask for the password again');
-  } else if (e.isNotFound) {
-    print('gone');
-  } else if (e.isTransient) {
-    print('try again later');
-  } else if (!e.isCancelled) {
-    print('${e.type.name}: ${e.message}');
+Future<void> openFolder(String path) async {
+  try {
+    showEntries(await pool.listDirectory(path));
+  } on Smb2Exception catch (e) {
+    if (e.isCancelled) return; // the user has moved on
+    if (e.isNotFound) {
+      showError('This folder no longer exists');
+    } else if (e.isNetworkFailure) {
+      showError('The server does not answer', onRetry: () => openFolder(path));
+    } else if (e.type == Smb2ErrorType.accessDenied) {
+      showError('You are not allowed to open this folder');
+    } else {
+      showError(e.message);
+    }
   }
 }
 ```
 
-`isNetworkFailure` covers `connection` and `timeout`, and `isTransient` adds `inUse`. `ntStatus` and `errno` keep the raw codes.
+Most screens need no more than this. The questions such as `isNotFound` cover the common cases, and `e.type` gives you the exact kind.
 
-## Reconnects
+<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/types.svg" width="100%" alt="The 17 values of Smb2ErrorType, what each means, and the five questions of Smb2Exception. isNetworkFailure: connection, timeout. isTransient: those two and inUse. isAuthError: auth. isNotFound: notFound. isCancelled: cancelled. The other eleven answer to none."></picture>
 
-<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/reconnect.png" width="100%" alt="A reconnect: worker 2 loses its connection, the pool spawns and connects a new worker in its place, sends the stat again and returns the result to your code; calls that fail meanwhile share the same reconnect">
+These are the other types that an app often has something to say about:
 
-When a call fails with a network failure, the pool replaces the worker with a new connection. It does so once, however many calls saw it fail, and repeats the call when repeating cannot change the outcome: reads, listings, metadata, writes at an offset, whole-file writes, truncates and timestamps.
+| Type | What to do |
+| :--- | :--- |
+| `alreadyExists` | Ask the user whether to replace the file, then call again with `overwrite: true` if the method has it |
+| `inUse` | Another program has the file open, or the server is overloaded. Try again later |
+| `diskFull` | The share is full, or the user has reached their quota |
+| `io` | Reading or writing failed. In a download it can also mean that the device is full |
+| `state` | A mistake in the app: the pool or the handle was already closed |
 
-`mkdir`, `rmdir`, `deleteFile` and `rename` are not repeated blindly, because the server may have done them before the connection dropped. Once the worker has reconnected, the pool looks at the share: when the change is there the call succeeds, when it is not the call is sent again, once, and when it cannot tell (a rename that only changes the case of a name) the error reaches you. `link` and `symlink` are not repeated: their error reaches you, and the next call uses the new connection. The recursive `mkdir` and `rmdir` are repeated: a directory already made, or an entry already gone, is not a failure for them.
+`isTransient` is `true` for the failures that may pass on their own, which are the network ones and `inUse`. It is the one to check before you schedule another attempt.
 
-<img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/diagrams/reconnect_changes.png" width="100%" alt="A rename after a dropped connection: once reconnected, the pool looks at the share; if the change is there the call succeeds, if not it is sent again once, and otherwise the error reaches you">
+For a log or a bug report, print the whole exception. It includes the path and the code that the server sent.
 
-Open handles are reopened on the new worker before their next call. While a worker cannot reconnect, the others take its calls and it keeps trying in the background, up to 32 seconds apart; `checkConnections` has it try at once, as when the device is back on the network. After a refused login it tries once every 5 minutes.
+## Cancelling
 
-A file is reopened by its path. A write fails with `notFound` when nothing is there any more, but a read or a write goes on in whatever file has that path by then. When someone else may replace a file you are reading, compare its size and time with `stat` before and after; to replace one that others change, use `uploadFile`, which writes a temporary file of its own.
+Give the call a token, and cancel the token when the user no longer wants the result:
+
+```dart
+final token = Smb2CancelToken();
+cancelButton.onPressed = token.cancel;
+
+try {
+  await pool.downloadToFile(
+    'Films/holiday.mkv',
+    '${dir.path}/holiday.mkv',
+    cancelToken: token,
+  );
+  showMessage('Saved');
+} on Smb2Exception catch (e) {
+  if (!e.isCancelled) showError(e.message);
+}
+```
+
+The cancelled call throws an exception of type `cancelled`. It is not an error to show, so check `isCancelled` first.
+
+One token can serve many calls. If a screen starts a listing and ten covers, give them all the same token and cancel it when the user leaves. A token works only once, so create a new one for the next screen.
+
+Nearly every method of the pool takes a `cancelToken`. The exceptions are `closeHandle`, `disconnect` and `pauseChecks`.
+
+### What is left after a cancel
+
+A cancelled read leaves nothing to clean up, and neither do `downloadToFile`, `uploadFile` and `copy`, which remove their temporary file.
+
+`writeFile`, `writeFileRange` and `streamWrite` write straight to the file, so it may contain only part of the new data. Short changes such as `rename` and `deleteFile` cannot be stopped once the server has them. The call returns at once, but the change may still happen.
+
+<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/cancel.svg" width="100%" alt="What a cancel does to the request on the share. In the queue: never sent. A read, a listing or a stat: interrupted. writeFile: stops between two requests. mkdir, rmdir, rename and deleteFile: run to their end, and the next change of that path waits for them up to 5 seconds."></picture>
+
+An upload of a small file can also finish before the cancel reaches it. The call then succeeds as usual, and the file is on the share.
+
+## When the connection drops
+
+The pool opens the connection again and, where it is safe, repeats the call that was cut off. Your code sees a call that took longer, and no error. You do not need to write a loop that tries again.
+
+<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/reconnect.svg" width="100%" alt="When a line is lost one new worker logs in for all its calls, which are repeated once when safe, and idle workers are checked. If the network fails the pool tries again after 1, 2, 4, 8, 16 and then every 32 seconds; if the server refuses, once every 5 minutes for the whole pool."></picture>
+
+If a network failure does reach your code, the pool could not get through this time. Keep the pool, because it goes on trying. Show the user a message, and when they ask to try again, repeat the call. You can also have the pool try at once, for example when the device is back on Wi-Fi:
+
+```dart
+final connected = await pool.checkConnections();
+if (connected) await openFolder(currentPath);
+```
+
+The case that a new attempt does not solve is a password that has changed. A pool keeps the user name and password it was created with. When a call fails with `isAuthError`, ask for the password again, disconnect the old pool and connect a new one.
+
+### Calls that change the share
+
+Reading twice does no harm, but deleting or renaming twice could. After a reconnect the pool therefore looks at the share before it repeats such a call.
+
+<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/repeat.svg" width="100%" alt="After a reconnect, reads, listings, stat and writes at an offset are repeated once. mkdir, rmdir, deleteFile and rename look at the share first: done already, or sent again once. link and symlink are not repeated: the error reaches you, unless the worker was already dead."></picture>
+
+Sometimes it cannot tell what happened, and you get the network failure instead. The change may then have been made or not. Look at the share, by listing the folder again, before you repeat the call yourself.
+
+### Files that were open
+
+Streams, uploads, downloads and handles go on from where they were. The pool opens the file again by its path. If someone has put another file in its place meanwhile, the rest of a read comes from the new one. When others may replace a file while you read it, compare `size` and `modified` from `pool.stat` before and after.
+
+A write does not create the file again if someone has removed it. It fails with `notFound`.

@@ -1,7 +1,7 @@
 """Generates the package icon (imgs/dart_smb2.png) and the diagrams in
 imgs/diagrams, as PNG only, in the style of mpv_audio_kit's.
 
-The branding is flat colors: the icon's navy plate with a white glyph, and
+The branding is flat colors: the icon's blue plate with a white glyph, and
 light blue for your code in the diagrams.
 Library nodes take the navy and your code's nodes the light blue. The
 PNGs are transparent, so they sit on the page's own ground: text inside a
@@ -33,9 +33,10 @@ from timelines import idle_check, short_calls, streaming  # noqa: E402
 
 OUT = os.path.join('imgs', 'diagrams')
 ICON = os.path.join('imgs', 'dart_smb2.png')
-# The icon's glyph: white on the navy disc. The diagrams keep the light
+# The icon's glyph: white on the blue disc. The diagrams keep the light
 # blue, which also reads on a light page, where white would vanish.
 GLYPH = '#FFFFFF'
+DISC = '#01579B'  # the blue of the Dart logo
 
 
 def icon_svg():
@@ -54,7 +55,7 @@ def icon_svg():
          'L-180,50 A50,50 0 0 1 -230,0 L-230,-200 A50,50 0 0 1 -180,-250 Z')
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" '
             'role="img" aria-label="dart_smb2">\n'
-            f'<circle cx="512" cy="512" r="512" fill="{NAVY}"/>\n'
+            f'<circle cx="512" cy="512" r="512" fill="{DISC}"/>\n'
             f'<path transform="translate(512 512)" d="{s}" fill="{GLYPH}"/>\n</svg>\n')
 
 

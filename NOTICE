@@ -28,5 +28,4 @@ text, OpenSSL's Apache-2.0 license and this notice, and point to that
 source. Flutter's license page does not list libsmb2 or OpenSSL by
 itself: an app that shows one adds them, for example with
 LicenseRegistry.addLicense and the texts of the release. The library is
-loaded dynamically, and hooks.user_defines.dart_smb2.libsmb2 replaces it
-with another build (see MIGRATION.md).
+loaded dynamically, so another build can replace it.
