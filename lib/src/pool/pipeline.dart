@@ -377,15 +377,19 @@ final class _Async {
       return;
     }
     _admit(c, () {
-      final key = _track(c, close: true);
       try {
-        pipeline.close(h, (_) {
-          if (_ops.remove(key) != null) server._reply(c, null);
-          _nextTurns();
-        });
+        _inFlight(c, (ended) {
+          pipeline.close(
+            h,
+            (_) => ended((mine) {
+              if (mine) server._reply(c, null);
+            }),
+          );
+          return true;
+        }, close: true);
       } catch (_) {
         // Not queued: the client closes it when it disconnects.
-        if (_ops.remove(key) != null) server._reply(c, null);
+        server._reply(c, null);
       }
       return true;
     }, close: true);
@@ -513,11 +517,30 @@ final class _Async {
     if (server.lineLost != null && _turns.isNotEmpty) _nextTurns();
   }
 
-  /// Registers [c] as in flight; returns its key in [_ops].
-  int _track(Call c, {bool close = false, bool timed = false}) {
+  /// Registers [c] as in flight and has [queue] send it, whose callback
+  /// answers it through `ended`: that takes [c] off, runs the answer with
+  /// whether [c] was still there to answer ([_break] answers those it takes
+  /// off), and starts the calls that wait their turn.
+  ///
+  /// Returns false when [queue] does, and throws when it throws: nothing was
+  /// sent, and [c] is not in flight.
+  bool _inFlight(
+    Call c,
+    bool Function(void Function(void Function(bool mine) answer) ended) queue, {
+    bool close = false,
+    bool timed = false,
+  }) {
     final key = _nextOp++;
     _ops[key] = _Op(c, close: close, timed: timed);
-    return key;
+    var queued = false;
+    try {
+      return queued = queue((answer) {
+        answer(_ops.remove(key) != null);
+        _nextTurns();
+      });
+    } finally {
+      if (!queued) _ops.remove(key);
+    }
   }
 
   /// Whether a request sent now goes out with nothing ahead of it whose
@@ -537,46 +560,34 @@ final class _Async {
     void Function(void Function(Object?, Smb2Exception?) done) queue, {
     bool timed = false,
   }) {
-    final key = _track(c, timed: timed);
     final at = timed && _quiet ? board?.now : null;
-    try {
-      queue((value, e) {
-        if (_ops.remove(key) == null) return;
-        if (at != null && e == null) board!.quiet(board!.now - at);
-        e == null ? server._reply(c, value) : server._fail(c, e);
-        _nextTurns();
-      });
-    } catch (_) {
-      _ops.remove(key);
-      rethrow;
-    }
-    return true;
+    return _inFlight(c, timed: timed, (ended) {
+      queue(
+        (value, e) => ended((mine) {
+          if (!mine) return;
+          if (at != null && e == null) board!.quiet(board!.now - at);
+          e == null ? server._reply(c, value) : server._fail(c, e);
+        }),
+      );
+      return true;
+    });
   }
 
   /// Queues the [CreateFile] [c], as [Smb2Pipeline.create]; false when one
   /// request cannot carry it (it goes sync, which answers so).
-  bool _create(Call c, String path, int length) {
-    final key = _track(c);
-    final bool queued;
-    try {
-      queued = pipeline.create(
-        path,
-        Pointer<Uint8>.fromAddress(c.buffer!),
-        length,
-        (e) {
-          if (_ops.remove(key) == null) return;
-          final failure = e ?? _lost(c.request);
-          failure == null ? server._reply(c, true) : server._fail(c, failure);
-          _nextTurns();
-        },
-      );
-    } catch (_) {
-      _ops.remove(key);
-      rethrow;
-    }
-    if (!queued) _ops.remove(key);
-    return queued;
-  }
+  bool _create(Call c, String path, int length) => _inFlight(
+    c,
+    (ended) => pipeline.create(
+      path,
+      Pointer<Uint8>.fromAddress(c.buffer!),
+      length,
+      (e) => ended((mine) {
+        if (!mine) return;
+        final failure = e ?? _lost(c.request);
+        failure == null ? server._reply(c, true) : server._fail(c, failure);
+      }),
+    ),
+  );
 
   /// The injected loss of the reply to [r]; null when there is none.
   Smb2Exception? _lost(Request<Object?> r) => server.faults.loseReply(r)
@@ -588,31 +599,27 @@ final class _Async {
 
   /// Queues the open [c] of [path], as [Smb2Pipeline.open], and answers
   /// the id of the handle it keeps, [withSize] with the size of the file.
-  bool _open(Call c, String path, {required bool withSize}) {
-    final key = _track(c);
-    try {
-      pipeline.open(path, (h, size, e) {
-        final mine = _ops.remove(key) != null;
-        if (h != null && (!mine || _broken != null)) {
-          // Answered already: nobody else will close the file.
-          _closeNative(h);
-          if (mine) server._fail(c, _broken!);
-        } else if (mine) {
-          if (h == null) {
-            server._fail(c, e!);
-          } else {
-            final id = server._keep(h);
-            server._reply(c, withSize ? (id, size) : id);
-          }
-        }
-        _nextTurns();
+  bool _open(Call c, String path, {required bool withSize}) =>
+      _inFlight(c, (ended) {
+        pipeline.open(
+          path,
+          (h, size, e) => ended((mine) {
+            if (h != null && (!mine || _broken != null)) {
+              // Answered already: nobody else will close the file.
+              _closeNative(h);
+              if (mine) server._fail(c, _broken!);
+            } else if (mine) {
+              if (h == null) {
+                server._fail(c, e!);
+              } else {
+                final id = server._keep(h);
+                server._reply(c, withSize ? (id, size) : id);
+              }
+            }
+          }),
+        );
+        return true;
       });
-    } catch (_) {
-      _ops.remove(key);
-      rethrow;
-    }
-    return true;
-  }
 
   /// Queues the whole-file read [c] with [queue], which answers the bytes
   /// in a buffer of the worker's own, and answers them; false when [queue]
@@ -620,12 +627,11 @@ final class _Async {
   bool _bytes(
     Call c,
     bool Function(void Function((int, int)?, Smb2Exception?) done) queue,
-  ) {
-    final key = _track(c);
-    final bool queued;
-    try {
-      queued = queue((bytes, e) {
-        if (_ops.remove(key) == null) {
+  ) => _inFlight(
+    c,
+    (ended) => queue(
+      (bytes, e) => ended((mine) {
+        if (!mine) {
           if (bytes case (final address, _) when address != 0) {
             malloc.free(Pointer<Uint8>.fromAddress(address));
           }
@@ -634,26 +640,20 @@ final class _Async {
         } else {
           server._fail(c, e!);
         }
-        _nextTurns();
-      });
-    } catch (_) {
-      _ops.remove(key);
-      rethrow;
-    }
-    if (!queued) _ops.remove(key);
-    return queued;
-  }
+      }),
+    ),
+  );
 
   /// Queues the [OpenRead] [c], as [Smb2Pipeline.openRead]: answered from
   /// the callback when the compound brought every byte asked for, else
   /// once the rest is read through the handle, as a read of it.
-  bool _openRead(Call c, String path, int offset, int length) {
-    final key = _track(c);
-    final bool queued;
-    try {
-      queued = pipeline.openRead(path, offset, length, (opened, e) {
-        final mine = _ops.remove(key) != null;
-        _nextTurns();
+  bool _openRead(Call c, String path, int offset, int length) => _inFlight(
+    c,
+    (ended) => pipeline.openRead(
+      path,
+      offset,
+      length,
+      (opened, e) => ended((mine) {
         if (opened == null) {
           if (mine) server._fail(c, e!);
           return;
@@ -692,14 +692,10 @@ final class _Async {
             then: (r) => _opened(r, id, opened),
           ),
         );
-      }, _ready.add);
-    } catch (_) {
-      _ops.remove(key);
-      rethrow;
-    }
-    if (!queued) _ops.remove(key);
-    return queued;
-  }
+      }),
+      _ready.add,
+    ),
+  );
 
   /// Answers the [OpenRead] whose rest [r] read into the buffer of
   /// [opened], kept as handle [id]: the handle, the bytes and the size;

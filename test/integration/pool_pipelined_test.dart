@@ -426,6 +426,45 @@ void main() {
       await eventually(() async => await inFlight() == 0);
     });
 
+    test('a call that cannot be queued fails, and leaves its place', () async {
+      final tmp = Directory.systemTemp.createTempSync('dart_smb2_bad');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final local = File('${tmp.path}/up')..writeAsBytesSync(smallData);
+      // The worker refuses the name as it makes the request.
+      final bad = scratch.path('a\u0000b');
+      final calls = <Future<Object?> Function()>[
+        () => pool.stat(bad),
+        () => pool.statvfs(bad),
+        () => pool.listDirectory(bad),
+        () => pool.openFile(bad),
+        () => pool.openFileWithSize(bad),
+        () => pool.streamFile(bad).drain<void>(),
+        () => pool.readFile(bad),
+        () => pool.readFileRange(bad, length: 10),
+        () => pool.uploadFile(local.path, bad),
+      ];
+      final refused = throwsType(Smb2ErrorType.invalidParam);
+      for (final call in calls) {
+        await expectLater(call(), refused);
+        expect(await inFlight(), 0);
+      }
+      // The same when each waits its turn, with one behind that is fine.
+      proxy.holdReplies();
+      final listings = [
+        for (var i = 0; i < pipelineMaxOps; i++)
+          pool.listDirectory(scratch.dir),
+      ];
+      await eventually(() async => await inFlight() >= pipelineMaxOps);
+      final waited = [for (final call in calls) expectLater(call(), refused)];
+      final good = pool.stat(smallFile);
+      proxy.releaseReplies();
+      await Future.wait(listings);
+      await Future.wait(waited);
+      expect((await good).size, smallData.length);
+      await eventually(() async => await inFlight() == 0);
+      expect(proxy.forwarded, 1);
+    });
+
     test('a change to a path keeps its order past the cap', () async {
       final dir = scratch.path('after_the_cap');
       proxy.holdReplies();
