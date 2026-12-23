@@ -280,15 +280,15 @@ int _readOnHandle(
 }
 
 /// The most of [length] bytes one request reads with its open:
-/// [_firstRead], or less on a server whose MaxReadSize is smaller (64 KiB
+/// [firstRead], or less on a server whose MaxReadSize is smaller (64 KiB
 /// on one of SMB 2.0.2). Such a server keeps its MaxTransactSize as small,
 /// and libsmb2 leaves 4 KiB of it to the other replies of the compound.
 /// Past what the request carries, libsmb2 sends nothing and the open goes
 /// on its own: one more round trip.
 int _compoundRead(Smb2Client client, int length) {
   final max = smb2_get_max_read_size(client._ctx);
-  final cap = max <= 0 || max >= _firstRead + _compoundRoom
-      ? _firstRead
+  final cap = max <= 0 || max >= firstRead + _compoundRoom
+      ? firstRead
       : (max > 2 * _compoundRoom ? max - _compoundRoom : max);
   return length < cap ? length : cap;
 }
@@ -373,7 +373,7 @@ const int _compoundRoom = 4096;
 /// the file when it was opened, and returns the handle, left open, the
 /// buffer's address and the bytes read (0 and 0 for none), and that size.
 ///
-/// With [compound], the open brings the first part, [_firstRead] at most,
+/// With [compound], the open brings the first part, [firstRead] at most,
 /// in the same request (CREATE and READ in a compound), and the rest is
 /// read through the handle; without it, or when one request cannot carry
 /// that part (or the path is a link), the open goes on its own.
@@ -582,19 +582,20 @@ bool _writeOnce(
 /// a larger one's first part, which the rest is read after. Under 1 MiB by
 /// 64 KiB: libsmb2 refuses a compound read whose replies would not fit in
 /// a MaxTransactSize of 1 MiB with room to spare, which ksmbd negotiates.
-const int _firstRead = 1024 * 1024 - 64 * 1024;
+@internal
+const int firstRead = 1024 * 1024 - 64 * 1024;
 
 /// Reads the whole file at [path] into a native buffer of its own, and
 /// returns its address and length (0 and 0 for an empty file): in one
-/// request when it fits in [_firstRead]; else in two when the rest fits in
+/// request when it fits in [firstRead]; else in two when the rest fits in
 /// one request too, the second one reading it at its offset; else the
 /// second request opens the file with the next part and the rest is read
 /// through that handle. As far as the file goes when the first request
 /// sees it.
 @internal
 (int, int) readFileNative(Smb2Client client, String path) {
-  final firstRead = _compoundRead(client, _firstRead);
-  final once = readFileOnce(client, path, length: firstRead);
+  final first = _compoundRead(client, firstRead);
+  final once = readFileOnce(client, path, length: first);
   if (once == null) {
     return readOpenedNative(
       client,
@@ -605,7 +606,7 @@ const int _firstRead = 1024 * 1024 - 64 * 1024;
   }
   final (address, n, size) = once;
   // readFileOnce reads as far as the file goes: fewer bytes are its end.
-  if (n < firstRead || size <= n) return (address, n);
+  if (n < first || size <= n) return (address, n);
   return _readFileRest(client, path, address, n, size);
 }
 

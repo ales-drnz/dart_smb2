@@ -658,11 +658,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     // Cancelled by [cancelToken], and when the walk ends: a listing sent
     // ahead and not wanted any more stops there.
     final ahead = Smb2CancelToken();
-    var unlink = _noop;
-    if (cancelToken != null) {
-      if (cancelToken.isCancelled) ahead.cancel(cancelToken.reason);
-      unlink = cancelToken.register(() => ahead.cancel(cancelToken.reason));
-    }
+    final unlink = _follow(cancelToken, ahead);
     // As many listings at once as there are workers to serve them, and
     // a few on each pipelined worker, which keeps them in flight together.
     final lanes =

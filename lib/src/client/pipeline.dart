@@ -93,31 +93,7 @@ final class Smb2Pipeline {
     int count,
     int offset,
     void Function(int n, Smb2Exception? error) done,
-  ) {
-    final fh = _client._live(handle);
-    final id = _register((ctx, status, _) {
-      if (status < 0) {
-        done(0, _replyError(ctx, 'Read failed', status, handle.path));
-      } else if (status > count) {
-        done(0, _overrun('Read', status, count, handle.path));
-      } else {
-        done(status, null);
-      }
-    });
-    final rc = smb2_pread_async(
-      _client._ctx,
-      fh,
-      buf,
-      count,
-      offset,
-      _callback.nativeFunction,
-      Pointer<Void>.fromAddress(id),
-    );
-    if (rc < 0) {
-      _waiting.remove(id);
-      throw _error(_client._ctx, 'Read failed', rc: rc, path: handle.path);
-    }
-  }
+  ) => _io(handle, buf, count, offset, done, write: false);
 
   /// Queues a write of [count] bytes of [buf] to [handle] at [offset].
   /// [done] gets the bytes written, which may be fewer than [count] as for
@@ -131,18 +107,28 @@ final class Smb2Pipeline {
     int count,
     int offset,
     void Function(int n, Smb2Exception? error) done,
-  ) {
+  ) => _io(handle, buf, count, offset, done, write: true);
+
+  void _io(
+    Smb2Handle handle,
+    Pointer<Uint8> buf,
+    int count,
+    int offset,
+    void Function(int n, Smb2Exception? error) done, {
+    required bool write,
+  }) {
+    final what = write ? 'Write' : 'Read';
     final fh = _client._live(handle);
     final id = _register((ctx, status, _) {
       if (status < 0) {
-        done(0, _replyError(ctx, 'Write failed', status, handle.path));
+        done(0, _replyError(ctx, '$what failed', status, handle.path));
       } else if (status > count) {
-        done(0, _overrun('Write', status, count, handle.path));
+        done(0, _overrun(what, status, count, handle.path));
       } else {
         done(status, null);
       }
     });
-    final rc = smb2_pwrite_async(
+    final rc = (write ? smb2_pwrite_async : smb2_pread_async)(
       _client._ctx,
       fh,
       buf,
@@ -153,7 +139,7 @@ final class Smb2Pipeline {
     );
     if (rc < 0) {
       _waiting.remove(id);
-      throw _error(_client._ctx, 'Write failed', rc: rc, path: handle.path);
+      throw _error(_client._ctx, '$what failed', rc: rc, path: handle.path);
     }
   }
 
@@ -633,7 +619,7 @@ final class Smb2Pipeline {
     void Function(void Function() work) later,
   ) {
     _client._ensureConnected();
-    final first = _compoundRead(_client, _firstRead);
+    final first = _compoundRead(_client, firstRead);
     final buf = allocateBytes(first, 'the read', path);
     // Freed by the call when nothing is queued.
     return _readFileAsync(path, 0, buf, first, (n, size, e, {link = false}) {

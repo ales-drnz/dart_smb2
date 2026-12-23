@@ -161,17 +161,6 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   /// that is not pipelined, which every other call shares.
   int get _streamDepth => workerCount > 1 || _params.pipelined ? _readAhead : 1;
 
-  /// Cancels [reads] when [cancelToken] is cancelled, at once if it is
-  /// already; returns what unlinks them.
-  static void Function() _follow(
-    Smb2CancelToken? cancelToken,
-    Smb2CancelToken reads,
-  ) {
-    if (cancelToken == null) return _noop;
-    if (cancelToken.isCancelled) reads.cancel(cancelToken.reason);
-    return cancelToken.register(() => reads.cancel(cancelToken.reason));
-  }
-
   /// Opens [path] for a [Smb2Pool.streamFile] from [start] to [end], with
   /// its first chunk of [chunkSize] at most in the same request, and
   /// returns the handle, that chunk, where the stream stops and the bytes
@@ -204,13 +193,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   /// [path] with a [chunkSize] that is not positive, or a range from
   /// [start] to [end] that is not one of a file.
   static void _checkStream(String path, int chunkSize, int start, int? end) {
-    if (chunkSize <= 0) {
-      throw Smb2Exception(
-        'chunkSize must be positive',
-        type: Smb2ErrorType.invalidParam,
-        path: path,
-      );
-    }
+    _checkChunkSize(chunkSize, path);
     if (start < 0 || (end != null && end < start)) {
       throw Smb2Exception(
         'The range $start..$end is not one of a file',
@@ -401,16 +384,13 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     _checkChunkSize(chunkSize, path);
     // Ends the reads still in flight when the transfer stops early.
     final reads = Smb2CancelToken();
-    var unlink = _noop;
-    if (cancelToken != null) {
-      if (cancelToken.isCancelled) reads.cancel(cancelToken.reason);
-      unlink = cancelToken.register(() => reads.cancel(cancelToken.reason));
-    }
+    final unlink = _follow(cancelToken, reads);
     Smb2PoolHandle? handle;
     final ahead = Queue<Future<FilledChunk>>();
     try {
-      // The open brings the first part: all of a small file.
-      final asked = min(chunkSize, _firstPart);
+      // The open brings the most that one request carries with it: all of a
+      // small file.
+      final asked = min(chunkSize, firstRead);
       final (opened, first, size) = await _openRead(
         path,
         0,
@@ -517,13 +497,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     void Function(int sent, int total)? onProgress,
     Smb2CancelToken? cancelToken,
   }) async {
-    if (chunkSize <= 0) {
-      throw Smb2Exception(
-        'chunkSize must be positive',
-        type: Smb2ErrorType.invalidParam,
-        path: path,
-      );
-    }
+    _checkChunkSize(chunkSize, path);
     final RandomAccessFile input;
     final int size;
     try {
@@ -772,13 +746,17 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
 /// copies in a [Batch].
 const int _smallFile = 1024 * 1024;
 
-/// What the open of a download asks for: the most that one request carries
-/// with it.
-const int _firstPart = 1024 * 1024 - 64 * 1024;
-
 /// The temporary file of a small upload was not created in one request.
 final class _NotCreated implements Exception {
   const _NotCreated();
+}
+
+/// Cancels [reads] when [cancelToken] is cancelled, at once if it is
+/// already; returns what unlinks them.
+void Function() _follow(Smb2CancelToken? cancelToken, Smb2CancelToken reads) {
+  if (cancelToken == null) return _noop;
+  if (cancelToken.isCancelled) reads.cancel(cancelToken.reason);
+  return cancelToken.register(() => reads.cancel(cancelToken.reason));
 }
 
 void _checkChunkSize(int chunkSize, String path) {

@@ -933,33 +933,25 @@ final class Smb2Client implements Finalizable {
     int offset = 0,
     required int length,
   }) {
-    final fh = _live(handle);
+    _live(handle);
     _checkRange(offset, length, handle.path);
     if (length == 0) return (0, 0);
     final buf = allocateBytes(length, 'the read', handle.path);
     try {
-      // The count is a uint32 and the result an int: ask for at most one
-      // MaxReadSize per call, which libsmb2 would cap the request at anyway.
-      final max = smb2_get_max_read_size(_ctx);
-      final chunk = max > 0 ? max : _readChunkFallback;
-      var done = 0;
-      while (done < length) {
-        final want = length - done < chunk ? length - done : chunk;
-        final n = smb2_pread(_ctx, fh, buf + done, want, offset + done);
-        if (n < 0) throw _error(_ctx, 'Read failed', rc: n, path: handle.path);
-        if (n == 0) break; // End of file.
-        if (n > want) throw _overrun('Read', n, want, handle.path);
-        done += n;
-      }
-      if (done == 0) {
-        malloc.free(buf);
-        return (0, 0);
-      }
-      return (buf.address, done);
+      final n = readNativeInto(
+        this,
+        handle,
+        buf.address,
+        offset: offset,
+        length: length,
+      );
+      if (n > 0) return (buf.address, n);
     } catch (_) {
       malloc.free(buf);
       rethrow;
     }
+    malloc.free(buf);
+    return (0, 0);
   }
 
   /// Writes [length] bytes from the native buffer at [address] to [handle]
