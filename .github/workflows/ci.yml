@@ -97,6 +97,12 @@ jobs:
       # The scripts below, against a fake gh (test/ci).
       - name: CI script tests
         run: for t in test/ci/*_test.sh; do bash "$t"; done
+      # Whoever opened an issue this version closes is in its CHANGELOG entry.
+      - name: Contributions credited
+        if: github.repository == 'ales-drnz/dart_smb2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/credit_check.sh
       - name: libsmb2-scripts run
         id: resolve
         env:
