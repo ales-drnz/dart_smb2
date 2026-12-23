@@ -11,11 +11,11 @@
 # `_release` and the `_sha256` table in hook/build.dart, the only place the
 # package pins its binaries, and `libsmb2Release` in
 # lib/src/libsmb2_release.dart, the release the package requires of the
-# libsmb2 it loads; the release README.md names (its badge, the link to
-# the release and the requirement on a libsmb2 of the app's own); and
-# copies the manifest to tool/, where tool/bindings_drift.dart checks the
+# libsmb2 it loads; the release README.md names (the text of its badge and
+# the link to the release); and copies the manifest to tool/, where tool/bindings_drift.dart checks the
 # bindings against its symbol list. test/packaging/libsmb2_release_test.dart checks
-# the three agree. MIGRATION.md and CHANGELOG.md are written by hand.
+# the three agree. MIGRATION.md and CHANGELOG.md are written by hand,
+# and the badge itself, a picture, is drawn again.
 #
 # Usage (from the package root):
 #   tool/update_libsmb2.sh r9                       # published release
@@ -70,6 +70,9 @@ readme = open(readme_path).read()
 readme, n = re.subn(r"libsmb2-r[0-9]+", tag, readme)
 if n == 0:
     sys.exit("README.md: no libsmb2-rN to rewrite")
+readme, n = re.subn(r'alt="libsmb2 r[0-9]+"', f'alt="libsmb2 {manifest["release"]}"', readme)
+if n != 1:
+    sys.exit("README.md: no text of the libsmb2 badge to rewrite")
 
 open(hook_path, "w").write(hook)
 open(release_path, "w").write(lib)

@@ -223,6 +223,17 @@ void main() {
       );
     });
 
+    test('a password without a user is not dropped for an anonymous logon', () {
+      expect(
+        () => Smb2Client().connect(
+          host: server.host,
+          share: guestShare,
+          password: 'x',
+        ),
+        throwsType(Smb2ErrorType.accessDenied),
+      );
+    });
+
     test('an empty password for an account that has one fails with auth', () {
       expect(() => connectAs(server.user, ''), throwsType(Smb2ErrorType.auth));
     });

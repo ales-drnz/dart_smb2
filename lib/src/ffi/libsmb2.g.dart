@@ -911,7 +911,8 @@ external void smb2_set_sign(ffi.Pointer<smb2_context> smb2, int val);
 external void smb2_set_timeout(ffi.Pointer<smb2_context> smb2, int seconds);
 
 /// Set the username that we will try to authenticate as. Default is to try to
-/// authenticate as the current user.
+/// authenticate as the current user. With NTLMSSP and no password, an empty
+/// password is tried. Use SMB2_SEC_NONE for an anonymous session.
 @ffi.Native<
   ffi.Void Function(ffi.Pointer<smb2_context>, ffi.Pointer<ffi.Char>)
 >(isLeaf: true)

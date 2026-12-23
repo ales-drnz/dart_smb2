@@ -34,8 +34,24 @@ Smb2Exception? _checkLibsmb2() {
       : Smb2Exception(why, type: Smb2ErrorType.notSupported, cause: cause);
 }
 
+/// The user name to log on with: empty for an anonymous logon, which is how
+/// libsmb2 is asked for one. Without a password the logon is anonymous,
+/// whatever the user. A password without a user is refused: libsmb2 would
+/// drop it and log on anonymously.
+String _logonUser(String? user, String? password) {
+  if (password == null) return '';
+  if (password.isNotEmpty && (user == null || user.isEmpty)) {
+    throw const Smb2Exception(
+      'A password needs a user: connect without either for guest access',
+      type: Smb2ErrorType.accessDenied,
+    );
+  }
+  return user ?? '';
+}
+
+/// A context to log on with [user], from [_logonUser].
 Pointer<smb2_context> _newContext({
-  String? user,
+  required String user,
   String? password,
   String? domain,
   required Duration timeout,
@@ -51,16 +67,9 @@ Pointer<smb2_context> _newContext({
     );
   }
   using((arena) {
-    final hasUser = user != null && user.isNotEmpty;
-    if (hasUser) {
-      smb2_set_user(ctx, user.toNativeUtf8(allocator: arena).cast());
-    }
-    // libsmb2 logs on anonymously when it has no password, whatever the
-    // user. An empty password is a real one for a named user: some servers
-    // have accounts without a password and refuse an anonymous logon.
-    // Without a user an empty password stays anonymous: a logon as user ""
-    // is refused by servers, or mapped to guest.
-    if (password != null && (password.isNotEmpty || hasUser)) {
+    // An empty password is a real one for a named user: some servers have
+    // accounts without a password and refuse an anonymous logon.
+    if (password != null && user.isNotEmpty) {
       smb2_set_password(ctx, password.toNativeUtf8(allocator: arena).cast());
     }
     if (domain != null && domain.isNotEmpty) {
@@ -75,16 +84,23 @@ void _connectContext(
   Pointer<smb2_context> ctx, {
   required String host,
   required String share,
-  String? user,
+  required String user,
+  required bool signing,
 }) {
+  // libsmb2 would refuse it as a wrong parameter.
+  if (signing && user.isEmpty) {
+    throw const Smb2Exception(
+      'An anonymous session has no key to sign with',
+      type: Smb2ErrorType.accessDenied,
+    );
+  }
   using((arena) {
     final rc = smb2_connect_share(
       ctx,
       host.toNativeUtf8(allocator: arena).cast(),
       share.toNativeUtf8(allocator: arena).cast(),
-      // Overrides libsmb2's default user, the local login name. Whether the
-      // logon is anonymous depends on the password; see _newContext.
-      (user ?? '').toNativeUtf8(allocator: arena).cast(),
+      // Overrides libsmb2's default user, the local login name.
+      user.toNativeUtf8(allocator: arena).cast(),
     );
     if (rc < 0) {
       throw _error(ctx, 'Cannot connect to //$host/$share', rc: rc);

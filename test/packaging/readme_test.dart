@@ -31,6 +31,7 @@ void main() {
       File('imgs/figures/badge_pub.svg').readAsStringSync(),
       contains('aria-label="pub $version"'),
     );
+    expect(read('README.md'), contains('alt="pub $version"'));
   });
 
   test('every figure the pages load is in the repository', () {

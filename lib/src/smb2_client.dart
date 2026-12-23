@@ -182,15 +182,22 @@ final class Smb2Client implements Finalizable {
     bool signing = false,
     Smb2Version version = Smb2Version.any,
   }) {
+    final logon = _logonUser(user, password);
     final ctx = _newContext(
-      user: user,
+      user: logon,
       password: password,
       domain: domain,
       timeout: timeout,
     );
     try {
       _protect(ctx, seal: seal, signing: signing, version: version);
-      _connectContext(ctx, host: host, share: r'IPC$', user: user);
+      _connectContext(
+        ctx,
+        host: host,
+        share: r'IPC$',
+        user: logon,
+        signing: signing,
+      );
       try {
         final reply = smb2_share_enum_sync(
           ctx,
@@ -253,8 +260,9 @@ final class Smb2Client implements Finalizable {
     Smb2Version version = Smb2Version.any,
   }) {
     if (isConnected) disconnect();
+    final logon = _logonUser(user, password);
     final ctx = _newContext(
-      user: user,
+      user: logon,
       password: password,
       domain: domain,
       timeout: connectTimeout ?? timeout,
@@ -262,7 +270,13 @@ final class Smb2Client implements Finalizable {
     try {
       _protect(ctx, seal: seal, signing: signing, version: version);
       if (_lostSession != 0) smb2_set_previous_session_id(ctx, _lostSession);
-      _connectContext(ctx, host: host, share: share, user: user);
+      _connectContext(
+        ctx,
+        host: host,
+        share: share,
+        user: logon,
+        signing: signing,
+      );
       // A request takes its deadline when it is made: the ones from now on
       // get the timeout of the calls.
       if (connectTimeout != null) smb2_set_timeout(ctx, _seconds(timeout));

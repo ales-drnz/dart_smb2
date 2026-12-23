@@ -11,5 +11,5 @@
 /// released binary yet needs a run-time check that the libsmb2 loaded has
 /// it.
 ///
-/// Empty at libsmb2-r22, which lists every function bound.
+/// Empty when the pinned release lists every function bound.
 const libsmb2Ahead = <String>{};
