@@ -7,7 +7,7 @@
 /// a connection that drops under them, and a stat that does not wait for a
 /// whole read; listings, opens, closes and whole-file reads in flight
 /// together, with the server's replies held back by a proxy.
-@Tags(['integration'])
+@Tags(['integration', 'any-mode'])
 library;
 
 import 'dart:async';

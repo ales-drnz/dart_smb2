@@ -285,6 +285,7 @@ void main() {
           share: 'x',
           workers: 1,
           timeout: const Duration(seconds: 2),
+          pipelined: pipelinedRun,
         ).timeout(const Duration(seconds: 30)),
         throwsA(
           isA<Smb2Exception>().having(

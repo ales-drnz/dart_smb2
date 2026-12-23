@@ -188,15 +188,10 @@ void main() {
   test(
     'checkConnections tries again after a reconnect begun offline',
     () async {
-      final p = await Smb2Pool.connect(
+      final p = await connectPool(
         host: proxy.host,
-        share: server.share,
-        user: server.user,
-        password: server.password,
-        workers: 2,
         connectTimeout: const Duration(seconds: 3),
         idleCheck: Duration.zero,
-        pipelined: pipelinedRun,
       );
       try {
         proxy
@@ -219,11 +214,8 @@ void main() {
     final outcome = Completer<Object>();
     late Smb2Pool p;
     await runZonedGuarded(() async {
-      p = await Smb2Pool.connect(
+      p = await connectPool(
         host: proxy.host,
-        share: server.share,
-        user: server.user,
-        password: server.password,
         workers: 1,
         timeout: const Duration(seconds: 10),
         connectTimeout: const Duration(seconds: 2),

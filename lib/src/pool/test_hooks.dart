@@ -16,8 +16,15 @@ import 'worker.dart';
 
 export 'buffers.dart' show ChunkPool;
 export 'protocol.dart'
-    show CloseHandle, Echo, ReadHandle, Stat, WriteFile, pipelineMaxOps;
-export 'worker.dart' show Worker;
+    show
+        CloseHandle,
+        Echo,
+        ReadHandle,
+        Stat,
+        WriteFile,
+        debugProbeSeconds,
+        pipelineMaxOps;
+export 'worker.dart' show Worker, debugClockAhead;
 
 /// The workers behind [pool], in slot order.
 @internal

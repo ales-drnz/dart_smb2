@@ -21,6 +21,13 @@ import 'buffers.dart';
 import 'protocol.dart';
 import 'worker_main.dart';
 
+/// How far ahead the wall clock is, as after a sleep of the device: moved by
+/// the tests of the idle check, instead of waiting.
+@visibleForTesting
+Duration debugClockAhead = Duration.zero;
+
+DateTime _now() => DateTime.now().add(debugClockAhead);
+
 /// One worker isolate: its connection, the requests it is serving, and
 /// the replies nobody waits for any more.
 ///
@@ -69,13 +76,13 @@ final class Worker {
   /// When the last request was sent or the last reply came: by the wall
   /// clock, which goes on while the device sleeps, as a monotonic clock
   /// does not on every platform (Android, iOS).
-  DateTime _active = DateTime.now();
+  DateTime _active = _now();
 
   /// How long the worker has had nothing to do, the device's sleep
   /// included: zero while it has a request.
   Duration get idleFor {
     if (load != 0) return Duration.zero;
-    final idle = DateTime.now().difference(_active);
+    final idle = _now().difference(_active);
     // A clock set back is no idleness.
     return idle.isNegative ? Duration.zero : idle;
   }
@@ -455,7 +462,7 @@ final class Worker {
       return Future.error(_gone(path));
     }
     final id = _nextId++;
-    _active = DateTime.now();
+    _active = _now();
     final pending = _Pending<T>(request, path, chunk);
     _pending[id] = pending;
     if (cancelToken != null) {
@@ -500,7 +507,7 @@ final class Worker {
   void _receive(Object? message) {
     switch (message) {
       case Reply(:final id, :final value):
-        _active = DateTime.now();
+        _active = _now();
         final pending = _pending.remove(id);
         if (pending == null) {
           final abandoned = _abandoned.remove(id);
@@ -522,7 +529,7 @@ final class Worker {
           pending.complete(_unwrap(value));
         }
       case Failure(:final id):
-        _active = DateTime.now();
+        _active = _now();
         final abandoned = _abandoned.remove(id);
         abandoned?.chunk?.release();
         abandoned?.ended.complete();

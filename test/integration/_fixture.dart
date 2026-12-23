@@ -103,6 +103,7 @@ Future<Smb2Pool> connectPool({
   Duration? timeout,
   Duration? connectTimeout,
   String? host,
+  Duration idleCheck = const Duration(minutes: 1),
   bool? pipelined,
 }) => Smb2Pool.connect(
   host: host ?? server.host,
@@ -113,6 +114,7 @@ Future<Smb2Pool> connectPool({
   interactiveWorkers: interactiveWorkers,
   timeout: timeout ?? const Duration(seconds: 30),
   connectTimeout: connectTimeout,
+  idleCheck: idleCheck,
   pipelined: pipelined ?? pipelinedRun,
 );
 

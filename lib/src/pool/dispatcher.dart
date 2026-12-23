@@ -167,7 +167,7 @@ abstract class _PoolCore {
     }
     Smb2Pool.debugProbes++;
     final echo = slot.echo = worker
-        .call(const Probe(_probeSeconds))
+        .call(Probe(debugProbeSeconds))
         .then<Object?>((_) => null, onError: (Object e) => e);
     final probe = echo.then((e) async {
       if (e is Smb2Exception && e.isNetworkFailure && !_closed) {
@@ -947,7 +947,7 @@ Worker _workerOf(Object outcome) => outcome is Worker
 
 /// How long a cancelled call waits for a change of the share under way: as
 /// long as a [Probe] for its echo.
-const Duration _settleLimit = Duration(seconds: _probeSeconds);
+const Duration _settleLimit = Duration(seconds: 5);
 
 /// How long a disconnect waits for the uploads and copies it cuts short to
 /// remove their temporary files.
@@ -955,7 +955,3 @@ const Duration _undoLimit = Duration(seconds: 3);
 
 /// How long a login waits for the one ahead of it.
 const Duration _firstLoginWait = Duration(seconds: 3);
-
-/// How long the echo of a [Probe] waits for its reply: a connection that
-/// answers nothing in that time is dead for a call too.
-const int _probeSeconds = 5;

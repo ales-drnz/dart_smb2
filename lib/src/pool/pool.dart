@@ -422,8 +422,7 @@ final class Smb2Pool extends _PoolCore
   static Duration debugRefusedRetry = const Duration(minutes: 5);
 
   /// Whether a pool with [connect]'s `idleCheck` checks its idle workers
-  /// on a timer too, besides before a call. Turned off by tests of the
-  /// check before a call.
+  /// on a timer too, besides before a call. For tests.
   @visibleForTesting
   static bool debugIdleTimer = true;
 

@@ -126,6 +126,11 @@ final class Echo extends Request<void> implements Interactive {
   const Echo();
 }
 
+/// How many seconds the echo of a [Probe] waits for its reply: a connection
+/// that answers nothing in that time is dead for a call too. Shortened by
+/// tests.
+int debugProbeSeconds = 5;
+
 /// An echo the pool sends to an idle worker, with a timeout of its own, to
 /// find a connection that died without closing before a call does.
 final class Probe extends Request<void> {

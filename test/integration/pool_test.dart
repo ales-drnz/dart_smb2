@@ -47,6 +47,7 @@ void main() {
           user: server.user,
           password: 'wrong',
           workers: 2,
+          pipelined: pipelinedRun,
         ),
         throwsA(
           isA<Smb2Exception>()
@@ -64,6 +65,7 @@ void main() {
           user: server.user,
           password: server.password,
           workers: 1,
+          pipelined: pipelinedRun,
         ),
         throwsType(Smb2ErrorType.notFound),
       );
@@ -76,6 +78,7 @@ void main() {
         user: emptyPasswordUser,
         password: '',
         workers: 2,
+        pipelined: pipelinedRun,
       );
       try {
         expect(await p.exists(seedFile), isTrue);
@@ -122,6 +125,7 @@ void main() {
         share: guestShare,
         user: server.user,
         workers: 1,
+        pipelined: pipelinedRun,
       );
       try {
         expect(await p.exists(seedFile), isTrue);
@@ -135,6 +139,7 @@ void main() {
           share: server.share,
           user: server.user,
           workers: 1,
+          pipelined: pipelinedRun,
         ),
         throwsType(Smb2ErrorType.accessDenied),
       );
@@ -157,6 +162,7 @@ void main() {
           workers: 2,
           version: version,
           signing: signing,
+          pipelined: pipelinedRun,
         );
         try {
           final sessions = await sessionsOf(emptyPasswordUser);
@@ -183,6 +189,7 @@ void main() {
         password: server.password,
         domain: 'STUDIODOM',
         workers: 1,
+        pipelined: pipelinedRun,
       );
       await p.disconnect();
       // UTF-16 in the clear, in the message that authenticates.
@@ -262,6 +269,7 @@ void main() {
         password: server.password,
         workers: 1,
         seal: true,
+        pipelined: pipelinedRun,
       );
       try {
         await p.writeFile(scratch.path('sealed'), pattern(4096));
@@ -842,6 +850,7 @@ void main() {
         user: emptyPasswordUser,
         password: '',
         workers: 1,
+        pipelined: pipelinedRun,
       );
       final sub = p.watch(scratch.dir).listen((_) {});
       await sub.cancel();

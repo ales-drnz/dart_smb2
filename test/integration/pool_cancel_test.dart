@@ -38,6 +38,7 @@ void main() {
         password: server.password,
         workers: 2,
         cancelToken: token,
+        pipelined: pipelinedRun,
       );
       await Future<void>.delayed(const Duration(milliseconds: 300));
       final clock = Stopwatch()..start();
@@ -111,6 +112,7 @@ void main() {
         password: '',
         workers: 2,
         cancelToken: token,
+        pipelined: pipelinedRun,
       );
       await eventually(() => proxy.forwarded >= 2);
       token.cancel();
@@ -472,7 +474,7 @@ void main() {
     });
   });
 
-  group('a cancel frees its sync worker', () {
+  group('a cancel frees its sync worker', tags: 'any-mode', () {
     const size = 2 * 1024 * 1024;
     final data = Uint8List.fromList(
       List.generate(size, (i) => (i * 31 + 7) >> 3 & 0xff),

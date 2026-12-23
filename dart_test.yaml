@@ -18,6 +18,13 @@
 # and only the integration suites with `dart test -P integration
 # test/integration`.
 #
+# With SMB2_TEST_PIPELINED=1 the pools of those suites are pipelined:
+#
+#     SMB2_TEST_PIPELINED=1 dart test -P pipelined test/integration
+#
+# This preset leaves out the tag any-mode, on the tests that choose the
+# mode themselves or use no pool, and so would do the same again.
+#
 # The hostile suite (test/hostile) needs the fake SMB2 server of
 # libsmb2-scripts (verify/hostile/hostile_server.py), found through
 # DART_SMB2_HOSTILE_DIR, so a plain `dart test` skips it too. Run it with:
@@ -27,12 +34,19 @@
 tags:
   integration:
     skip: 'needs the Samba container: run with -P integration'
+  any-mode:
   hostile:
     skip: 'needs the fake server: run with -P hostile (see dart_test.yaml)'
 
 presets:
   integration:
     concurrency: 1
+    tags:
+      integration:
+        skip: false
+  pipelined:
+    concurrency: 1
+    exclude_tags: any-mode
     tags:
       integration:
         skip: false

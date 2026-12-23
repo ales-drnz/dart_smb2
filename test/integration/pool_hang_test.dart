@@ -26,25 +26,22 @@ void main() {
   proxyPerTest((p) => proxy = p);
 
   group('a server that hangs', () {
-    test('times out an open and a listing, without a crash', () async {
+    test('times out an open, a listing and a read, without a crash', () async {
       // libsmb2 once freed the reply of an open twice when it timed out
       // (issue #3).
-      final pool = await connectPool(
-        workers: 1,
-        host: proxy.host,
-        timeout: const Duration(seconds: 1),
-      );
-      try {
-        for (final call in <Future<Object?> Function()>[
-          () => pool.openFile(seedFile),
-          () => pool.listDirectory(''),
-          () => pool.readFile(seedFile),
-        ]) {
+      Future<void> hang(Future<Object?> Function(Smb2Pool pool) call) async {
+        final proxy = await TcpProxy.start();
+        final pool = await connectPool(
+          workers: 1,
+          host: proxy.host,
+          timeout: const Duration(seconds: 1),
+        );
+        try {
           proxy
             ..mode = ProxyMode.blackhole
             ..freeze();
           await expectLater(
-            call(),
+            call(pool),
             throwsA(
               isA<Smb2Exception>().having(
                 (e) => e.isNetworkFailure,
@@ -55,11 +52,18 @@ void main() {
           );
           proxy.mode = ProxyMode.forward;
           expect((await pool.stat(seedFile)).size, seedSize);
+        } finally {
+          proxy.mode = ProxyMode.forward;
+          await pool.disconnect();
+          await proxy.close();
         }
-      } finally {
-        proxy.mode = ProxyMode.forward;
-        await pool.disconnect();
       }
+
+      await Future.wait([
+        hang((pool) => pool.openFile(seedFile)),
+        hang((pool) => pool.listDirectory('')),
+        hang((pool) => pool.readFile(seedFile)),
+      ]);
     });
 
     test('the reconnect closes the session of a line gone silent, with its '
