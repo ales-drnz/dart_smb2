@@ -1,5 +1,8 @@
 ## [0.7.3] - 23-12-2026
 
+**Contributions**
+- [@kingwill101](https://github.com/kingwill101) reported that `flutter test` failed on macOS, found the cause and proposed the fix ([#7](https://github.com/ales-drnz/dart_smb2/issues/7)).
+
 **Changed**
 - libsmb2 is now [libsmb2-r22](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r22).
 
