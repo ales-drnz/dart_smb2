@@ -17,7 +17,7 @@ dart test -P integration test/integration
 
 The bootstrap starts the container with `docker compose up --wait`, gives its `testuser` your uid so it can write to the share folder, and writes a 1 MiB seed file (`dart_smb2_seed.bin`). Running it again leaves a running container and a present seed alone. Each suite works in a scratch folder of its own on the share (`zz_<suite>_<random>`) and removes it at the end; the bootstrap removes the ones an interrupted run left behind, once they are ten minutes old.
 
-`pool_network_test.dart` puts a TCP proxy of its own (`TcpProxy` in `_fixture.dart`) between the pool and the container, to cut, freeze and refuse connections.
+`pool_checks_test.dart`, `pool_hang_test.dart`, `pool_cancel_test.dart` and `pool_reconnect_test.dart` put a TCP proxy of their own (`TcpProxy` in `_fixture.dart`) between the pool and the container, to cut, freeze and refuse connections.
 
 The library comes from the build hook as in any app: the pinned release, or the binaries `hooks.user_defines` points at.
 

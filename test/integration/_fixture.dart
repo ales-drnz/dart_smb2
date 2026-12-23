@@ -12,6 +12,11 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:dart_smb2/dart_smb2.dart';
+// ignore: implementation_imports, the fault injection is package-internal
+import 'package:dart_smb2/src/pool/test_hooks.dart';
+import 'package:test/test.dart';
+
+import '../_helpers/helpers.dart';
 
 export '../_helpers/helpers.dart';
 
@@ -325,6 +330,21 @@ final class TcpProxy {
     }
     await _server.close();
   }
+}
+
+/// Gives every test of the suite a [TcpProxy] of its own, through [use], and
+/// checks that no worker a test started outlives it. Call it in `main`.
+void proxyPerTest(void Function(TcpProxy proxy) use) {
+  late TcpProxy proxy;
+  var alive = 0;
+  setUp(() async {
+    use(proxy = await TcpProxy.start());
+    alive = Worker.debugAlive;
+  });
+  tearDown(() async {
+    await proxy.close();
+    await eventually(() => Worker.debugAlive == alive);
+  });
 }
 
 /// One proxied connection.
