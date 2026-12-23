@@ -24,6 +24,10 @@ import '_fixture.dart';
 /// The single worker of [pool].
 Worker worker(Smb2Pool pool) => poolWorkers(pool).single;
 
+/// What [call] fails with; null when it does not.
+Future<Object?> outcome(Future<Object?> call) =>
+    call.then((_) => null, onError: (Object e) => e);
+
 /// The address space of the process, in KiB: it grows with a buffer that is
 /// never freed even when nothing was written into it.
 int _virtualKib() => int.parse(
@@ -441,6 +445,52 @@ void main() {
       expect(await after, isTrue);
       await Future.wait(listings);
     });
+
+    // A whole-file write of several requests runs in one sync call, which
+    // looks for its own cancellation between two of them. This one was held
+    // behind a write to the same path.
+    for (final (what, cancelled) in [
+      ('of another call does not cut it short', false),
+      ('of its own stops it', true),
+    ]) {
+      test('a write that waited its turn: a cancellation $what', () async {
+        final path = scratch.path('held_write_$cancelled');
+        const length = 64 * 1024 * 1024;
+        final h = await pool.openFileWrite(path, truncate: true);
+        proxy.holdReplies();
+        final first = pool.writeToHandle(h, pattern(1000, 1));
+        final write = Smb2CancelToken();
+        final whole = outcome(
+          pool.writeFile(path, pattern(length, 7), cancelToken: write),
+        );
+        await eventually(() async => await inFlight() >= 1);
+        // The last call the worker takes before it runs the write.
+        final read = Smb2CancelToken();
+        final other = outcome(pool.readFile(path, cancelToken: read));
+        final sent = proxy.sentBytes;
+        proxy.releaseReplies();
+        await eventually(() => proxy.sentBytes > sent + 8 * 1024 * 1024);
+        (cancelled ? write : read).cancel();
+        await first;
+        if (cancelled) {
+          expect(
+            await whole,
+            isA<Smb2Exception>().having(
+              (e) => e.type,
+              'type',
+              Smb2ErrorType.cancelled,
+            ),
+          );
+          await other;
+          expect(proxy.sentBytes - sent, lessThan(length));
+        } else {
+          expect(await whole, isNull);
+          expect(await other, isA<Smb2Exception>());
+          expect((await pool.stat(path)).size, length);
+        }
+        await pool.closeHandle(h);
+      });
+    }
 
     test('a dropped line frees the reads that waited for the window', () async {
       final (h, _) = await pool.openFileWithSize(bigFile);

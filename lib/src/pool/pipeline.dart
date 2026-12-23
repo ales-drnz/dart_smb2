@@ -768,6 +768,8 @@ final class _Async {
   void _serveNow(Call c) {
     try {
       if (_down case final e?) throw e;
+      // The cancellation that stops a write halfway is that of this call.
+      server._serving = c.id;
       server._reply(c, server._run(c.request, c.buffer));
     } on Smb2Exception catch (e) {
       server._fail(c, e);
