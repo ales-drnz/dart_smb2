@@ -2,19 +2,17 @@
 // All rights reserved.
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
-/// The async side of a pipelined worker: reads split into sub-reads kept
-/// in flight within a window; listings, opens, closes, small whole-file
-/// reads, stats, statvfs and echoes sent at once; and the event loop that
-/// completes them between the worker's messages.
+/// The async side of a pipelined worker: reads and writes split into parts
+/// kept in flight within a window; listings, opens for reading, closes,
+/// small whole files, batches, stats, statvfs and echoes sent at once; and
+/// the event loop that completes them between the worker's messages.
 part of 'worker_main.dart';
 
-/// Serves a pipelined worker's reads ([ReadHandle], [ReadHandleInto]),
-/// listings ([ListDirectory], [ListDirectoryIds]), opens ([Open],
-/// [OpenWithSize], [OpenWrite], [OpenRead]), small whole-file reads
-/// ([ReadFile], [ReadRange]), closes ([CloseHandle]), [Stat]s, [StatVfs]s
-/// and [Echo]es with libsmb2's async calls, so a stat does not wait for a
-/// whole chunk of a stream, nor for a listing or an open; every other
-/// request stays sync, and its wait serves the async ones too. The worker
+/// Serves a pipelined worker's reads and writes through a handle, and the
+/// other requests that [serve] names, with libsmb2's async calls, so a stat
+/// does not wait for a whole chunk of a stream, nor for a listing or an
+/// open; every other request stays sync, and its wait serves the async ones
+/// too. The worker
 /// answers a call only once libsmb2 can no longer touch its buffers: after
 /// the callback of its last request, or once the connection is closed
 /// under them ([_break]).

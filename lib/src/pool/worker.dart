@@ -31,8 +31,9 @@ DateTime _now() => DateTime.now().add(debugClockAhead);
 /// One worker isolate: its connection, the requests it is serving, and
 /// the replies nobody waits for any more.
 ///
-/// Requests run one at a time, in the order sent. Every reply comes back
-/// on one port and is matched to its request by id.
+/// Requests run one at a time, in the order sent; a pipelined worker keeps
+/// many in flight, and may answer them in another order (pipeline.dart).
+/// Every reply comes back on one port and is matched to its request by id.
 ///
 /// The native buffer of a write, or of a read into a buffer, belongs to this
 /// side: the request holds it until the reply arrives, the request is never

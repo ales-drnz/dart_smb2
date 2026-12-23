@@ -55,8 +55,7 @@ final class WatchInit {
 
 /// How often an idle watch sends an echo, to notice a connection that died
 /// without closing.
-@visibleForTesting
-Duration debugWatchEchoInterval = const Duration(seconds: 30);
+const Duration _echoInterval = Duration(seconds: 30);
 
 /// The longest a watch's request may take: a stop waits for the one in
 /// flight, since the isolate is never killed.
@@ -144,13 +143,13 @@ Future<void> watchMain(WatchInit init) async {
         }
         // Waits for the changes, the stop, or the next echo: no turn of
         // the loop while nothing happens.
-        final untilEcho = debugWatchEchoInterval - sinceEcho.elapsed;
+        final untilEcho = _echoInterval - sinceEcho.elapsed;
         final events = watcher!.nextOrWake(
           timeout: untilEcho > Duration.zero ? untilEcho : Duration.zero,
           wakeFd: init.wakeFd,
         );
         if (events.isNotEmpty) init.replies.send(events);
-        if (sinceEcho.elapsed >= debugWatchEchoInterval) {
+        if (sinceEcho.elapsed >= _echoInterval) {
           client!.echo();
           sinceEcho.reset();
         }

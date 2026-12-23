@@ -188,7 +188,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
       (e) => _removeEntry(e, cancelToken),
       cancelToken: cancelToken,
     );
-    // Deepest first, as many at once as there are workers per level.
+    // Deepest first, a level once the one below it is gone.
     final byDepth = <int, List<String>>{};
     for (final d in dirs) {
       byDepth.putIfAbsent('/'.allMatches(d).length, () => []).add(d);

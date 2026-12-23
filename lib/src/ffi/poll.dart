@@ -2,9 +2,10 @@
 // All rights reserved.
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
-/// `poll()` on one socket, for the event loop that serves change
-/// notifications (libsmb2's sync API has its own loop, which only waits for
-/// the reply of the call in progress).
+/// `poll()` on a socket, alone or with a wake-up channel, for the event
+/// loops that serve change notifications and pipelined workers (libsmb2's
+/// sync API has its own loop, which only waits for the reply of the call in
+/// progress).
 ///
 /// POSIX `poll` from the process (Linux, Android, macOS, iOS) and `WSAPoll`
 /// from ws2_32 on Windows. The event bits are passed through untouched:

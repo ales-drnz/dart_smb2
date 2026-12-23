@@ -647,14 +647,9 @@ abstract class _PoolCore {
   }
 
   /// Fails when [handle] was closed, or could not be opened again, while
-  /// the call waited for its reopen: its id would name another file. A
-  /// call [startedBeforeClose] goes on although the handle is closed now:
-  /// the close waits for it.
-  void _ensureCurrent(
-    Smb2PoolHandle handle, {
-    bool startedBeforeClose = false,
-  }) {
-    if (!startedBeforeClose) _ensureHandleOpen(handle);
+  /// the call waited for its reopen: its id would name another file.
+  void _ensureCurrent(Smb2PoolHandle handle) {
+    _ensureHandleOpen(handle);
     if (handle.isStale) {
       throw Smb2Exception(
         'The handle could not be opened again after a reconnect',

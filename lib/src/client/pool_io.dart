@@ -2,8 +2,10 @@
 // All rights reserved.
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
-/// The calls the pool's workers make on a client beyond its own API: reads
-/// into a buffer the main isolate lends, and server-side copies.
+/// The calls the pool's workers make on a client beyond its own API: the
+/// session of a lost connection, reads into a buffer the main isolate
+/// lends, server-side copies, small files in one request, and the echoes
+/// and closes with a time limit of their own.
 part of '../smb2_client.dart';
 
 /// Has the connects of [client] close [session] on the server, the session

@@ -128,7 +128,7 @@ final class Smb2Pool extends _PoolCore
   /// kind until it is back. It must be less than [workers]; with 0 every
   /// worker serves every call.
   ///
-  /// With [pipelined] (experimental) each worker keeps several requests in
+  /// With [pipelined] each worker keeps several requests in
   /// flight on its connection, so that none waits for a whole chunk of a
   /// transfer or for each other:
   ///
@@ -345,8 +345,8 @@ final class Smb2Pool extends _PoolCore
   /// Opens [path], runs [body] with the open [Smb2File], and closes it on
   /// every exit path.
   ///
-  /// Pass [knownSize] when a listing or `stat` already gave the size: the
-  /// open then skips the size request.
+  /// The size of the file comes with the open. With [knownSize],
+  /// [Smb2File.size] is that one instead; it saves no request.
   ///
   /// ```dart
   /// final header = await pool.withFile('Music/song.flac', (file) {

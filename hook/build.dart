@@ -123,7 +123,7 @@ Future<void> main(List<String> args) async {
         _checkAndroidApi(input.config.code);
       }
       final asset = local == null
-          ? await _fetch(target.asset, input.outputDirectoryShared)
+          ? await fetchAsset(target.asset, input.outputDirectoryShared)
           : await _localAsset(local, target.asset);
       if (local != null) output.dependencies.add(asset.uri);
       if (target.appleSlice == null) {
@@ -137,13 +137,7 @@ Future<void> main(List<String> args) async {
         if (local != null && unpacked.existsSync()) {
           await unpacked.delete(recursive: true);
         }
-        await _extractAppleSlice(
-          asset,
-          unpacked,
-          target,
-          target.architecture,
-          out,
-        );
+        await _extractAppleSlice(asset, unpacked, target, out);
       }
     }
 
@@ -350,11 +344,8 @@ Future<File> _localAsset(Uri dir, String asset) async {
 }
 
 /// The release [asset], downloaded once into [cacheDir] and reused by every
-/// build that asks for the same checksum.
-Future<File> _fetch(String asset, Uri cacheDir) => fetchAsset(asset, cacheDir);
-
-/// What [_fetch] does. The tests name a server of their own in [baseUrl],
-/// its files in [checksums], and a shorter [retryDelay].
+/// build that asks for the same checksum. The tests name a server of their
+/// own in [baseUrl], its files in [checksums], and a shorter [retryDelay].
 @visibleForTesting
 Future<File> fetchAsset(
   String asset,
@@ -389,14 +380,13 @@ Future<File> fetchAsset(
 }
 
 /// Copies the libsmb2 binary of the xcframework slice, unpacked from [zip]
-/// into [dir], into [out], thinned to [arch] when the slice is universal:
+/// into [dir], into [out], thinned to [target]'s architecture when it is universal:
 /// Flutter runs the hook once per architecture and merges the results
 /// itself.
 Future<void> _extractAppleSlice(
   File zip,
   Directory dir,
   _Target target,
-  Architecture arch,
   File out,
 ) async {
   final framework =
@@ -420,10 +410,12 @@ Future<void> _extractAppleSlice(
   }
   // A macOS framework keeps its binary under Versions/; follow the link.
   final binary = await File('$framework/libsmb2').resolveSymbolicLinks();
-  final lipoArch = switch (arch) {
+  final lipoArch = switch (target.architecture) {
     Architecture.arm64 => 'arm64',
     Architecture.x64 => 'x86_64',
-    _ => throw UnsupportedError('dart_smb2: no Apple slice for $arch'),
+    _ => throw UnsupportedError(
+      'dart_smb2: no Apple slice for ${target.architecture}',
+    ),
   };
   final archs = (await _run('lipo', ['-archs', binary])).trim().split(' ');
   if (archs.length == 1) {
