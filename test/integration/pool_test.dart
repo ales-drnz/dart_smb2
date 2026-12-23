@@ -91,6 +91,107 @@ void main() {
       );
     });
 
+    test('without a user every worker reaches a share for guests, which is '
+        'read only', () async {
+      final p = await Smb2Pool.connect(
+        host: server.host,
+        share: guestShare,
+        workers: 2,
+        pipelined: pipelinedRun,
+      );
+      try {
+        expect(p.workerCount, 2);
+        expect(await p.readFile(seedFile), hasLength(seedSize));
+        final path = scratch.path('as_guest');
+        for (final write in [
+          () => p.writeFile(path, pattern(10)),
+          () => p.mkdir(path),
+          () => p.deleteFile(seedFile),
+        ]) {
+          await expectLater(write(), throwsType(Smb2ErrorType.accessDenied));
+        }
+        expect(await pool.exists(path), isFalse);
+      } finally {
+        await p.disconnect();
+      }
+    });
+
+    test('a user with no password connects as a guest', () async {
+      final p = await Smb2Pool.connect(
+        host: server.host,
+        share: guestShare,
+        user: server.user,
+        workers: 1,
+      );
+      try {
+        expect(await p.exists(seedFile), isTrue);
+      } finally {
+        await p.disconnect();
+      }
+      // This share takes no guests.
+      await expectLater(
+        Smb2Pool.connect(
+          host: server.host,
+          share: server.share,
+          user: server.user,
+          workers: 1,
+        ),
+        throwsType(Smb2ErrorType.accessDenied),
+      );
+    });
+
+    // As Samba sees the sessions; the user is not that of the other tests.
+    for (final (version, signing, line) in const [
+      (Smb2Version.v210, true, r'SMB2_10\s.*HMAC-SHA256'),
+      (Smb2Version.v302, true, r'SMB3_02\s.*AES-128-CMAC'),
+      (Smb2Version.v311, true, r'SMB3_11\s.*[^(]AES-128-GMAC'),
+      (Smb2Version.v302, false, r'SMB3_02\s+-\s+-'),
+    ]) {
+      test('${version.name} is the dialect of every worker (signing: '
+          '$signing)', () async {
+        final p = await Smb2Pool.connect(
+          host: server.host,
+          share: server.share,
+          user: emptyPasswordUser,
+          password: '',
+          workers: 2,
+          version: version,
+          signing: signing,
+        );
+        try {
+          final sessions = await sessionsOf(emptyPasswordUser);
+          expect(sessions, hasLength(2));
+          expect(sessions, everyElement(contains(RegExp(line))));
+        } finally {
+          await p.disconnect();
+        }
+        await eventually(
+          () async => (await sessionsOf(emptyPasswordUser)).isEmpty,
+        );
+      });
+    }
+
+    test('the domain reaches the server', () async {
+      final proxy = await TcpProxy.start();
+      addTearDown(proxy.close);
+      final sent = BytesBuilder();
+      proxy.onRequest = sent.add;
+      final p = await Smb2Pool.connect(
+        host: proxy.host,
+        share: server.share,
+        user: server.user,
+        password: server.password,
+        domain: 'STUDIODOM',
+        workers: 1,
+      );
+      await p.disconnect();
+      // UTF-16 in the clear, in the message that authenticates.
+      expect(
+        String.fromCharCodes(sent.takeBytes()),
+        contains('STUDIODOM'.split('').map((c) => '$c\x00').join()),
+      );
+    });
+
     test('listSharesOn lists the share', () async {
       final shares = await Smb2Pool.listSharesOn(
         host: server.host,
@@ -347,6 +448,40 @@ void main() {
         if (want.isNotEmpty) expect(total, want.length);
       });
     }
+
+    test('past 4 GiB a file is written, read and streamed', () async {
+      const at = (4 << 30) - 100;
+      final path = scratch.path('past_4gib');
+      final data = pattern(300, 5);
+      // Sparse: only these bytes take room.
+      await pool.writeFileRange(path, data, offset: at);
+      expect(await pool.fileSize(path), at + data.length);
+      expect(await pool.readFileRange(path, offset: at, length: 300), data);
+      expect(
+        await pool.streamFile(path, start: at + 90).expand((c) => c).toList(),
+        data.sublist(90),
+      );
+      final (h, size) = await pool.openFileWithSize(path);
+      expect(size, at + data.length);
+      expect(
+        await pool.readFromHandle(h, offset: at + 100, length: 500),
+        data.sublist(100),
+      );
+      await pool.closeHandle(h);
+      await pool.deleteFile(path);
+    });
+
+    test('a directory of thousands of entries lists whole', () async {
+      const count = 5000;
+      final dir = scratch.path('many');
+      Directory(hostPath(dir)).createSync();
+      for (var i = 0; i < count; i++) {
+        File(hostPath('$dir/entry number $i')).createSync();
+      }
+      final names = {for (var i = 0; i < count; i++) 'entry number $i'};
+      expect({for (final e in await pool.listDirectory(dir)) e.name}, names);
+      expect(await pool.listDirectory(dir), hasLength(count));
+    });
 
     test('streamFile refuses a range that is not one', () async {
       await expectLater(
@@ -620,6 +755,39 @@ void main() {
       await pool.rmdir(dir, recursive: true);
     });
 
+    test('a recursive watch reports what changes below', () async {
+      final dir = scratch.path('pw_deep');
+      await pool.mkdir(dir);
+      await pool.mkdir('$dir/a');
+      await pool.mkdir('$dir/a/b');
+      final deep = StreamIterator(pool.watch(dir, recursive: true));
+      final flat = <Smb2ChangeEvent>[];
+      final flatWatch = pool.watch(dir).listen(flat.add);
+      final writer = Timer.periodic(
+        const Duration(milliseconds: 100),
+        (_) => pool.writeFile('$dir/ping', pattern(1)).ignore(),
+      );
+      try {
+        await collect(deep, (got) => got.isNotEmpty);
+        await eventually(() => flat.isNotEmpty);
+      } finally {
+        writer.cancel();
+      }
+      final below = Smb2ChangeEvent(Smb2ChangeAction.added, '$dir/a/b/file');
+      await pool.writeFile('$dir/a/b/file', pattern(2));
+      expect(
+        await collect(deep, (got) => got.contains(below)),
+        contains(below),
+      );
+      // The other watch hears of a file beside it, not of that one.
+      await pool.writeFile('$dir/last', pattern(1));
+      await eventually(() => flat.any((e) => e.path == '$dir/last'));
+      expect(flat, isNot(contains(below)));
+      await deep.cancel();
+      await flatWatch.cancel();
+      await pool.rmdir(dir, recursive: true);
+    });
+
     test('an idle watch stops at once, without waiting for a poll', () async {
       final dir = scratch.path('pw_idle');
       await pool.mkdir(dir);
@@ -678,10 +846,10 @@ void main() {
       final sub = p.watch(scratch.dir).listen((_) {});
       await sub.cancel();
       await p.disconnect();
-      expect(await sessionsOf(emptyPasswordUser), 0);
+      expect(await sessionsOf(emptyPasswordUser), isEmpty);
       // Still none once a leaked isolate would have connected.
       await Future<void>.delayed(const Duration(seconds: 3));
-      expect(await sessionsOf(emptyPasswordUser), 0);
+      expect(await sessionsOf(emptyPasswordUser), isEmpty);
     });
   });
 

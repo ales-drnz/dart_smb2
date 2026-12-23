@@ -1272,7 +1272,7 @@ void main() {
         ..releaseReplies();
       // A killed isolate would leave its session open from here on.
       await Future<void>.delayed(const Duration(seconds: 2));
-      expect(await sessionsOf(emptyPasswordUser), 0);
+      expect(await sessionsOf(emptyPasswordUser), isEmpty);
     });
 
     test('a cancelled connect still logs its workers off', () async {
@@ -1296,7 +1296,7 @@ void main() {
         ..releaseReplies();
       // A killed isolate would leave its session open from here on.
       await Future<void>.delayed(const Duration(seconds: 3));
-      expect(await sessionsOf(emptyPasswordUser), 0);
+      expect(await sessionsOf(emptyPasswordUser), isEmpty);
     });
 
     test('ends a call waiting for a reconnect at once', () async {

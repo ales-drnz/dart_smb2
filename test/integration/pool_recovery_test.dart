@@ -57,6 +57,76 @@ void main() {
     }
   });
 
+  test('a server that restarts under a pool is found again', () async {
+    final pool = await connectPool();
+    addTearDown(pool.disconnect);
+    final path = scratch.path('across_a_restart');
+    await pool.writeFile(path, pattern(5000, 2));
+    final h = await pool.openFile(path);
+    expect(
+      await pool.readFromHandle(h, length: 10),
+      pattern(5000, 2).sublist(0, 10),
+    );
+    await _restartServer();
+    // Samba needs a moment to serve its shares again: it may refuse the
+    // share before that.
+    await eventually(() async {
+      try {
+        return (await pool.stat(path)).size == 5000;
+      } on Smb2Exception {
+        return false;
+      }
+    }, limit: const Duration(seconds: 30));
+    // The file open across it is opened again.
+    expect(
+      await pool.readFromHandle(h, offset: 10, length: 10),
+      pattern(5000, 2).sublist(10, 20),
+    );
+    await pool.closeHandle(h);
+    expect(
+      await Future.wait([for (var i = 0; i < 8; i++) pool.readFile(path)]),
+      everyElement(pattern(5000, 2)),
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('a client whose line dropped connects again', () async {
+    final client = connectClient();
+    addTearDown(client.disconnect);
+    final path = scratch.path('same_client');
+    client.writeFile(path, pattern(100));
+    final h = client.openFile(path);
+    await _restartServer();
+    expect(
+      () => client.readFromHandle(h, length: 10),
+      throwsA(
+        isA<Smb2Exception>().having(
+          (e) => e.isNetworkFailure,
+          'isNetworkFailure',
+          isTrue,
+        ),
+      ),
+    );
+    await eventually(() {
+      try {
+        client.connect(
+          host: server.host,
+          share: server.share,
+          user: server.user,
+          password: server.password,
+        );
+        return true;
+      } on Smb2Exception {
+        return false;
+      }
+    }, limit: const Duration(seconds: 30));
+    expect(client.readFile(path), pattern(100));
+    // The handle went with the old connection.
+    expect(
+      () => client.readFromHandle(h, length: 10),
+      throwsType(Smb2ErrorType.state),
+    );
+  });
+
   test('an echo answered late leaves an encrypted connection up', () async {
     final proxy = await TcpProxy.start();
     addTearDown(proxy.close);
@@ -216,6 +286,12 @@ void main() {
       }
     });
   }
+}
+
+/// Restarts the Samba container: every connection to it drops.
+Future<void> _restartServer() async {
+  final done = await Process.run('docker', ['restart', containerName]);
+  expect(done.exitCode, 0, reason: '${done.stderr}');
 }
 
 /// Connects an encrypted [Smb2Client] to [host], says so on [connected],

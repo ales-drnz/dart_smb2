@@ -282,6 +282,23 @@ void main() {
       },
     );
 
+    test(
+      'readFileChunked left halfway keeps its file until disconnect',
+      () async {
+        final path = scratch.path('left_halfway.bin');
+        client.writeFile(path, pattern(10000));
+        final c = connectClient();
+        for (final chunk in c.readFileChunked(path, chunkSize: 1000)) {
+          expect(chunk, pattern(10000).sublist(0, 1000));
+          break;
+        }
+        expect(await openCountOn(path), 1);
+        expect(c.readFile(path), pattern(10000));
+        c.disconnect();
+        await eventually(() async => await openCountOn(path) == 0);
+      },
+    );
+
     test('a range past the end returns the bytes there are', () {
       expect(
         client

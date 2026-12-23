@@ -143,8 +143,9 @@ Future<int> openCountOn(String sharePath) async {
   ).allMatches(status.stdout as String).length;
 }
 
-/// The sessions [user] has open on the container, from `smbstatus`.
-Future<int> sessionsOf(String user) async {
+/// The sessions [user] has open on the container, from `smbstatus`: a line
+/// each, with the dialect, the encryption and the signing.
+Future<List<String>> sessionsOf(String user) async {
   final status = await Process.run('docker', [
     'exec',
     containerName,
@@ -152,9 +153,9 @@ Future<int> sessionsOf(String user) async {
     '-b',
   ]);
   return RegExp(
-    '^\\s*\\d+\\s+$user\\s',
+    '^\\s*\\d+\\s+$user\\s.*',
     multiLine: true,
-  ).allMatches(status.stdout as String).length;
+  ).allMatches(status.stdout as String).map((m) => m[0]!).toList();
 }
 
 /// A directory of its own on the share for one suite, so suites never see
@@ -234,6 +235,9 @@ final class TcpProxy {
   /// How late the requests of the next connections reach the server.
   Duration requestDelay = Duration.zero;
 
+  /// Sees what the clients of the next connections send, as it is passed on.
+  void Function(List<int> data)? onRequest;
+
   TcpProxy._(this._server);
 
   /// A proxy on a free port of the loopback.
@@ -268,7 +272,7 @@ final class TcpProxy {
           client.destroy();
           return;
         }
-        final link = _Link(client, upstream, requestDelay);
+        final link = _Link(client, upstream, requestDelay, onRequest);
         if (holdNewReplies) link._down.pause();
         _links.add(link);
     }
@@ -333,13 +337,19 @@ final class _Link {
   /// Bytes passed from the client to the server.
   int sent = 0;
 
-  _Link(this.client, this.upstream, Duration delay) {
+  _Link(
+    this.client,
+    this.upstream,
+    Duration delay,
+    void Function(List<int> data)? onRequest,
+  ) {
     // A cut connection fails its pending writes: nobody waits for them.
     client.done.ignore();
     upstream.done.ignore();
     _up = client.listen(
       (data) {
         sent += data.length;
+        onRequest?.call(data);
         if (delay == Duration.zero) {
           _send(upstream, data);
         } else {
