@@ -2,6 +2,7 @@
 
 **Changed**
 - A password without a user, and `signing: true` without a password, now fail with `accessDenied` before anything is sent.
+- Connecting without a password now also works on a server that requires signing, if it accepts guests; that session is not signed.
 - libsmb2 is now [libsmb2-r23](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r23).
 
 **Fixed**
