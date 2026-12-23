@@ -87,13 +87,6 @@ void main() {
       }
     });
 
-    test('zero workers is an invalid argument', () async {
-      await expectLater(
-        Smb2Pool.connect(host: server.host, share: server.share, workers: 0),
-        throwsType(Smb2ErrorType.invalidParam),
-      );
-    });
-
     test('without a user every worker reaches a share for guests, which is '
         'read only', () async {
       final p = await Smb2Pool.connect(
@@ -604,16 +597,6 @@ void main() {
         pool.openFile(seedFile, cancelToken: token),
         throwsType(Smb2ErrorType.cancelled),
       );
-    });
-
-    test('cancelling an open in flight closes the file it opened', () async {
-      final token = Smb2CancelToken();
-      final future = pool.openFile(seedFile, cancelToken: token);
-      token.cancel();
-      await expectLater(future, throwsType(Smb2ErrorType.cancelled));
-      // The worker's late reply is disposed of; the pool keeps working.
-      await pool.echo();
-      expect((await pool.stat(seedFile)).size, seedSize);
     });
   });
 

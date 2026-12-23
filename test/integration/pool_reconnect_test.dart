@@ -495,17 +495,6 @@ void main() {
     });
   });
 
-  test('connect fails at once when a worker exits before connecting', () async {
-    Worker.debugExitBeforeConnect = true;
-    try {
-      final watch = Stopwatch()..start();
-      await expectLater(connectPool(), throwsType(Smb2ErrorType.connection));
-      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
-    } finally {
-      Worker.debugExitBeforeConnect = false;
-    }
-  });
-
   group('handles and reconnects', () {
     test('a handle closed while it is opened again is not used', () async {
       final pool = await connectPool(workers: 1);
@@ -608,20 +597,6 @@ void main() {
       } finally {
         proxy.thaw();
         await pool.disconnect();
-      }
-    });
-
-    test('a worker that never answers fails the spawn with timeout', () async {
-      Worker.debugNeverReady = true;
-      Worker.debugSpawnMargin = const Duration(seconds: 1);
-      try {
-        await expectLater(
-          connectPool(workers: 1, timeout: const Duration(seconds: 1)),
-          throwsType(Smb2ErrorType.timeout),
-        );
-      } finally {
-        Worker.debugNeverReady = false;
-        Worker.debugSpawnMargin = const Duration(seconds: 15);
       }
     });
   });

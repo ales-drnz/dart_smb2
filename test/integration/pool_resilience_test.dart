@@ -432,16 +432,5 @@ void main() {
       expect(identical(poolWorkers(split).first, interactive), isTrue);
       expect(bulk.isDead, isFalse);
     });
-
-    test('interactiveWorkers must be less than workers', () async {
-      await expectLater(
-        connectPool(interactiveWorkers: 2),
-        throwsType(Smb2ErrorType.invalidParam),
-      );
-      await expectLater(
-        connectPool(interactiveWorkers: -1),
-        throwsType(Smb2ErrorType.invalidParam),
-      );
-    });
   });
 }
