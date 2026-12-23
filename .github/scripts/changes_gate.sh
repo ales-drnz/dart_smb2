@@ -4,7 +4,7 @@
 # Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 #
 # The changes gate of ci.yml: decides whether the heavy jobs (Integration,
-# Hostile server, Coverage with integration, Device, Build and the builds
+# Hostile server, Coverage with integration, Device, the canary and the builds
 # of the forks) have anything to check, and
 # writes code=true or code=false to $GITHUB_OUTPUT. They are skipped for a
 # change to the docs alone (any Markdown file, imgs, doc, tool/diagrams,
