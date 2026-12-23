@@ -608,6 +608,33 @@ jobs:
         env:
           COMMAND: ${{ matrix.command }}
         run: '"$GITHUB_WORKSPACE/.github/scripts/retry_downloads.sh" bash -eo pipefail -c "$COMMAND"'
+      # flutter test writes the library's absolute path into its header, so
+      # the app sits in a folder with a long path: the library must have
+      # room for it.
+      - name: flutter test in a folder with a long path (macOS)
+        if: matrix.name == 'macOS'
+        run: |
+          part=a_folder_with_a_long_name_as_some_projects_have
+          deep="$RUNNER_TEMP/$part/$part/$part/$part"
+          mkdir -p "$deep"
+          cp -R "$RUNNER_TEMP/app" "$deep/app"
+          cd "$deep/app"
+          rm -rf build .dart_tool
+          mkdir test
+          cat > test/load_test.dart <<'DART'
+          import 'package:dart_smb2/dart_smb2.dart';
+          import 'package:flutter_test/flutter_test.dart';
+
+          // Nothing listens on port 1: an Smb2Exception comes from libsmb2,
+          // so the library has loaded.
+          void main() => test('libsmb2 loads', () {
+            expect(
+              () => Smb2Client.listShares(host: '127.0.0.1:1'),
+              throwsA(isA<Smb2Exception>()),
+            );
+          });
+          DART
+          "$GITHUB_WORKSPACE/.github/scripts/retry_downloads.sh" flutter test
 
   # The forks of Flutter that run the hook with a target of their own: an
   # app built with each must carry libsmb2 of the right platform and arch.
