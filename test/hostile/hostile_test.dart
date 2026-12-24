@@ -124,6 +124,17 @@ final shortReadCases = <Case>[
   ('read_short_first', 'pstream', ok(300000)),
 ];
 
+/// A delete is an open, a SET_INFO that marks the file and a close. Only when
+/// the open is denied is it sent again another way, for the symbolic links of
+/// ksmbd; the fake server says yes to that one, and deletes nothing.
+final deleteCases = <Case>[
+  for (final op in ['delete', 'pdelete']) ...[
+    ('compound_unlink_create_denied', op, ok('ok')),
+    ('compound_unlink_setinfo_fails', op, fails('accessDenied')),
+    ('compound_unlink_close_fails', op, fails('accessDenied')),
+  ],
+];
+
 /// A server of SMB 2.0.2 keeps MaxReadSize and MaxTransactSize at 64 KiB.
 /// The first read goes with the open all the same, as large as one request
 /// carries, and so does the next part's: the bytes, and the compounds.
@@ -135,10 +146,6 @@ final smallMaxCases = <Case>[
   ('neg_max_sizes_65536', 'prange', ok(200000)),
   ('neg_max_sizes_65536', 'pstream', ok(300000)),
 ];
-
-/// The cases with no single reply to announce: the server misbehaves for as
-/// long as the client asks, or not at all.
-const unannounced = {'none', 'ss_more_processing_forever'};
 
 String get _hostileDir {
   final d = Platform.environment['DART_SMB2_HOSTILE_DIR'];
@@ -228,6 +235,7 @@ void main() {
     ('a client', syncCases),
     ('a pipelined worker', pipelinedCases),
     ('a short first read is not the end of the file', shortReadCases),
+    ('a delete the server denies', deleteCases),
     ('MaxReadSize and MaxTransactSize of 64 KiB', smallMaxCases),
   ]) {
     group(what, () {
@@ -241,7 +249,7 @@ void main() {
           }, outcome);
           expect(
             fired,
-            unannounced.contains(name) ? isFalse : isTrue,
+            isTrue,
             reason: 'the server never got to send what the case is about',
           );
         });

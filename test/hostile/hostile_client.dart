@@ -12,7 +12,7 @@
 /// message, ntStatus, errno}}`, then `done`.
 ///
 /// The ops starting with `p` (`pread`, `pwrite`, `pstat`, `pecho`, `plist`, `popen`,
-/// `preadfile`, `prange`, `pstream`, `pcompounds`) go through a pool of one
+/// `preadfile`, `prange`, `pstream`, `pcompounds`, `pdelete`) go through a pool of one
 /// pipelined worker, which reads and writes handles, lists, opens, closes, reads small
 /// files and stats with libsmb2's async calls.
 library;
@@ -102,6 +102,9 @@ Future<void> main(List<String> args) async {
           result = client.readFile('dir/file.bin').length;
         case 'readrange':
           result = client.readFileRange('dir/file.bin', length: 200000).length;
+        case 'delete':
+          client.deleteFile('dir/here.bin');
+          result = 'ok';
         case 'watch':
           final w = client.watch('dir');
           try {
@@ -141,6 +144,9 @@ Future<Object?> _pipelined(String host, String op, Duration timeout) async {
   );
   try {
     switch (op) {
+      case 'pdelete':
+        await pool.deleteFile('dir/here.bin');
+        return 'ok';
       case 'pecho':
         await pool.echo();
         return 'ok';

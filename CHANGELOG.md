@@ -1,3 +1,11 @@
+## [0.7.5] - 24-12-2026
+
+**Changed**
+- libsmb2 is now [libsmb2-r24](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r24).
+
+**Fixed**
+- `deleteFile` and `rmdir(recursive: true)` no longer report a file as deleted when the server refused to delete it.
+
 ## [0.7.4] - 23-12-2026
 
 **Changed**
