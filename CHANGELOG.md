@@ -7,6 +7,10 @@
 **Fixed**
 - On a slow connection, a listing, a read or a write no longer times out while its data is still moving.
 - An upload that fails twice no longer leaves its temporary file on the share.
+- A server whose name has several addresses is reached when the first one does not answer.
+- A file or directory that the server opens after the request has timed out no longer stays open there.
+- Writing a file of exactly the largest size the server takes in one request no longer drops the connection on Windows Server.
+- `copyTree` copies small files on the server with ksmbd too, instead of one after the other.
 
 ## [0.7.5] - 24-12-2026
 
