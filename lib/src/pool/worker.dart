@@ -167,6 +167,25 @@ final class Worker {
   /// what completes once the worker is done with it, or gone.
   void Function(Mutation request, Future<void> ended)? onAbandoned;
 
+  /// Called when a listing of the directory at `path` is back and the server
+  /// has not closed it yet, before the caller has the listing, with what
+  /// completes once it has, or once the worker is gone.
+  void Function(String path, Future<void> closed)? onListed;
+
+  /// The directories listed that the server is still closing, by the id of
+  /// the listing.
+  final Map<int, Completer<void>> _closingDirs = {};
+
+  void _holdListed(int id, Request<Object?>? request) {
+    final path = switch (request) {
+      ListDirectory(:final path) || ListDirectoryIds(:final path) => path,
+      _ => null,
+    };
+    if (path == null) return;
+    final closed = _closingDirs[id] = Completer<void>();
+    onListed?.call(path, closed.future);
+  }
+
   /// Whether the isolate has exited, or [close] was called.
   bool get isDead => _dead;
 
@@ -507,8 +526,13 @@ final class Worker {
 
   void _receive(Object? message) {
     switch (message) {
-      case Reply(:final id, :final value):
+      case DirClosed(:final id):
+        _closingDirs.remove(id)?.complete();
+      case Reply(:final id, :final value, :final closing):
         _active = _now();
+        if (closing && !_dead) {
+          _holdListed(id, _pending[id]?.request ?? _abandoned[id]?.request);
+        }
         final pending = _pending.remove(id);
         if (pending == null) {
           final abandoned = _abandoned.remove(id);
@@ -638,6 +662,10 @@ final class Worker {
       a.ended.complete();
     }
     _abandoned.clear();
+    for (final c in _closingDirs.values) {
+      c.complete();
+    }
+    _closingDirs.clear();
     if (_exited) {
       _releaseOrphans();
     } else {

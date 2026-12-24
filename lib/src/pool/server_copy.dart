@@ -155,10 +155,11 @@ mixin _PoolServerCopy on _PoolCore, _PoolCalls {
       await _orCancel(_reconnect(b.slot, worker), cancelToken, path);
       cancelToken?.throwIfCancelled(path: path);
       await current();
-      return b.slot.worker.call(
-        request(a.id, b.id),
-        cancelToken: cancelToken,
-        path: path,
+      final fresh = b.slot.worker;
+      return _again(
+        b.slot,
+        fresh,
+        fresh.call(request(a.id, b.id), cancelToken: cancelToken, path: path),
       );
     }
   }

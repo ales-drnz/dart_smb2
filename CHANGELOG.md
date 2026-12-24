@@ -1,3 +1,13 @@
+## [0.7.6] - 24-12-2026
+
+**Changed**
+- Large directories list faster, and are no longer downloaded twice.
+- libsmb2 is now [libsmb2-r25](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r25).
+
+**Fixed**
+- On a slow connection, a listing, a read or a write no longer times out while its data is still moving.
+- An upload that fails twice no longer leaves its temporary file on the share.
+
 ## [0.7.5] - 24-12-2026
 
 **Changed**

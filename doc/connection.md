@@ -126,7 +126,7 @@ These are the settings worth knowing, with the reason to change each one:
 | :--- | :--- | :--- |
 | `workers` | 5 | The server allows few connections, or you only do one thing at a time |
 | `interactiveWorkers` | 1 | You set `workers` yourself and still want quick listings during transfers |
-| `timeout` | 30 s | Your requests should fail sooner, or your server is slow to answer |
+| `timeout` | 30 s | Your requests should fail sooner, or your server is slow to answer. A slow link needs no more: an answer that is still arriving is waited for |
 | `connectTimeout` | same as `timeout` | You want to know quickly that a server is off |
 
 If the server allows fewer connections than `workers`, `connect` fails, so lower the number. When you set `workers`, no connection is kept free for short calls unless you ask for that too:

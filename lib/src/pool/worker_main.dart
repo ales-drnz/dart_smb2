@@ -196,7 +196,7 @@ final class _Server {
             type: Smb2ErrorType.connection,
           );
         }
-        if (c.id != 0) replies.send(Reply(c.id, value));
+        _reply(c, value);
       }
     } on Smb2Exception catch (e) {
       _fail(c, e);
@@ -207,11 +207,49 @@ final class _Server {
     // in a finally: an isolate being killed unwinds through it, and settle
     // calls into libsmb2, whose callbacks the VM refuses to run then.
     async?.settle();
+    _tellClosed();
     if (r is Close) commands.close();
   }
 
   void _reply(Call c, Object? value) {
-    if (c.id != 0) replies.send(Reply(c.id, value));
+    if (c.id != 0) {
+      replies.send(Reply(c.id, value, closing: _closing.containsKey(c.id)));
+    }
+  }
+
+  /// The directories listed that the server is still closing, by the id of
+  /// the listing.
+  final Map<int, ClosingDir> _closing = {};
+
+  /// Whether a directory listed is still open on the server.
+  bool get closing => _closing.isNotEmpty;
+
+  /// Keeps the directory that the listing [id] left open.
+  void Function(ClosingDir dir) _keepDir(int id) =>
+      (dir) => _closing[id] = dir;
+
+  /// How often a sync worker with nothing to do looks for the reply to the
+  /// close of a directory.
+  static const _closingPoll = Duration(milliseconds: 5);
+  Timer? _closingTimer;
+
+  /// Tells the pool of the directories closed since. A sync worker reads the
+  /// replies while it serves other calls, or, with none, between two looks
+  /// at the socket: it never waits for one, as a call may come.
+  void _tellClosed() {
+    if (_closing.isEmpty) return;
+    _closing.removeWhere((id, dir) {
+      if (dir.isClosing) return false;
+      dir.free();
+      replies.send(DirClosed(id));
+      return true;
+    });
+    if (_closing.isEmpty || async != null) return;
+    _closingTimer ??= Timer(_closingPoll, () {
+      _closingTimer = null;
+      serveArrived(client);
+      _tellClosed();
+    });
   }
 
   /// The network failure of a call. The pool replaces the worker for it
@@ -310,9 +348,9 @@ final class _Server {
   Object? _paths(Request<Object?> r) {
     switch (r) {
       case ListDirectory(:final path):
-        return client.listDirectory(path);
+        return listKeeping(client, path, _keepDir(_serving)).$3;
       case ListDirectoryIds(:final path):
-        return listDirectoryIds(client, path);
+        return listKeeping(client, path, _keepDir(_serving));
       case Stat(:final path):
         return client.stat(path);
       case StatVfs(:final path):

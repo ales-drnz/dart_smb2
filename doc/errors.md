@@ -77,7 +77,7 @@ An upload of a small file can also finish before the cancel reaches it. The call
 
 ## When the connection drops
 
-The pool opens the connection again and, where it is safe, repeats the call that was cut off. Your code sees a call that took longer, and no error. You do not need to write a loop that tries again.
+The pool opens the connection again and, where it is safe, repeats the call that was cut off. When the server can be reached again at once, your code sees a call that took longer, and no error. You do not need to write a loop that tries again.
 
 <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/reconnect.svg" width="100%" alt="When a line is lost one new worker logs in for all its calls, which are repeated once when safe, and idle workers are checked. If the network fails the pool tries again after 1, 2, 4, 8, 16 and then every 32 seconds; if the server refuses, once every 5 minutes for the whole pool."></picture>
 

@@ -239,8 +239,19 @@ final class TcpProxy {
   /// [holdReplies].
   bool holdNewReplies = false;
 
+  /// Whether a connection passes no reply any more once it has carried the
+  /// data of a write; the others go on.
+  bool holdWrites = false;
+
   /// How late the requests of the next connections reach the server.
   Duration requestDelay = Duration.zero;
+
+  /// [requestDelay] of the next connection alone, which sets it back to null.
+  Duration? oneRequestDelay;
+
+  /// How many bytes per second of replies the next connections pass, as a
+  /// slow link; null for as many as come.
+  int? replyRate;
 
   /// Sees what the clients send, just before it is passed on.
   void Function(List<int> data)? onRequest;
@@ -279,12 +290,13 @@ final class TcpProxy {
           client.destroy();
           return;
         }
-        final link = _Link(
-          client,
-          upstream,
-          requestDelay,
-          (data) => onRequest?.call(data),
-        );
+        final delay = oneRequestDelay ?? requestDelay;
+        oneRequestDelay = null;
+        late final _Link link;
+        link = _Link(client, upstream, delay, replyRate, (data) {
+          onRequest?.call(data);
+          if (holdWrites && data.length > 8000) link._down.pause();
+        });
         if (holdNewReplies) link._down.pause();
         _links.add(link);
     }
@@ -329,6 +341,9 @@ final class TcpProxy {
   /// Bytes the clients have sent to the server, on every connection.
   int get sentBytes => _links.fold(0, (n, l) => n + l.sent);
 
+  /// Bytes the server has sent to the clients, on every connection.
+  int get receivedBytes => _links.fold(0, (n, l) => n + l.received);
+
   /// Closes the proxy and every connection.
   Future<void> close() async {
     drop();
@@ -364,10 +379,14 @@ final class _Link {
   /// Bytes passed from the client to the server.
   int sent = 0;
 
+  /// Bytes passed from the server to the client.
+  int received = 0;
+
   _Link(
     this.client,
     this.upstream,
     Duration delay,
+    int? replyRate,
     void Function(List<int> data) onRequest,
   ) {
     // A cut connection fails its pending writes: nobody waits for them.
@@ -387,10 +406,27 @@ final class _Link {
       onError: (Object _) => close(),
     );
     _down = upstream.listen(
-      (data) => _send(client, data),
+      (data) {
+        received += data.length;
+        if (replyRate == null) {
+          _send(client, data);
+        } else {
+          _down.pause(_trickle(data, replyRate));
+        }
+      },
       onDone: close,
       onError: (Object _) => close(),
     );
+  }
+
+  /// Passes [data] to the client at [rate] bytes per second.
+  Future<void> _trickle(List<int> data, int rate) async {
+    const step = Duration(milliseconds: 50);
+    final part = max(1, rate * step.inMilliseconds ~/ 1000);
+    for (var at = 0; at < data.length; at += part) {
+      _send(client, data.sublist(at, min(at + part, data.length)));
+      await Future<void>.delayed(step);
+    }
   }
 
   static void _send(Socket to, List<int> data) {

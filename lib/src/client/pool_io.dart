@@ -772,13 +772,66 @@ final class BatchCall {
 @internal
 void echoWithin(Smb2Client client, int seconds) {
   client._ensureConnected();
+  _within(client, seconds, client.echo);
+}
+
+/// Runs [body], whose requests expire after [seconds], or the client's own
+/// timeout when shorter, even while the reply to an older request is still
+/// arriving.
+T _within<T>(Smb2Client client, int seconds, T Function() body) {
   final own = client._timeoutSeconds;
   smb2_set_timeout(client._ctx, own > 0 && own < seconds ? own : seconds);
+  smb2_set_strict_timeout(client._ctx, 1);
   try {
-    client.echo();
+    return body();
   } finally {
-    if (client._ctx != nullptr) smb2_set_timeout(client._ctx, own);
+    if (client._ctx != nullptr) {
+      smb2_set_timeout(client._ctx, own);
+      smb2_set_strict_timeout(client._ctx, 0);
+    }
   }
+}
+
+/// A listed directory that the server had not closed yet when libsmb2 had
+/// the whole listing.
+@internal
+final class ClosingDir {
+  final Smb2Client _client;
+  final Pointer<smb2dir> _dir;
+
+  ClosingDir._(this._client, this._dir);
+
+  /// Whether the reply to the close is still to come. Not once the client
+  /// has disconnected, which freed the listing too.
+  bool get isClosing =>
+      _client._ctx != nullptr && smb2_dir_is_closing(_client._ctx, _dir) != 0;
+
+  /// Frees the listing.
+  void free() {
+    if (_client._ctx != nullptr) smb2_closedir(_client._ctx, _dir);
+  }
+}
+
+/// The listing of [path], and with the ids of its `.` and `..`; [keep] gets
+/// the directory when the server is still closing it.
+@internal
+(int, int, List<Smb2DirEntry>) listKeeping(
+  Smb2Client client,
+  String path,
+  void Function(ClosingDir dir) keep,
+) => client._list(path, keep: keep);
+
+/// Reads the replies that have come, without waiting for any. A connection
+/// that fails is closed: the next call finds it so.
+@internal
+void serveArrived(Smb2Client client) {
+  final ctx = client._ctx;
+  if (ctx == nullptr) return;
+  final fd = smb2GetFd(ctx);
+  if (fd < 0) return;
+  final revents = pollSocket(fd, smb2_which_events(ctx), 0);
+  // With no events this only expires the requests past their timeout.
+  if (smb2_service(ctx, revents < 0 ? 0 : revents) < 0) smb2_close_context(ctx);
 }
 
 /// Closes [client]'s socket and frees the connection without a request to
@@ -797,16 +850,11 @@ void closeUnawaited(Smb2Client client, Smb2Handle handle, int seconds) {
   client._owned(handle);
   final ctx = client._ctx;
   final fh = handle._fh;
-  final own = client._timeoutSeconds;
-  smb2_set_timeout(ctx, own == 0 || own > seconds ? seconds : own);
-  final int rc;
-  try {
+  final rc = _within(client, seconds, () {
     handle._fh = nullptr;
     client._handles.remove(handle);
-    rc = smb2_close(ctx, fh);
-  } finally {
-    smb2_set_timeout(ctx, own);
-  }
+    return smb2_close(ctx, fh);
+  });
   if (rc >= 0 || !_error(ctx, 'Close failed', rc: rc).isNetworkFailure) return;
   try {
     echoWithin(client, seconds);

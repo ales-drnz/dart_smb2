@@ -19,7 +19,8 @@ enum Smb2ErrorType {
   /// tore down. A new connection may recover.
   connection,
 
-  /// The server did not answer within the timeout.
+  /// The server did not answer within the timeout, or stopped for that long
+  /// in the middle of an answer.
   timeout,
 
   /// The server rejected the credentials, or the account cannot log on.

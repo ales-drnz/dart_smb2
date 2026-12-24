@@ -68,7 +68,10 @@ final class Smb2Pool extends _PoolCore
   ///
   /// [timeout] bounds every request a worker makes, the connection
   /// included; a request that runs out of it fails with
-  /// [Smb2ErrorType.timeout] and the worker reconnects. [connectTimeout],
+  /// [Smb2ErrorType.timeout] and the worker reconnects. A reply that is
+  /// still arriving, on a slow link, is waited for beyond it. Most calls are
+  /// then sent once more, so they may take twice as long to fail.
+  /// [connectTimeout],
   /// when given, bounds the connections instead, the reconnects included,
   /// as in [Smb2Client.connect].
   ///

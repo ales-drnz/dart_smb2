@@ -956,8 +956,22 @@ final class Reply {
   /// The result.
   final Object? value;
 
+  /// Whether the server is still closing the directory listed: a
+  /// [DirClosed] of the same id follows.
+  final bool closing;
+
   /// The result [value] of request [id].
-  const Reply(this.id, this.value);
+  const Reply(this.id, this.value, {this.closing = false});
+}
+
+/// The server has closed the directory of a listing, whose [Reply] said it
+/// had not yet.
+final class DirClosed {
+  /// The [Call.id] of the listing.
+  final int id;
+
+  /// The listing [id].
+  const DirClosed(this.id);
 }
 
 /// A failed reply, or (with [id] -1) a failed start.

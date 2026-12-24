@@ -351,15 +351,18 @@ final class Smb2Pipeline {
   /// or the failure. Throws when it cannot be queued, and [done] is never
   /// called then.
   ///
-  /// libsmb2 sends the open, the queries and the close in one compound,
-  /// and asks again by itself for a listing that does not fit: the callback
-  /// comes once, with the whole of it, which it reads and frees there. No
-  /// request goes out for that, and libsmb2 no longer touches the listing
-  /// once its callback runs.
+  /// libsmb2 sends the open and the first two queries in one compound, and
+  /// goes on by itself with a listing that does not fit: the callback comes
+  /// once, with the whole of it, which it reads there. No request goes out
+  /// for that.
+  ///
+  /// The server may still be closing the directory then: [keep] gets it, to
+  /// know when that is done and to free it.
   void list(
     String path,
-    void Function((int, int, List<Smb2DirEntry>)?, Smb2Exception?) done,
-  ) {
+    void Function((int, int, List<Smb2DirEntry>)?, Smb2Exception?) done, {
+    void Function(ClosingDir dir)? keep,
+  }) {
     _client._ensureConnected();
     _queue(
       path,
@@ -370,8 +373,13 @@ final class Smb2Pipeline {
         }
         final dir = data.cast<smb2dir>();
         final (int, int, List<Smb2DirEntry>) entries;
+        var kept = false;
         try {
           entries = _entries(ctx, dir);
+          if (keep != null && smb2_dir_is_closing(ctx, dir) != 0) {
+            kept = true;
+            keep(ClosingDir._(_client, dir));
+          }
         } catch (e) {
           // A name that is not UTF-8, say: the answer must come all the
           // same, as from a sync listing that throws it.
@@ -383,7 +391,7 @@ final class Smb2Pipeline {
           );
           return;
         } finally {
-          smb2_closedir(ctx, dir);
+          if (!kept) smb2_closedir(ctx, dir);
         }
         done(entries, null);
       },
@@ -886,17 +894,28 @@ void _settle<T>(void Function(T?, Smb2Exception?) done, T Function() work) {
 /// The failure an async callback reports with [status], a negative errno.
 /// The context's NT status is the reply's: libsmb2 sets it before the
 /// callback. A shutdown (the connection failed, or the context went away)
-/// is a lost connection.
+/// is a lost connection. A timeout has no reply, and the context's message
+/// may be of another request that expired with it, such as an echo.
 Smb2Exception _replyError(
   Pointer<smb2_context> ctx,
   String what,
   int status,
   String? path,
 ) {
-  if (smb2_get_nterror(ctx) & 0xFFFFFFFF == _statusShutdown) {
+  final ntStatus = smb2_get_nterror(ctx) & 0xFFFFFFFF;
+  if (ntStatus == _statusShutdown) {
     return Smb2Exception(
       '$what: the connection was lost',
       type: Smb2ErrorType.connection,
+      path: path,
+    );
+  }
+  if (ntStatus == _statusIoTimeout) {
+    return Smb2Exception(
+      '$what: the request timed out',
+      type: Smb2ErrorType.timeout,
+      ntStatus: ntStatus,
+      errno: nterror_to_errno(ntStatus),
       path: path,
     );
   }
@@ -906,3 +925,6 @@ Smb2Exception _replyError(
 /// SMB2_STATUS_SHUTDOWN, libsmb2's own status for a request it ends
 /// because the connection or the context is going away.
 const int _statusShutdown = 0xFFFFFFFF;
+
+/// STATUS_IO_TIMEOUT, which libsmb2 gives a request that expired.
+const int _statusIoTimeout = 0xC00000B5;

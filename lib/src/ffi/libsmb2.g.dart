@@ -210,6 +210,17 @@ external int smb2_copychunk(
 @ffi.Native<ffi.Void Function(ffi.Pointer<smb2_context>)>()
 external void smb2_destroy_context(ffi.Pointer<smb2_context> smb2);
 
+/// smb2_opendir() and smb2_opendir_async() return the listing without waiting
+/// for the server to close the directory. Until then the server may refuse to
+/// remove or replace it on another connection.
+@ffi.Native<ffi.Int Function(ffi.Pointer<smb2_context>, ffi.Pointer<smb2dir>)>(
+  isLeaf: true,
+)
+external int smb2_dir_is_closing(
+  ffi.Pointer<smb2_context> smb2,
+  ffi.Pointer<smb2dir> smb2dir$1,
+);
+
 /// Sync call to disconnect from a share/
 @ffi.Native<ffi.Int Function(ffi.Pointer<smb2_context>)>()
 external int smb2_disconnect_share(ffi.Pointer<smb2_context> smb2);
@@ -904,9 +915,21 @@ external void smb2_set_seal(ffi.Pointer<smb2_context> smb2, int val);
 @ffi.Native<ffi.Void Function(ffi.Pointer<smb2_context>, ffi.Int)>(isLeaf: true)
 external void smb2_set_sign(ffi.Pointer<smb2_context> smb2, int val);
 
+/// dart_smb2: with strict != 0 the commands made from now on are aborted at
+/// their timeout even while bytes arrive. For a command that holds up others
+/// and can do without its reply.
+@ffi.Native<ffi.Void Function(ffi.Pointer<smb2_context>, ffi.Int)>(isLeaf: true)
+external void smb2_set_strict_timeout(
+  ffi.Pointer<smb2_context> smb2,
+  int strict,
+);
+
 /// Set the timeout in seconds after which a command will be aborted with
-/// SMB2_STATUS_IO_TIMEOUT. If you use timeouts with the async API you must
-/// make sure to call smb2_service() at least once every second.
+/// SMB2_STATUS_IO_TIMEOUT. A command waits longer while bytes still arrive,
+/// or leave a socket that was full: until none did for that time, or the
+/// reply to a command queued after it had expired came first. If you use
+/// timeouts with the async API you must make sure to call smb2_service() at
+/// least once every second.
 @ffi.Native<ffi.Void Function(ffi.Pointer<smb2_context>, ffi.Int)>(isLeaf: true)
 external void smb2_set_timeout(ffi.Pointer<smb2_context> smb2, int seconds);
 
