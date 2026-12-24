@@ -503,13 +503,29 @@ void main() {
           pool.writeFile(path, pattern(length, 7), cancelToken: write),
         );
         await eventually(() async => await inFlight() >= 1);
-        // The last call the worker takes before it runs the write.
+        // The last call the worker takes before it runs the write. It waits
+        // behind the write, so nothing tells when the worker has it, and any
+        // other call would take its place as the last: hence the delay.
         final read = Smb2CancelToken();
         final other = outcome(pool.readFile(path, cancelToken: read));
+        await Future<void>.delayed(const Duration(milliseconds: 200));
         final sent = proxy.sentBytes;
+        // Halfway, the replies stop: the write cannot end before the worker
+        // has the cancellation.
+        final halfway = Completer<void>();
+        proxy.onRequest = (_) {
+          if (halfway.isCompleted ||
+              proxy.sentBytes <= sent + 8 * 1024 * 1024) {
+            return;
+          }
+          proxy.holdReplies();
+          halfway.complete();
+        };
         proxy.releaseReplies();
-        await eventually(() => proxy.sentBytes > sent + 8 * 1024 * 1024);
+        await halfway.future;
         (cancelled ? write : read).cancel();
+        await pumpEventQueue();
+        proxy.releaseReplies();
         await first;
         if (cancelled) {
           expect(

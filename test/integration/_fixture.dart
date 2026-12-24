@@ -242,7 +242,7 @@ final class TcpProxy {
   /// How late the requests of the next connections reach the server.
   Duration requestDelay = Duration.zero;
 
-  /// Sees what the clients of the next connections send, as it is passed on.
+  /// Sees what the clients send, just before it is passed on.
   void Function(List<int> data)? onRequest;
 
   TcpProxy._(this._server);
@@ -279,7 +279,12 @@ final class TcpProxy {
           client.destroy();
           return;
         }
-        final link = _Link(client, upstream, requestDelay, onRequest);
+        final link = _Link(
+          client,
+          upstream,
+          requestDelay,
+          (data) => onRequest?.call(data),
+        );
         if (holdNewReplies) link._down.pause();
         _links.add(link);
     }
@@ -363,7 +368,7 @@ final class _Link {
     this.client,
     this.upstream,
     Duration delay,
-    void Function(List<int> data)? onRequest,
+    void Function(List<int> data) onRequest,
   ) {
     // A cut connection fails its pending writes: nobody waits for them.
     client.done.ignore();
@@ -371,7 +376,7 @@ final class _Link {
     _up = client.listen(
       (data) {
         sent += data.length;
-        onRequest?.call(data);
+        onRequest(data);
         if (delay == Duration.zero) {
           _send(upstream, data);
         } else {
