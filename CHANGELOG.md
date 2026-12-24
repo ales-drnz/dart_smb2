@@ -9,8 +9,8 @@
 - An upload that fails twice no longer leaves its temporary file on the share.
 - A server whose name has several addresses is reached when the first one does not answer.
 - A file or directory that the server opens after the request has timed out no longer stays open there.
-- Writing a file of exactly the largest size the server takes in one request no longer drops the connection on Windows Server.
-- `copyTree` copies small files on the server with ksmbd too, instead of one after the other.
+- Writing a file of 8 MiB with `writeFile` no longer fails on Windows Server.
+- `copyTree` works on ksmbd servers, where it could fail and leave temporary files that could not be removed.
 
 ## [0.7.5] - 24-12-2026
 
