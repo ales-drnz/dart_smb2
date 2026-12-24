@@ -16,6 +16,10 @@ on:
         description: libsmb2-scripts run whose libsmb2-release artifact the jobs bundle (empty for the repository variable, else the Build found by itself)
         type: string
         default: ''
+      new_apps:
+        description: Build a new app for every platform with the latest Flutter stable, as the weekly run does
+        type: boolean
+        default: false
 
 concurrency:
   # The weekly run has a group of its own: a push to main does not cancel
@@ -25,8 +29,11 @@ concurrency:
 
 permissions:
   contents: read
-  # The Changes job looks for green runs of a commit and of its parent.
+  # The Changes job looks for green runs of a commit and of its parent, and
+  # for who opened the issues this version closes.
   actions: read
+  issues: read
+  pull-requests: read
 
 env:
   # The Flutter of the Device jobs, fixed so a new release never changes a
@@ -376,12 +383,15 @@ jobs:
           pattern: coverage-*
           path: coverage
           merge-multiple: true
+      # Each part by name: without a pipelined one the total stays above the
+      # floor, so a glob would not miss it.
       - name: Coverage
         env:
           INTEGRATION: '1'
         run: |
           set -o pipefail
-          .github/scripts/coverage.sh coverage/*.info |
+          .github/scripts/coverage.sh \
+            coverage/{lcov,sync-1,sync-2,pipelined-1,pipelined-2}.info |
             tee -a "$GITHUB_STEP_SUMMARY"
 
   # test_app/integration_test on every platform, as an app runs it: the
@@ -491,7 +501,7 @@ jobs:
           arch: x86_64
           target: google_apis
           working-directory: test_app
-          script: flutter test integration_test -d emulator-5554 --dart-define=SMB2_TEST_HOST=${{ matrix.server }}
+          script: bash ../.github/scripts/android_integration_tests.sh emulator-5554 --dart-define=SMB2_TEST_HOST=${{ matrix.server }}
       - name: Integration tests (Linux)
         if: matrix.name == 'Linux'
         working-directory: test_app
@@ -563,28 +573,37 @@ jobs:
         if: failure() && runner.os == 'macOS'
         run: sudo tail -n 200 "$SMB2_LOGS"/* || true
 
-  # A new Flutter app with the latest stable instead of FLUTTER_VERSION: it
-  # warns, and never fails the run. No cache: each stable would take 1.6 GB
-  # of the 10 the repository has, once per branch.
+  # A new Flutter app with the latest stable instead of FLUTTER_VERSION. For
+  # a commit it is a Linux app, which warns and never fails the run. The
+  # weekly run, or one started with new_apps, also builds it for Android,
+  # iOS and Windows, and fails when one does not build. No cache: each stable
+  # would take 1.6 GB of the 10 the repository has, once per branch.
   canary:
-    name: Flutter latest stable
+    name: Flutter latest stable (${{ matrix.platform }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.platform == 'ios' && 'macos-26' || matrix.platform == 'windows' && 'windows-2025' || 'ubuntu-24.04' }}
     timeout-minutes: 45
-    continue-on-error: true
+    continue-on-error: ${{ github.event_name != 'schedule' && !inputs.new_apps }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON((github.event_name == 'schedule' || inputs.new_apps) && '["linux", "android", "ios", "windows"]' || '["linux"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
       - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
         run: sudo apt-get update && sudo apt-get install -y ninja-build libgtk-3-dev
       - name: Create the app
+        shell: bash
         run: |
-          flutter create --platforms=linux --project-name smb2_ci_app "$RUNNER_TEMP/app"
+          flutter create --platforms=${{ matrix.platform }} --project-name smb2_ci_app "$RUNNER_TEMP/app"
           cd "$RUNNER_TEMP/app"
-          flutter pub add "dart_smb2:{\"path\":\"$GITHUB_WORKSPACE\"}"
+          # D:/a/... on Windows: a backslash would escape in the JSON.
+          flutter pub add "dart_smb2:{\"path\":\"${GITHUB_WORKSPACE//\\//}\"}"
           cat > lib/main.dart <<'DART'
           import 'package:dart_smb2/dart_smb2.dart';
           import 'package:flutter/widgets.dart';
@@ -601,10 +620,25 @@ jobs:
           pubspecs: ${{ runner.temp }}/app/pubspec.yaml
       - name: Build
         working-directory: ${{ runner.temp }}/app
+        shell: bash
         run: |
           flutter --version
-          flutter build linux --debug
-          test -f build/linux/x64/debug/bundle/lib/libdart_smb2.so
+          case '${{ matrix.platform }}' in
+            linux)
+              flutter build linux --debug
+              test -f build/linux/x64/debug/bundle/lib/libdart_smb2.so ;;
+            android)
+              "$GITHUB_WORKSPACE/.github/scripts/retry_downloads.sh" flutter build apk --debug
+              for abi in arm64-v8a armeabi-v7a x86_64; do
+                unzip -l build/app/outputs/flutter-apk/app-debug.apk "lib/$abi/libdart_smb2.so"
+              done ;;
+            ios)
+              flutter build ios --debug --no-codesign
+              test -f build/ios/iphoneos/Runner.app/Frameworks/libdart_smb2.framework/libdart_smb2 ;;
+            windows)
+              flutter build windows --debug
+              test -f build/windows/x64/runner/Debug/dart_smb2.dll ;;
+          esac
 
   # The forks of Flutter that run the hook with a target of their own: an
   # app built with each must carry libsmb2 of the right platform and arch.

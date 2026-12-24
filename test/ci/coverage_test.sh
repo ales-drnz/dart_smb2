@@ -115,6 +115,11 @@ out="$(INTEGRATION=1 LIB_ROOT="$tree" UNMEASURED="$list" FLOOR_FILE="$floor" bas
 expect_eq "with INTEGRATION=1 an integration file not measured fails" 1 "$code"
 expect_eq "it is named" yes "$(has 'lib/src/pool/hooks.dart is listed as integration, and the integration lcovs do not hold it')"
 
+code=0
+out="$(LIB_ROOT="$tree" UNMEASURED="$list" FLOOR_FILE="$floor" bash "$script" "$lcov" "$scratch/pipelined-1.info" 2>&1)" || code=$?
+expect_eq "a part that is missing fails, whatever the total" 1 "$code"
+expect_eq "and is named" yes "$(has 'pipelined-1.info')"
+
 rm "$lcov"
 run
 expect_eq "no lcov with a floor fails" 1 "$code"
