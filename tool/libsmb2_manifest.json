@@ -1,5 +1,5 @@
 {
-  "release": "r24",
+  "release": "r25",
   "libsmb2": {
     "commit": "994bc153788935882a3079ca2dfc355312d37aba",
     "version": "7.0.0+git20261223.994bc15",
@@ -11,33 +11,37 @@
   },
   "source": {
     "repository": "https://github.com/ales-drnz/libsmb2-scripts",
-    "commit": "07e13443632b9b1e172f8daeb81ae09800c30d99"
+    "commit": "b9858287cb8672144df43577736c4af122713e2e"
   },
   "license": "LGPL-2.1-or-later",
   "licenseNotes": "libsmb2 is LGPL-2.1-or-later; the OpenSSL libcrypto linked statically into every binary is Apache-2.0 (LICENSE-OpenSSL.txt).",
   "patches": {
     "shared": [
+      "patch_alloc_failures.py",
       "patch_batch.py",
       "patch_cipher_order.py",
+      "patch_closed_socket_events.py",
+      "patch_connect_addresses.py",
       "patch_file_compound.py",
       "patch_guest_after_password.py",
       "patch_ksmbd_error_signature.py",
-      "patch_nterror_reporting.py",
+      "patch_late_create.py",
+      "patch_no_sigpipe.py",
       "patch_open_share_delete.py",
       "patch_opendir_compound.py",
       "patch_previous_session.py",
       "patch_remove_disposition.py",
       "patch_rename_replace.py",
+      "patch_reply_output.py",
       "patch_scripts_release.py",
       "patch_seal_gcm_no_copy.py",
       "patch_session_setup_signed.py",
+      "patch_session_signature_failure.py",
       "patch_signing_gmac.py",
       "patch_tcp_keepalive.py",
+      "patch_timeout_progress.py",
       "patch_utimes.py",
       "patch_wait_abort.py"
-    ],
-    "windows": [
-      "patch_windows_headers.py"
     ]
   },
   "symbols": [
@@ -48,6 +52,7 @@
     "smb2_set_domain",
     "smb2_set_seal",
     "smb2_set_sign",
+    "smb2_set_strict_timeout",
     "smb2_set_version",
     "smb2_set_timeout",
     "smb2_set_interrupt_fd",
@@ -65,6 +70,7 @@
     "smb2_opendir",
     "smb2_readdir",
     "smb2_closedir",
+    "smb2_dir_is_closing",
     "smb2_open",
     "smb2_open2",
     "smb2_open_read",
@@ -114,20 +120,20 @@
     "smb2_copychunk"
   ],
   "assets": {
-    "libsmb2_android-arm64-v8a.so": "fbadc1680d5f726249e6631a2913dee5aaa459a4c7c9edceb99c31456d99f18c",
-    "libsmb2_android-armeabi-v7a.so": "10d8317464439e6cdc75f972c7e7614a084bf03a6c9ab197f61caa56d9ef5486",
-    "libsmb2_android-x86_64.so": "9d703761590405c58845d97ea37096cf287f3146fc57bf659c211067a3aee9f0",
-    "libsmb2_ios.xcframework.zip": "31ddb85ff487e98de5d8d6ec0c67117de34d8ff56221b7db44bac1a659098242",
-    "libsmb2_linux-aarch64.so": "8981a0e2782aa06f65b69b58c0a2c2ee211c9d6eb593fd9ba23e9e79360c249a",
-    "libsmb2_linux-x86_64.so": "1d0948a41ec9f581c3f060dbbd09be0d3da4c95fac13e309f456dbe3df90ef43",
-    "libsmb2_macos.xcframework.zip": "8d27f5cf572b50209efa88aa2d547e1193f0fc083eac696be26feeb27de9f01f",
-    "libsmb2_ohos-arm64-v8a.so": "9b8e5ccadac18fab3fb8b860d23a0c2233ac85a7fcd2c1ce7716a109d7c201c3",
-    "libsmb2_ohos-x86_64.so": "f1420fe539cf49bf5aac990d638e96406dab102ebdb8b4372bb88f8c7db8f068",
-    "libsmb2_tizen-armv7l.so": "e4d14225159e70275a6e87367b805ece67561018027ab0682e28b74b888f7d05",
-    "libsmb2_tizen-x86_64.so": "7080585b1c28b33bc9c18c7915223c821cbc663b89c99d6b23e7a8fd06ffb95c",
-    "libsmb2_tvos.xcframework.zip": "28a5576f35e0f04f0b3825c7efac527b335eb7cfd8b8131bee8a50e6445f684a",
-    "libsmb2_windows-arm64.dll": "28ee1bd5011954e22a0cd0e728606bec30ebcd76d477ee11f3b0d97772e42ce1",
-    "libsmb2_windows-x86_64.dll": "86794e7a6bde88b4cc3c0edba2b77191e2b67d6bf72466854d8812523b56bc93"
+    "libsmb2_android-arm64-v8a.so": "f7bb27159cf730312d51ab0a25c76f32fdb300481b1ee857dbbd983e3db533db",
+    "libsmb2_android-armeabi-v7a.so": "0b5998823b7d4011a925b7cbc9803521ba05dd02c782c6a0179119e83e4d5a17",
+    "libsmb2_android-x86_64.so": "486ab0aec7730738f4cea5df1ffb832f3f929cb74fdaa47168e0ae59b9a6c590",
+    "libsmb2_ios.xcframework.zip": "e55c2a794dd5610f50e2c3903a37634ec99e7472471d469af4ae3d595503fa68",
+    "libsmb2_linux-aarch64.so": "7793559bb0d82f9bac8dea3085af20e09beaa21798cbd58c09c9431a4ea03329",
+    "libsmb2_linux-x86_64.so": "c422996dce0276202e7e24caf2bcacc2cf19e767931a924e5e4dd44bb59cf310",
+    "libsmb2_macos.xcframework.zip": "bd0d788a10de57fba7799619811d606d48451821ec0f9d33302a2cd9e0210955",
+    "libsmb2_ohos-arm64-v8a.so": "8d5e9c6103fce572db37e1b506575a2020d957ef29b9d141db459774b169024b",
+    "libsmb2_ohos-x86_64.so": "2267aa98fd14c7596bda8bff94ea5f22e964ea9412812ba5ee44cf5afc0745b8",
+    "libsmb2_tizen-armv7l.so": "2fff09a8df57ea93b86848d5e6439f07cb0950f32413926353ed281b004d0f6a",
+    "libsmb2_tizen-x86_64.so": "d8aab697647fd089761337929a8302f59b7b95798fd871dc6512401a3ebd0ada",
+    "libsmb2_tvos.xcframework.zip": "0545b8a81b1c435e893bd88389e88542f609e654c0249e1cf47e795e5935a2db",
+    "libsmb2_windows-arm64.dll": "61dbaee68469429455403b5cfcbd0f1706f5092551a945f51f2a84f3c837a6ab",
+    "libsmb2_windows-x86_64.dll": "110a42ea76bf4eac1cfd69c72e1cd8a074708f3dd7105fedfee5099d49c10c5c"
   },
   "licenses": {
     "COPYING": "fd87b0d474243809ec4b41c6c8e4a6563c143e5c1e1f4039adc54c0151babf76",
