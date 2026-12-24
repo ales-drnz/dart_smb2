@@ -351,18 +351,15 @@ final class Smb2Pipeline {
   /// or the failure. Throws when it cannot be queued, and [done] is never
   /// called then.
   ///
-  /// libsmb2 sends the open and the first two queries in one compound, and
-  /// goes on by itself with a listing that does not fit: the callback comes
-  /// once, with the whole of it, which it reads there. No request goes out
-  /// for that.
-  ///
-  /// The server may still be closing the directory then: [keep] gets it, to
-  /// know when that is done and to free it.
+  /// libsmb2 sends the open, the queries and the close in one compound,
+  /// and asks again by itself for a listing that does not fit: the callback
+  /// comes once, with the whole of it, which it reads and frees there. No
+  /// request goes out for that, and libsmb2 no longer touches the listing
+  /// once its callback runs.
   void list(
     String path,
-    void Function((int, int, List<Smb2DirEntry>)?, Smb2Exception?) done, {
-    void Function(ClosingDir dir)? keep,
-  }) {
+    void Function((int, int, List<Smb2DirEntry>)?, Smb2Exception?) done,
+  ) {
     _client._ensureConnected();
     _queue(
       path,
@@ -373,13 +370,8 @@ final class Smb2Pipeline {
         }
         final dir = data.cast<smb2dir>();
         final (int, int, List<Smb2DirEntry>) entries;
-        var kept = false;
         try {
           entries = _entries(ctx, dir);
-          if (keep != null && smb2_dir_is_closing(ctx, dir) != 0) {
-            kept = true;
-            keep(ClosingDir._(_client, dir));
-          }
         } catch (e) {
           // A name that is not UTF-8, say: the answer must come all the
           // same, as from a sync listing that throws it.
@@ -391,7 +383,7 @@ final class Smb2Pipeline {
           );
           return;
         } finally {
-          if (!kept) smb2_closedir(ctx, dir);
+          smb2_closedir(ctx, dir);
         }
         done(entries, null);
       },

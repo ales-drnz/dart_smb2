@@ -31,7 +31,7 @@ abstract class _PoolCore {
   /// The closes still on their way to the server, and the changes whose
   /// caller gave up and that the server may still make, by path: a call that
   /// would conflict with one waits for it (see [Mutation]).
-  final Map<String, _Hold> _heldPaths = {};
+  final Map<String, Future<void>> _heldPaths = {};
 
   /// The server's refusal of the last reconnect (credentials, the share),
   /// while it stands: reconnects fail with it at once, without asking the
@@ -84,7 +84,6 @@ abstract class _PoolCore {
       if (!_closed) _reconnect(slot, worker).ignore();
     };
     worker.onAbandoned = _holdChange;
-    worker.onListed = (path, closed) => _holdPath(path, closed, on: worker);
   }
 
   /// Starts the checks of the idle workers' connections: one that has had
@@ -201,39 +200,21 @@ abstract class _PoolCore {
   @internal
   ChunkPool get chunksForTest => _chunks;
 
-  /// Has the calls that conflict with [path] wait for [end]; those sent [on]
-  /// that worker need not, as what they wait for was sent there before them.
-  void _holdPath(String path, Future<void> end, {Worker? on}) {
+  /// Has the calls that conflict with [path] wait for [end].
+  void _holdPath(String path, Future<void> end) {
     final key = pathKey(path);
     final before = _heldPaths[key];
-    final hold = before == null
-        ? _Hold(end, on)
-        : _Hold(
-            Future.wait([before.end, end]).then((_) {}),
-            identical(before.on, on) ? on : null,
-          );
-    _heldPaths[key] = hold;
+    final pending = before == null
+        ? end
+        : Future.wait([before, end]).then((_) {});
+    _heldPaths[key] = pending;
     unawaited(
-      hold.end.whenComplete(() {
-        if (identical(_heldPaths[key], hold)) _heldPaths.remove(key);
+      pending.whenComplete(() {
+        if (identical(_heldPaths[key], pending)) {
+          _heldPaths.remove(key)?.ignore();
+        }
       }),
     );
-  }
-
-  /// The slot that may take [request] without waiting for [holds]: the one
-  /// whose worker sent all that they wait for, if it serves such calls.
-  Slot? _slotOf(List<_Hold> holds, Request<Object?> request) {
-    final on = holds.first.on;
-    if (on == null || !holds.every((h) => identical(h.on, on))) return null;
-    for (final slot in _slots) {
-      if (!identical(slot.worker, on)) continue;
-      return on.isUsable &&
-              slot.reconnecting == null &&
-              (request.isInteractive || !slot.interactive)
-          ? slot
-          : null;
-    }
-    return null;
   }
 
   /// Has the calls that conflict with [change], whose caller gave up, wait
@@ -248,9 +229,9 @@ abstract class _PoolCore {
 
   /// What is on its way for [key], and with [below] for the paths in the
   /// directory [key] too.
-  Iterable<_Hold> _holdsOf(String key, {required bool below}) sync* {
-    for (final MapEntry(key: path, value: hold) in _heldPaths.entries) {
-      if (path == key || (below && path.startsWith('$key/'))) yield hold;
+  Iterable<Future<void>> _holdsOf(String key, {required bool below}) sync* {
+    for (final MapEntry(key: path, value: end) in _heldPaths.entries) {
+      if (path == key || (below && path.startsWith('$key/'))) yield end;
     }
   }
 
@@ -385,27 +366,18 @@ abstract class _PoolCore {
   }) async {
     undoing ? _ensureStillOpen(path) : _ensureOpen(path);
     cancelToken?.throwIfCancelled(path: path);
-    Slot? sameLine;
     if (request case final Mutation mutation when _heldPaths.isNotEmpty) {
       // A rename or rmdir of a directory also waits for the files in it:
       // the server refuses one while a file below is open.
-      final holds = [
+      final ends = [
         for (final p in mutation.conflicts)
           ..._holdsOf(pathKey(p), below: mutation.coversTree),
       ];
-      if (holds.isNotEmpty) {
-        sameLine = _slotOf(holds, request);
-        if (sameLine == null) {
-          await _orCancel(
-            Future.wait([for (final h in holds) h.end]),
-            cancelToken,
-            path,
-          );
-        }
+      if (ends.isNotEmpty) {
+        await _orCancel(Future.wait(ends), cancelToken, path);
       }
     }
     Slot slot =
-        sameLine ??
         _pickNow(request) ??
         await _orCancel(_pickLater(request), cancelToken, path);
     // Each slot at most once: a slot picked again after a check is checked
@@ -477,6 +449,7 @@ abstract class _PoolCore {
             cancelToken: cancelToken,
             path: path,
           ),
+          undoing: undoing,
         ),
       );
     }
@@ -485,12 +458,21 @@ abstract class _PoolCore {
   /// [repeat], a call sent again on [worker] after a network failure. When
   /// it fails so too, the slot reconnects at once, though nobody waits for
   /// it: the worker refuses what comes next, the closes of its handles
-  /// included, and a file would stay open on a line that still lives.
-  Future<T> _again<T>(Slot slot, Worker worker, Future<T> repeat) async {
+  /// included, and a file would stay open on a line that still lives. Not
+  /// for one that is [undoing] a change: the reconnect would have it tried
+  /// again, and so on without end.
+  Future<T> _again<T>(
+    Slot slot,
+    Worker worker,
+    Future<T> repeat, {
+    bool undoing = false,
+  }) async {
     try {
       return await repeat;
     } on Smb2Exception catch (e) {
-      if (e.isNetworkFailure && !_closed) _reconnect(slot, worker).ignore();
+      if (e.isNetworkFailure && !_closed && !undoing) {
+        _reconnect(slot, worker).ignore();
+      }
       rethrow;
     }
   }
@@ -996,15 +978,3 @@ const Duration _undoLimit = Duration(seconds: 3);
 
 /// How long a login waits for the one ahead of it.
 const Duration _firstLoginWait = Duration(seconds: 3);
-
-/// What the calls that conflict with a path wait for.
-final class _Hold {
-  /// When it is done.
-  final Future<void> end;
-
-  /// The worker that sent it to the server, when a call sent there after it
-  /// need not wait.
-  final Worker? on;
-
-  const _Hold(this.end, this.on);
-}

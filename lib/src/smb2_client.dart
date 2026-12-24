@@ -342,29 +342,17 @@ final class Smb2Client implements Finalizable {
 
   /// The listing of [path], with the file ids of its `.` and `..` entries
   /// (0 when the server lists none).
-  ///
-  /// libsmb2 has the listing before the server has closed the directory:
-  /// [keep] gets it then, and frees it instead of this.
-  (int, int, List<Smb2DirEntry>) _list(
-    String path, {
-    void Function(ClosingDir dir)? keep,
-  }) {
+  (int, int, List<Smb2DirEntry>) _list(String path) {
     _ensureConnected();
     final dir = using((arena) {
       final d = smb2_opendir(_ctx, _path(path, arena));
       if (d == nullptr) throw _error(_ctx, 'Cannot list directory', path: path);
       return d;
     });
-    var kept = false;
     try {
-      final entries = _entries(_ctx, dir);
-      if (keep != null && smb2_dir_is_closing(_ctx, dir) != 0) {
-        kept = true;
-        keep(ClosingDir._(this, dir));
-      }
-      return entries;
+      return _entries(_ctx, dir);
     } finally {
-      if (!kept) smb2_closedir(_ctx, dir);
+      smb2_closedir(_ctx, dir);
     }
   }
 

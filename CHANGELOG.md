@@ -1,7 +1,6 @@
 ## [0.7.6] - 24-12-2026
 
 **Changed**
-- Large directories list faster, and are no longer downloaded twice.
 - libsmb2 is now [libsmb2-r25](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r25).
 
 **Fixed**

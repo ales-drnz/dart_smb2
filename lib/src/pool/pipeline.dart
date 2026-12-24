@@ -164,21 +164,11 @@ final class _Async {
           c,
           () => _send(
             c,
-            (done) => pipeline.list(
-              path,
-              (got, e) => done(got?.$3, e),
-              keep: server._keepDir(c.id),
-            ),
+            (done) => pipeline.list(path, (got, e) => done(got?.$3, e)),
           ),
         );
       case ListDirectoryIds(:final path) when c.id != 0:
-        return _admit(
-          c,
-          () => _send(
-            c,
-            (done) => pipeline.list(path, done, keep: server._keepDir(c.id)),
-          ),
-        );
+        return _admit(c, () => _send(c, (done) => pipeline.list(path, done)));
       case Open(:final path) when c.id != 0:
         return _admit(c, () => _open(c, path, withSize: false));
       case OpenWithSize(:final path) when c.id != 0:
@@ -1025,12 +1015,8 @@ final class _Async {
     }
   }
 
-  /// Whether a reply is still to come: to a call, or to the close of a
-  /// directory listed.
-  bool get _repliesDue => pipeline.pending > 0 || server.closing;
-
   void _kick() {
-    if (_scheduled || _broken != null || !_repliesDue) return;
+    if (_scheduled || _broken != null || pipeline.pending == 0) return;
     _scheduled = true;
     Timer.run(_pump);
   }
@@ -1039,7 +1025,7 @@ final class _Async {
     _scheduled = false;
     if (!server.client.isConnected) return;
     final clock = Stopwatch()..start();
-    while (_repliesDue && _broken == null) {
+    while (pipeline.pending > 0 && _broken == null) {
       final bool woke;
       try {
         woke = pipeline.service(wakeFd, WakeChannel.pollEvents, 1000);
@@ -1050,12 +1036,10 @@ final class _Async {
       // The message that signalled is queued before the timer below.
       if (woke) WakeChannel.drain(wakeFd);
       _runReady();
-      server._tellClosed();
       if (woke || clock.elapsedMilliseconds >= 50) break;
     }
     // What the last service left, a failure's too.
     _runReady();
-    server._tellClosed();
     _kick();
   }
 

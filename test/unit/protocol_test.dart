@@ -52,6 +52,35 @@ void main() {
     );
   });
 
+  test('short calls are for the interactive worker, transfers are not', () {
+    final short = <Request<Object?>>[
+      ListDirectory(file),
+      Stat(file),
+      StatVfs(file),
+      Readlink(file),
+      Mkdir(file),
+      Rmdir(file),
+      DeleteFile(file),
+      Link(file, other),
+      Symlink(other, file, directory: false),
+    ];
+    for (final request in short) {
+      expect(request.isInteractive, isTrue, reason: '${request.runtimeType}');
+    }
+    final transfers = <Request<Object?>>[
+      ReadFile(file),
+      OpenRead(file, 0, short.length),
+      ReadHandle(short.length, 0, 1),
+      ReadHandleInto(short.length, 0, 1),
+      WriteFile(file, 1),
+      WriteHandle(short.length, 1, 0),
+      CopyChunks(short.length, 2, 0, 1),
+    ];
+    for (final request in transfers) {
+      expect(request.isInteractive, isFalse, reason: '${request.runtimeType}');
+    }
+  });
+
   test('the removal of a directory holds what is below it', () {
     expect(Rmdir(file).conflicts, [file]);
     expect(Rmdir(file).coversTree, isTrue);

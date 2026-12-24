@@ -210,17 +210,6 @@ external int smb2_copychunk(
 @ffi.Native<ffi.Void Function(ffi.Pointer<smb2_context>)>()
 external void smb2_destroy_context(ffi.Pointer<smb2_context> smb2);
 
-/// smb2_opendir() and smb2_opendir_async() return the listing without waiting
-/// for the server to close the directory. Until then the server may refuse to
-/// remove or replace it on another connection.
-@ffi.Native<ffi.Int Function(ffi.Pointer<smb2_context>, ffi.Pointer<smb2dir>)>(
-  isLeaf: true,
-)
-external int smb2_dir_is_closing(
-  ffi.Pointer<smb2_context> smb2,
-  ffi.Pointer<smb2dir> smb2dir$1,
-);
-
 /// Sync call to disconnect from a share/
 @ffi.Native<ffi.Int Function(ffi.Pointer<smb2_context>)>()
 external int smb2_disconnect_share(ffi.Pointer<smb2_context> smb2);

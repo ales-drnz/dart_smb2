@@ -3,7 +3,7 @@
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
 /// The pool on a link that is slow but works: replies that take longer than
-/// the timeout to arrive, and what a listing leaves on the server.
+/// the timeout to arrive, and what a failure leaves on the server.
 @Tags(['integration'])
 library;
 
@@ -166,29 +166,10 @@ void main() {
     }
   });
 
-  group('a directory listed', () {
-    test('is read once, however large', () async {
-      final dir = Directory(hostPath(scratch.path('huge')))..createSync();
-      for (var i = 0; i < 12000; i++) {
-        File('${dir.path}/${'$i'.padLeft(60, 'x')}').createSync();
-      }
-      final pool = await connectPool(workers: 1, host: proxy.host);
-      try {
-        final before = proxy.receivedBytes;
-        expect(
-          await pool.listDirectory(scratch.path('huge')),
-          hasLength(12000),
-        );
-        // About 200 bytes an entry.
-        expect(proxy.receivedBytes - before, lessThan(12000 * 240));
-      } finally {
-        await pool.disconnect();
-      }
-    });
-
-    test('can be removed and made again at once, on any connection', () async {
-      // The requests of one connection reach the server late, the close of
-      // a listing among them.
+  test(
+    'a directory just listed can be removed and made again at once',
+    () async {
+      // The requests of one connection reach the server late.
       proxy.oneRequestDelay = const Duration(milliseconds: 100);
       final pool = await connectPool(workers: 3, host: proxy.host);
       try {
@@ -206,6 +187,50 @@ void main() {
       } finally {
         await pool.disconnect();
       }
-    });
+    },
+  );
+
+  test('a removal that fails again and again does not reconnect without '
+      'end', () async {
+    final local = File('${Directory.systemTemp.createTempSync('smb2').path}/up')
+      ..writeAsBytesSync(Uint8List(3000000));
+    addTearDown(() => local.parent.deleteSync(recursive: true));
+    final pool = await connectPool(workers: 1, host: proxy.host);
+    try {
+      // The server drops the line at the data of a write, and from then on
+      // at every request that names the temporary file.
+      final name = [
+        for (final c in '.part-'.codeUnits) ...[c, 0],
+      ];
+      var broken = false;
+      proxy.onRequest = (data) {
+        if (data.length > 8000) broken = true;
+        if (broken && (data.length > 8000 || _contains(data, name))) {
+          Timer.run(proxy.drop);
+        }
+      };
+      await expectLater(
+        pool.uploadFile(local.path, scratch.path('never')),
+        throwsA(isA<Smb2Exception>()),
+      );
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final before = Worker.debugSpawns;
+      await Future<void>.delayed(const Duration(seconds: 3));
+      expect(Worker.debugSpawns - before, lessThan(5));
+    } finally {
+      proxy.onRequest = null;
+      await pool.disconnect();
+    }
   });
+}
+
+bool _contains(List<int> data, List<int> what) {
+  for (var i = 0; i + what.length <= data.length; i++) {
+    var k = 0;
+    while (k < what.length && data[i + k] == what[k]) {
+      k++;
+    }
+    if (k == what.length) return true;
+  }
+  return false;
 }

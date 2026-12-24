@@ -792,48 +792,6 @@ T _within<T>(Smb2Client client, int seconds, T Function() body) {
   }
 }
 
-/// A listed directory that the server had not closed yet when libsmb2 had
-/// the whole listing.
-@internal
-final class ClosingDir {
-  final Smb2Client _client;
-  final Pointer<smb2dir> _dir;
-
-  ClosingDir._(this._client, this._dir);
-
-  /// Whether the reply to the close is still to come. Not once the client
-  /// has disconnected, which freed the listing too.
-  bool get isClosing =>
-      _client._ctx != nullptr && smb2_dir_is_closing(_client._ctx, _dir) != 0;
-
-  /// Frees the listing.
-  void free() {
-    if (_client._ctx != nullptr) smb2_closedir(_client._ctx, _dir);
-  }
-}
-
-/// The listing of [path], and with the ids of its `.` and `..`; [keep] gets
-/// the directory when the server is still closing it.
-@internal
-(int, int, List<Smb2DirEntry>) listKeeping(
-  Smb2Client client,
-  String path,
-  void Function(ClosingDir dir) keep,
-) => client._list(path, keep: keep);
-
-/// Reads the replies that have come, without waiting for any. A connection
-/// that fails is closed: the next call finds it so.
-@internal
-void serveArrived(Smb2Client client) {
-  final ctx = client._ctx;
-  if (ctx == nullptr) return;
-  final fd = smb2GetFd(ctx);
-  if (fd < 0) return;
-  final revents = pollSocket(fd, smb2_which_events(ctx), 0);
-  // With no events this only expires the requests past their timeout.
-  if (smb2_service(ctx, revents < 0 ? 0 : revents) < 0) smb2_close_context(ctx);
-}
-
 /// Closes [client]'s socket and frees the connection without a request to
 /// the server: for a line that answers nothing, where each would wait for
 /// its timeout.
