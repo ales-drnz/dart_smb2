@@ -143,4 +143,4 @@ final pool = await Smb2Pool.connect(
 );
 ```
 
-There is also `pipelined`, a mode in which each connection carries several requests at once. It is tested against Samba, with the same tests as the default mode. The [connect](https://pub.dev/documentation/dart_smb2/latest/dart_smb2/Smb2Pool/connect.html) reference describes it, together with the remaining options.
+There is also `pipelined`, a mode in which each connection carries several requests at once. It is tested against Samba: every test in which the mode can make a difference runs with it as well. The [connect](https://pub.dev/documentation/dart_smb2/latest/dart_smb2/Smb2Pool/connect.html) reference describes it, together with the remaining options.
