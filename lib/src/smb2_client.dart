@@ -235,7 +235,8 @@ final class Smb2Client implements Finalizable {
   ///
   /// Paths in later calls are relative to the share root; `''` is the root
   /// itself. [timeout] bounds every request, this one included; a request
-  /// that runs out of it fails with [Smb2ErrorType.timeout].
+  /// that runs out of it fails with [Smb2ErrorType.timeout]. A reply that is
+  /// still arriving, on a slow link, is waited for beyond it.
   /// [connectTimeout], when given, bounds the connection instead (the TCP
   /// connect, the negotiation, the logon and the tree connect), so a host
   /// that does not answer is given up sooner than a slow request.

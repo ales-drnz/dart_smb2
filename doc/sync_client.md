@@ -55,7 +55,7 @@ A client belongs to the isolate that created it, so return the results and not t
 The client is a single connection, and leaves to you some things that the pool takes care of:
 
 - **It does not reconnect.** After a network failure, call `connect` again and repeat what you were doing.
-- **It cannot be cancelled.** A call ends when the server answers or the `timeout` runs out.
+- **It cannot be cancelled.** A call ends when the server answers or the `timeout` runs out. An answer that is still arriving is waited for.
 - **It has only the basic calls.** There is no `uploadFile`, `downloadToFile`, `copy` or `copyTree`, and `mkdir` and `rmdir` work on one folder at a time.
 
 If you need any of these, use a pool. It works in a script too.
