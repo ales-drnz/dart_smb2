@@ -18,7 +18,8 @@
 # What keeps it from checking fails it too: a shallow clone, no tag, an issue
 # GitHub does not give in three tries. Needs gh and GH_TOKEN, with read access
 # to issues and pull requests; GITHUB_REPOSITORY is the repository a bare #7
-# belongs to. Tested by credit_check_test.sh.
+# belongs to; TAGS the tags of the versions, v* by default (dart_smb2 also has
+# the libsmb2-rN of the libraries). Tested by credit_check_test.sh.
 set -euo pipefail
 
 repo="${GITHUB_REPOSITORY:?}"
@@ -29,7 +30,7 @@ if [[ "$(git rev-parse --is-shallow-repository)" != false ]]; then
   exit 1
 fi
 # The tag before this commit: on a tagged commit, the version before it.
-if ! last="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null)"; then
+if ! last="$(git describe --tags --match "${TAGS:-v*}" --abbrev=0 HEAD^ 2>/dev/null)"; then
   echo "::error title=CHANGELOG::no tag before this commit: were the tags fetched?"
   exit 1
 fi

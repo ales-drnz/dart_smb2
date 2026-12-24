@@ -80,6 +80,13 @@ check 'a bot needs no credit' 0
 repo 'Fix, closes #7' -
 check 'no entry yet: nothing to check' 0 'nothing to check'
 
+repo 'Fix, closes #7' '- Fixed.'
+git tag libsmb2-r1 && git commit -q --allow-empty -m 'After the tag'
+check 'a tag of another kind is not the last version' 1 'opened by alice'
+repo 'Fix, closes #7' '- Fixed.'
+git tag libsmb2-r1 v1^{} && git tag -d v1 >/dev/null
+TAGS='libsmb2-r*' check 'TAGS names the tags of the versions' 1 'opened by alice'
+
 repo 'Fix, closes #404' '- Fixed.'
 check 'an issue that cannot be read fails' 1 'could not be read'
 repo 'Fix, closes #7' "$thanks"

@@ -4,8 +4,8 @@
 # Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 #
 # Tests .github/scripts/android_integration_tests.sh on a made-up flutter: an
-# attempt without a test result is tried again, one that hangs after a
-# result or fails ends at once, and so does the third.
+# attempt that starts no test is tried again, one that hangs in a
+# test or fails ends at once, and so does the third.
 #
 #   bash test/ci/android_integration_tests_test.sh
 set -euo pipefail
@@ -22,9 +22,11 @@ echo "$*" > "$SCRATCH/args"
 echo "Installing build/app/outputs/flutter-apk/app-debug.apk..."
 case "$(sed -n "${n}p" "$SCRATCH/plan")" in
   mute) sleep 30 ;;
-  hang) echo "✅ offline libsmb2 loads"; sleep 30 ;;
-  fail) echo "❌ offline libsmb2 loads"; exit 1 ;;
-  pass) echo "✅ offline libsmb2 loads" ;;
+  stuck) echo "00:00 +0: loading integration_test/app_test.dart"
+    echo "00:01 +0: offline libsmb2 loads"; sleep 30 ;;
+  hang) echo "00:01 +1: offline libsmb2 loads"; sleep 30 ;;
+  fail) echo "00:01 +0 -1: offline libsmb2 loads"; exit 1 ;;
+  pass) echo "00:01 +1: offline libsmb2 loads" ;;
 esac
 CMD
 printf '#!/usr/bin/env bash\n' > "$scratch/bin/adb"
@@ -41,9 +43,10 @@ check() { # name, code, runs, what flutter does each time
 }
 check "a run that passes" 0 1 pass
 expect_eq "flutter gets the device and the arguments" \
-  "test integration_test -d emulator-5554 --dart-define=A=b" "$(cat "$scratch/args")"
+  "test --reporter expanded integration_test -d emulator-5554 --dart-define=A=b" "$(cat "$scratch/args")"
 check "a mute run is tried again" 0 2 mute pass
 check "a run that fails is not" 1 1 fail pass
 check "nor one that hangs after a result" 1 1 hang pass
+check "nor one that hangs inside its first test" 1 1 stuck pass
 check "three mute runs fail" 1 3 mute mute mute pass
 finish
