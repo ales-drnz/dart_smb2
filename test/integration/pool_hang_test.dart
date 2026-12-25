@@ -94,7 +94,7 @@ void main() {
         await pool.disconnect();
         await other.disconnect();
       }
-    });
+    }, skip: noTakeover);
 
     test('a line cut in the middle of a batch of copies leaves every file and '
         'no temporary one', () async {
@@ -304,7 +304,7 @@ void main() {
         await p.disconnect();
         await direct.disconnect();
       }
-    });
+    }, skip: noWatch);
 
     test('a dropped connection reconnects and reports an overflow', () async {
       final direct = await connectPool(workers: 1);
@@ -344,6 +344,6 @@ void main() {
         await p.disconnect();
         await direct.disconnect();
       }
-    });
+    }, skip: noWatch);
   });
 }

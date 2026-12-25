@@ -249,7 +249,7 @@ void main() {
         await pool.closeHandle(h);
       }
       expect(await worker.handleCount(), 0);
-    });
+    }, skip: noSymlink);
 
     test('whole-file reads and ranges come back whole', () async {
       final reads = await Future.wait([
@@ -614,7 +614,9 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
       proxy.releaseReplies();
       expect((await stat).size, big);
-      expect((await listing).firstWhere((e) => e.name == 'Ordered').size, big);
+      final listed = (await listing).firstWhere((e) => e.name == 'Ordered');
+      // NTFS puts the size in the directory once the file is closed.
+      if (server.kind != ServerKind.windows) expect(listed.size, big);
       expect(sameBytes(await whole, bigData), isTrue);
       await write;
       await times;
@@ -623,6 +625,8 @@ void main() {
       await pool.closeHandle(h);
       await pool.rename(path, moved);
       expect(await pool.fileSize(moved), big);
+      final closed = await pool.listDirectory(scratch.dir);
+      expect(closed.firstWhere((e) => e.name == 'ordered_moved').size, big);
     });
 
     test('writes, a truncation and a close of a handle keep order', () async {
@@ -784,7 +788,7 @@ void main() {
       proxy.releaseReplies();
       await eventually(() async => w.load == 0 && await w.handleCount() == 0);
       await eventually(() async => await openCountOn(path) == 0);
-    });
+    }, tags: 'samba-only');
 
     test('a read sent after its close fails as closed', () async {
       final h = await pool.openFile(bigFile);

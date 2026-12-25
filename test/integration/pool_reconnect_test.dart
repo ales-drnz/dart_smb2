@@ -313,9 +313,11 @@ void main() {
 
   group('reconnect', () {
     test('a call made during a reconnect waits for it', () async {
-      final pool = await connectPool(workers: 1);
+      final pool = await connectPool(workers: 1, host: proxy.host);
       try {
         final old = poolWorkers(pool).single;
+        // The new worker takes a while to connect, on a fast server too.
+        proxy.requestDelay = const Duration(milliseconds: 100);
         await old.failNext(1);
         final failing = pool.stat(seedFile);
         // Right as the old worker dies, while the new one connects.

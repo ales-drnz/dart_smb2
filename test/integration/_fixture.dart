@@ -2,9 +2,10 @@
 // All rights reserved.
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
-/// Shared setup of the integration suites: the Samba container's settings
-/// (from `.env.test`, or the defaults of `.env.test.example`), connected
-/// clients and pools, and a scratch directory per suite on the share.
+/// Shared setup of the integration suites: the server's settings (the Samba
+/// container's from `.env.test`, or the defaults of `.env.test.example`;
+/// the environment names another server), connected clients and pools, and a
+/// scratch directory per suite on the share.
 library;
 
 import 'dart:async';
@@ -26,17 +27,49 @@ const seedFile = 'dart_smb2_seed.bin';
 /// Size of [seedFile].
 const seedSize = 1024 * 1024;
 
-/// The Samba container's settings.
+/// What answers at [server]: a test that a server cannot run says so by it.
+enum ServerKind {
+  /// The container of docker-compose.yml, which the tests can `docker exec`
+  /// into (tag `samba-only`).
+  samba,
+
+  /// The SMB server of the Linux kernel (.github/scripts/smb_server_ksmbd.sh).
+  ksmbd,
+
+  /// The SMB server of Windows (.github/scripts/smb_server_windows.ps1).
+  windows,
+}
+
+/// The settings of the server the suites run against.
 final class TestServer {
-  final String host;
+  final ServerKind kind;
+
+  /// The server's name or address, without the port.
+  final String address;
+
   final int port;
   final String share;
   final String user;
   final String password;
 
-  const TestServer(this.host, this.port, this.share, this.user, this.password);
+  /// The directory of this machine that [share] shares.
+  final String shareDir;
+
+  /// The name of the container, for a server that runs in one.
+  final String container;
+
+  TestServer._(Map<String, String> env)
+    : kind = ServerKind.values.byName(env['SMB2_SERVER'] ?? 'samba'),
+      address = env['SMB2_HOST'] ?? '127.0.0.1',
+      port = int.parse(env['SMB2_HOST_PORT'] ?? '445'),
+      share = env['SMB2_SHARE'] ?? 'public',
+      user = env['SMB2_USER'] ?? 'testuser',
+      password = env['SMB2_PASS'] ?? 'testpass',
+      shareDir = env['SMB2_SHARE_DIR'] ?? 'test/integration/volumes/share',
+      container = env['SMB2_CONTAINER'] ?? 'dart-smb2-test';
 
   /// Reads `test/integration/.env.test`, falling back to the example file.
+  /// A variable of the environment wins over the file's.
   factory TestServer.load() {
     var file = File('test/integration/.env.test');
     if (!file.existsSync()) file = File('test/integration/.env.test.example');
@@ -47,25 +80,44 @@ final class TestServer {
       if (t.isEmpty || t.startsWith('#') || eq <= 0) continue;
       env[t.substring(0, eq).trim()] = t.substring(eq + 1).trim();
     }
-    final port = env['SMB2_HOST_PORT'] ?? '445';
-    return TestServer(
-      port == '445' ? '127.0.0.1' : '127.0.0.1:$port',
-      int.parse(port),
-      env['SMB2_SHARE'] ?? 'public',
-      env['SMB2_USER'] ?? 'testuser',
-      env['SMB2_PASS'] ?? 'testpass',
-    );
+    return TestServer._({...env, ...Platform.environment});
   }
+
+  /// [address], with the port when it is not 445.
+  String get host => port == 445 ? address : '$address:$port';
 }
 
 /// The server of this run.
 final server = TestServer.load();
 
-/// The share of the container that allows guests (docker-compose.yml): the
-/// directory of [TestServer.share], read only.
+/// Why a test that watches a directory is skipped, null where it runs.
+final String? noWatch = server.kind == ServerKind.ksmbd
+    ? 'ksmbd reports no changes (STATUS_NOT_IMPLEMENTED)'
+    : null;
+
+/// Why a test that makes a symbolic link over SMB is skipped, null where it
+/// runs.
+final String? noSymlink = server.kind == ServerKind.ksmbd
+    ? 'ksmbd makes no symbolic links over SMB (STATUS_NOT_SUPPORTED)'
+    : null;
+
+/// Why a test whose reconnect closes the lost session on the server is
+/// skipped, null where it runs.
+final String? noTakeover = server.kind == ServerKind.ksmbd
+    ? 'ksmbd counts its sessions from 1, and the pool names no lost session '
+          'with an id that small'
+    : null;
+
+/// Why a test that logs on as a guest is skipped, null where it runs.
+final String? noGuest = server.kind == ServerKind.windows
+    ? 'Windows Server refuses guests and anonymous logons'
+    : null;
+
+/// The share that allows guests (docker-compose.yml): the directory of
+/// [TestServer.share], read only.
 const guestShare = 'guest';
 
-/// The container's account whose password is empty (docker-compose.yml).
+/// The account whose password is empty (docker-compose.yml).
 const emptyPasswordUser = 'nopass';
 
 /// A connected sync client.
@@ -82,18 +134,8 @@ Smb2Client connectClient() => Smb2Client()
 final bool pipelinedRun = Platform.environment['SMB2_TEST_PIPELINED'] == '1';
 
 /// The name of the Samba container, for `docker exec`: `dart-smb2-test`,
-/// or `SMB2_CONTAINER` from `.env.test` for a container of another name.
-final String containerName = () {
-  var file = File('test/integration/.env.test');
-  if (!file.existsSync()) file = File('test/integration/.env.test.example');
-  for (final line in file.readAsLinesSync()) {
-    final t = line.trim();
-    if (t.startsWith('SMB2_CONTAINER=')) {
-      return t.substring('SMB2_CONTAINER='.length).trim();
-    }
-  }
-  return 'dart-smb2-test';
-}();
+/// or `SMB2_CONTAINER` for a container of another name.
+final String containerName = server.container;
 
 /// A connected pool, to the server or to [host] (a [TcpProxy]'s),
 /// pipelined when [pipelined] is set or, by default, in a [pipelinedRun].
@@ -139,13 +181,13 @@ Future<List<Smb2ChangeEvent>> collect(
   return got;
 }
 
-/// Where [sharePath] lies on this machine: the share is a bind mount of
-/// `volumes/share`, so a test can make what SMB cannot, such as a
-/// symbolic link that Samba follows.
-String hostPath(String sharePath) =>
-    'test/integration/volumes/share/$sharePath';
+/// Where [sharePath] lies on this machine: the share is a local directory
+/// (a bind mount in the container), so a test can make what SMB cannot, such
+/// as a symbolic link that Samba follows.
+String hostPath(String sharePath) => '${server.shareDir}/$sharePath';
 
-/// The handles open on [sharePath] in the container, from `smbstatus`.
+/// The handles open on [sharePath] in the container, from `smbstatus`
+/// (tag `samba-only`).
 Future<int> openCountOn(String sharePath) async {
   final status = await Process.run('docker', [
     'exec',
@@ -159,7 +201,8 @@ Future<int> openCountOn(String sharePath) async {
 }
 
 /// The sessions [user] has open on the container, from `smbstatus`: a line
-/// each, with the dialect, the encryption and the signing.
+/// each, with the dialect, the encryption and the signing (tag
+/// `samba-only`).
 Future<List<String>> sessionsOf(String user) async {
   final status = await Process.run('docker', [
     'exec',
@@ -232,9 +275,9 @@ enum ProxyMode {
   blackhole,
 }
 
-/// A TCP proxy in front of the Samba container that a test can break:
-/// cut its connections, freeze them, or refuse or swallow new ones. Pools
-/// reach it at [host].
+/// A TCP proxy in front of the server that a test can break: cut its
+/// connections, freeze them, or refuse or swallow new ones. Pools reach it
+/// at [host].
 final class TcpProxy {
   final ServerSocket _server;
   final List<_Link> _links = [];
@@ -293,7 +336,7 @@ final class TcpProxy {
         // ignore: close_sinks, the link closes it
         final Socket upstream;
         try {
-          upstream = await Socket.connect('127.0.0.1', server.port);
+          upstream = await Socket.connect(server.address, server.port);
         } on SocketException {
           client.destroy();
           return;

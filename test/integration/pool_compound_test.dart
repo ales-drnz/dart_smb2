@@ -142,7 +142,7 @@ void main() {
         ], data.sublist(7, 2000)),
         isTrue,
       );
-    });
+    }, skip: noSymlink);
 
     test('a missing file fails as through a handle', () async {
       await expectLater(
@@ -276,11 +276,13 @@ void main() {
         }
         final data = pattern(400, 5);
         client.writeFile(scratch.path('c_target'), data);
-        client.symlink('c_target', scratch.path('c_link'));
-        expect(
-          sameBytes(client.readFile(scratch.path('c_link')), data),
-          isTrue,
-        );
+        if (noSymlink == null) {
+          client.symlink('c_target', scratch.path('c_link'));
+          expect(
+            sameBytes(client.readFile(scratch.path('c_link')), data),
+            isTrue,
+          );
+        }
         client.writeFileRange(
           scratch.path('c_range'),
           pattern(4, 1),

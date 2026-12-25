@@ -10,8 +10,8 @@
 // pool drives it end to end. The host suites in test/ cover the Dart side
 // in depth; this one stays shallow and checks what changes per platform.
 //
-// The offline group runs everywhere. The server group runs when the test
-// is given a server:
+// The offline group runs everywhere. The server group runs with a plain pool
+// and with a pipelined one, when the test is given a server:
 //
 //   flutter test integration_test -d <device> \
 //     --dart-define=SMB2_TEST_HOST=10.0.2.2 \
@@ -117,7 +117,14 @@ void main() {
     });
   });
 
-  group('server', () {
+  _serverGroup(pipelined: false);
+  _serverGroup(pipelined: true);
+}
+
+/// The pool against the server, with workers that make one call at a time or
+/// with [pipelined] ones.
+void _serverGroup({required bool pipelined}) {
+  group('server (pipelined: $pipelined)', () {
     late Smb2Pool pool;
     late String dir;
 
@@ -128,6 +135,7 @@ void main() {
         user: _user,
         password: _pass,
         workers: 2,
+        pipelined: pipelined,
         timeout: const Duration(seconds: 15),
       );
       dir = 'zz_device_${DateTime.now().microsecondsSinceEpoch}';

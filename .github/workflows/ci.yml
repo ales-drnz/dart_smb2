@@ -65,8 +65,8 @@ env:
 # days.
 
 jobs:
-  # Decides whether the heavy jobs (Integration, Hostile server, Coverage
-  # with integration, Device, the canary and the builds of the forks) have
+  # Decides whether the heavy jobs (Integration, on every server, Hostile
+  # server, Coverage with integration, Device, the canary and the builds of the forks) have
   # anything to check. They are skipped, not left out, so their checks
   # still report: for a change to the docs alone (any Markdown file, imgs,
   # doc, tool/diagrams, LICENSE, NOTICE) on top of a commit that passed,
@@ -324,6 +324,57 @@ jobs:
       - name: Samba logs
         if: failure()
         run: docker logs dart-smb2-test
+
+  # The same suites against servers that are not Samba, on the runner
+  # itself: ksmbd, the server of the Linux kernel
+  # (.github/scripts/smb_server_ksmbd.sh), and the one of Windows Server
+  # (.github/scripts/smb_server_windows.ps1). The tests that look into the
+  # Samba container stay out (tag samba-only, dart_test.yaml).
+  servers:
+    name: Integration on ${{ matrix.server }} (${{ matrix.mode }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [ksmbd, Windows Server]
+        mode: [sync, pipelined]
+        include:
+          - server: ksmbd
+            os: ubuntu-26.04
+          - server: Windows Server
+            os: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - uses: ./.github/actions/libsmb2-from-run
+        with:
+          run-id: ${{ needs.changes.outputs.run }}
+          token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
+          pubspecs: pubspec.yaml
+      - name: Start ksmbd and seed the share
+        if: matrix.server == 'ksmbd'
+        run: .github/scripts/smb_server_ksmbd.sh
+      - name: Start the Windows SMB server and seed the share
+        if: matrix.server == 'Windows Server'
+        shell: pwsh
+        run: .github/scripts/smb_server_windows.ps1
+      - name: dart test
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          preset=other-server
+          if [[ "$MODE" == pipelined ]]; then
+            preset=pipelined,other-server
+            export SMB2_TEST_PIPELINED=1
+          fi
+          dart test -P "$preset" test/integration
+      - name: Kernel log
+        if: failure() && matrix.server == 'ksmbd'
+        run: sudo dmesg | tail -n 200
 
   # test/hostile against libsmb2-scripts' fake SMB2 server
   # (verify/hostile/hostile_server.py), at the commit that built the
