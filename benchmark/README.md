@@ -121,6 +121,7 @@ it.
 | `copy_tree` | `copyTree` of 200 files of 16 KiB | ms |
 | `upload_small` | `uploadFile` of 60 new files of 20 KiB at once | ms |
 | `rmdir_tree` | recursive `rmdir` of 20 directories of 10 files | ms |
+| `cold` | what an app asks as it opens, each on a new pool: nothing, a `stat`, 8 of them, a listing and 12 files, 40 files, `tree`, the first piece of a stream | ms from before `connect` |
 
 The first eight run by default; `--tests all` runs every one. Each timed
 test makes one untimed call first. The per-call tests take `--reps` ×

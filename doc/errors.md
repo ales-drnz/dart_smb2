@@ -86,8 +86,8 @@ Downloads, streams and reads through a handle also wait for the network to retur
 If a network failure does reach your code, the pool could not get through this time. Keep the pool, because it goes on trying. Show the user a message, and when they ask to try again, repeat the call. You can also have the pool try at once, for example when the device is back on Wi-Fi:
 
 ```dart
-final connected = await pool.checkConnections();
-if (connected) await openFolder(currentPath);
+await pool.checkConnections();
+await openFolder(currentPath);
 ```
 
 A NAS that has just started may answer before its shares are ready. The pool then tries again after 1, 2, 4 and up to 32 seconds, as it does for the network.

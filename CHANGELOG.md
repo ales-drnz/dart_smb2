@@ -7,17 +7,20 @@
 **Changed**
 - `connect` returns after the first login and the other workers join later, so a wrong password counts as one failed login instead of five.
 - A server that accepts fewer connections than `workers` no longer makes `connect` fail: the pool works with those it has.
-- The first piece of `streamFile` is 960 KiB at most, so playback starts sooner on a slow connection.
+- The first piece of `streamFile` is 960 KiB at most, whatever `chunkSize` is, so playback starts sooner on a slow connection.
 - `pauseChecks` and `checkConnections` now apply to watches too.
 - libsmb2 is now [libsmb2-r26](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r26).
 
 **Fixed**
-- A file that is replaced while you read or write it no longer mixes with the new one after a reconnect: the call fails with `io`.
+- After a reconnect, a call on an open file fails with `io` if another file has taken its place, instead of going on in the new one; a file made again with the id of the old one can still go unnoticed.
+- `readFile` and `readFileRange` no longer return a mix of two files when the file is replaced while they read it.
+- `uploadFile`, `copy`, `writeFile` and the other whole writes fail with `diskFull` when the server finds its disk full only as it closes the file, and an upload or a copy then leaves the old file in place.
 - A read through a handle goes on through another worker when its own cannot reconnect.
 - A share that is missing while the server starts is found again within seconds, no longer after five minutes.
 - `checkConnections` frees the reads that were waiting on a dead connection.
 - On Windows, a large upload no longer loses its connection when the server is slow to take the data.
 - `writeFileRange` far past the end of a file no longer fails on Windows Server.
+- Replies that came before the server reset the connection are no longer lost.
 - With `pipelined`, a call no longer waits for the reads in flight when the server sends faster than the app takes the data.
 - On ksmbd, renaming or deleting a file right after leaving its stream no longer fails with `inUse`.
 

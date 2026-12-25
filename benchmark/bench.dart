@@ -56,6 +56,7 @@ const _allTests = [
   'copy_tree',
   'upload_small',
   'rmdir_tree',
+  'cold',
 ];
 
 /// The round trips per call the smoke check allows, by test.
@@ -516,6 +517,37 @@ int _checkSmoke() {
   return failed ? 1 : 0;
 }
 
+/// What an app asks as it opens, each on a pool of its own, in ms from
+/// before the connect to the last answer.
+final _coldCalls = <String, Future<void> Function(Smb2Pool pool)>{
+  'connect': (_) async {},
+  'stat': (pool) => pool.stat(_small(0)),
+  'stats': (pool) =>
+      Future.wait([for (var i = 0; i < 8; i++) pool.stat(_small(i))]),
+  'screen': (pool) async {
+    await pool.listDirectory(_probeDir);
+    await Future.wait([for (var i = 0; i < 12; i++) pool.readFile(_small(i))]);
+  },
+  'reads': (pool) =>
+      Future.wait([for (var i = 0; i < 40; i++) pool.readFile(_small(i))]),
+  'tree': (pool) =>
+      pool.streamDirectory('bench/tree', recursive: true).drain<void>(),
+  'stream': (pool) => pool.streamFile(_big).first,
+};
+
+Future<double> _cold(Future<void> Function(Smb2Pool pool) calls) async {
+  final sw = Stopwatch()..start();
+  final pool = await _connect(
+    _measuringLocal ? _args['local-host']! : _arg('host', '127.0.0.1'),
+  );
+  await calls(pool);
+  final ms = sw.elapsedMicroseconds / 1000;
+  // The logins still under way are not of the next measurement.
+  await Future<void>.delayed(const Duration(milliseconds: 500));
+  await pool.disconnect();
+  return ms;
+}
+
 Future<void> _run(
   Smb2Pool pool,
   String test, {
@@ -589,6 +621,13 @@ Future<void> _run(
         'ms',
         extra: {'bytes': _smallSize},
       );
+    case 'cold':
+      for (final MapEntry(:key, :value) in _coldCalls.entries) {
+        await _cold(value);
+        _emit('$test:$key', [
+          for (var r = 0; r < reps; r++) await _cold(value),
+        ], 'ms');
+      }
     case 'seq_read':
       await _stream(pool, min(bigMib, 8));
       _emit(

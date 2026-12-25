@@ -82,9 +82,9 @@ await for (final chunk in pool.streamFile('Albums/Night Ferry/01.flac')) {
 }
 ```
 
-You get the file in chunks of 4 MiB, in order. The stream reads a little ahead of you, so the next chunk is usually there when you ask for it. If your code is slower than the network, the stream waits, and memory does not fill up.
+You get the file in chunks of 4 MiB, in order. The first one has 960 KiB at most, so that playback starts sooner: if you need the position of a chunk, add up the lengths of those before it. The stream reads a little ahead of you, so the next chunk is usually there when you ask for it. If your code is slower than the network, the stream waits, and memory does not fill up.
 
-<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/stream.svg" width="100%" alt="streamFile reads two chunks of 4 MiB ahead of your listener: 12 MiB in memory at most, or 8 MiB on a pool of one worker that is not pipelined, which keeps one ahead. In the example the listener takes 150 ms over chunk 3, and no new read is sent until it is done."></picture>
+<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/stream.svg" width="100%" alt="streamFile gives a first chunk of 960 KiB, then reads two of 4 MiB ahead of your listener: 12 MiB in memory at most, or 8 MiB on a pool of one worker that is not pipelined, which keeps one ahead. In the example the listener takes 150 ms over chunk 3, and no new read is sent until it is done."></picture>
 
 To begin in the middle, for example when the user seeks, pass `start`. With `end` as well, you get only that range, which is what you need to answer an HTTP range request:
 

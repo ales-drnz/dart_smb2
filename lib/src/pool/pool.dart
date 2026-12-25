@@ -73,7 +73,9 @@ final class Smb2Pool extends _PoolCore
   /// Completes once the first worker has connected; the others join behind
   /// it, in parallel, so bad credentials cost one failed login. When the
   /// server refuses some of them (a limit on the connections), the pool
-  /// works with those it has and tries one more every five minutes.
+  /// works with those it has. It tries the others again after 1, 2, 4 and
+  /// up to 32 seconds, or one every five minutes when it is the login that
+  /// is refused.
   ///
   /// [timeout] bounds every request a worker makes, the connection
   /// included; a request that runs out of it fails with

@@ -1,10 +1,22 @@
+# Migrating to 0.7.7
+
+Your code keeps building. Read on if it works out positions from `chunkSize`, or if it relies on a read failing soon after the network goes.
+
+## What behaves differently
+
+- **The first piece of `streamFile` is smaller.** It has 960 KiB at most, whatever `chunkSize` is. Add up the lengths of the pieces to know where you are.
+- **Reads wait for the network.** After a lost connection, a download, a stream or a read through a handle goes on trying for 30 seconds. `resumeWithin: Duration.zero` gives you the error as soon as before.
+- **`connect` returns after the first connection.** The others join a moment later, and a server that accepts fewer no longer makes it fail.
+- **A replaced file is an error.** After a reconnect the call fails with `io`, where it used to go on in the new file.
+- **A disk found full at the end is an error.** An upload, a copy or a whole write fails with `diskFull` when the server says so only as it closes the file.
+
 # Migrating to 0.7.0
 
 Your code keeps building. Read on if your server limits the number of connections.
 
 ## If your server limits connections
 
-A pool now opens five connections instead of four, and `connect` fails if the server refuses one. To go back to four:
+A pool now opens five connections instead of four, and `connect` fails if the server refuses one. From 0.7.7 it works with those it gets. To go back to four:
 
 ```dart
 final pool = await Smb2Pool.connect(
