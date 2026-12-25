@@ -6,6 +6,7 @@
 
 **Changed**
 - `connect` returns after the first login and the other workers join later, so a wrong password counts as one failed login instead of five.
+- After a lost connection, a read fails only once `resumeWithin` has passed, even with a shorter `timeout`.
 - A server that accepts fewer connections than `workers` no longer makes `connect` fail: the pool works with those it has.
 - The first piece of `streamFile` is 960 KiB at most, whatever `chunkSize` is, so playback starts sooner on a slow connection.
 - `pauseChecks` and `checkConnections` now apply to watches too.

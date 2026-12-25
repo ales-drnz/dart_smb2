@@ -60,7 +60,7 @@ const _allTests = [
 ];
 
 /// The round trips per call the smoke check allows, by test.
-const _smokeLimits = {'small_read': 1.5, 'list_small': 2.5};
+const _smokeLimits = {'small_read': 1.5, 'list_small': 1.5};
 
 /// The layout of the seed, under `bench/` on the share.
 const _flatCount = 10000;
