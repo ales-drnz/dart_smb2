@@ -454,6 +454,9 @@ Future<void> main(List<String> argv) async {
     final h? => await _connect(h),
     null => null,
   };
+  // The workers after the first join while nobody waits for them: their
+  // logins would count in the first measurement.
+  await Future<void>.delayed(const Duration(seconds: 3));
   final scratch =
       'bench/out/run_${pid}_${DateTime.now().millisecondsSinceEpoch}';
   final local = await Directory.systemTemp.createTemp('dart_smb2_bench');
