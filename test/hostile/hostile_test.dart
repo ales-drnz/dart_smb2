@@ -147,6 +147,33 @@ final smallMaxCases = <Case>[
   ('neg_max_sizes_65536', 'pstream', ok(300000)),
 ];
 
+/// A whole read that takes more than one open is of one file, the last, when
+/// another takes its place in between: 0x42 is each byte of the second.
+final replacedCases = <Case>[
+  for (final by in ['', 'y', 'p']) ...[
+    ('replaced_between_opens', '${by}readbytes', ok([300000, 0x42])),
+    ('replaced_after_short_read', '${by}readbytes', ok([300000, 0x42])),
+    ('replaced_after_short_read', '${by}rangebytes', ok([200000, 0x42])),
+  ],
+];
+
+/// A server may find its disk full only when the file is closed. What the
+/// package wrote whole then fails, and an upload leaves the file it was to
+/// replace.
+final diskFullCases = <Case>[
+  for (final op in [
+    'writefile',
+    'writechunked',
+    'ywritefile',
+    'pwritefile',
+    'yupload',
+    'pupload',
+    'ycopy',
+    'pcopy',
+  ])
+    ('close_disk_full', op, fails('diskFull')),
+];
+
 String get _hostileDir {
   final d = Platform.environment['DART_SMB2_HOSTILE_DIR'];
   if (d == null || d.isEmpty) {
@@ -237,6 +264,8 @@ void main() {
     ('a short first read is not the end of the file', shortReadCases),
     ('a delete the server denies', deleteCases),
     ('MaxReadSize and MaxTransactSize of 64 KiB', smallMaxCases),
+    ('a file replaced between two opens', replacedCases),
+    ('a disk found full at the close', diskFullCases),
   ]) {
     group(what, () {
       for (final (name, op, outcome) in cases) {

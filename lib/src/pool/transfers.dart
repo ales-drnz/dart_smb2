@@ -367,7 +367,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
       _closeLater(handle);
       rethrow;
     }
-    await closeHandle(handle);
+    await _closeWritten(handle);
     return writer.offset;
   }
 

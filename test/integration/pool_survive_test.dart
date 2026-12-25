@@ -54,15 +54,29 @@ Future<void> _inContainer(List<String> args) async {
 }
 
 /// A server in front of the real one, which `refuses` may refuse (the
-/// n-th, from 1), and whose replies `onReply` sees.
+/// n-th, from 1) or `after` have wait before it goes through, and whose
+/// replies `onReply` sees.
 Future<ServerSocket> _front({
   bool Function(int n)? refuses,
+  Duration Function(int n)? after,
   void Function(Uint8List reply)? onReply,
 }) async {
   var n = 0;
   final front = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
   front.listen((client) async {
-    if (refuses?.call(++n) ?? false) return client.destroy();
+    n++;
+    if (refuses?.call(n) ?? false) return client.destroy();
+    if (after?.call(n) case final wait?) {
+      client.done.ignore();
+      final asked = StreamController<Uint8List>();
+      client.listen(asked.add, onDone: asked.close, onError: (_) {});
+      await Future<void>.delayed(wait);
+      final up = await Socket.connect('127.0.0.1', server.port);
+      up.done.ignore();
+      asked.stream.listen(up.add, onDone: up.destroy);
+      up.listen(client.add, onDone: client.destroy, onError: (_) {});
+      return;
+    }
     final up = await Socket.connect('127.0.0.1', server.port);
     client.done.ignore();
     up.done.ignore();
@@ -580,6 +594,71 @@ void main() {
     Worker.debugConnectsLeft = 1;
     await poolWorkers(p).firstWhere((w) => w.isUsable).failNext(1);
     expect((await p.stat(seedFile)).size, seedSize);
+  });
+
+  test('a server with no room is asked again until it has some', () async {
+    Worker.debugConnectFailure = const Smb2Exception(
+      'No room, for the test',
+      type: Smb2ErrorType.accessDenied,
+    );
+    Worker.debugConnectsLeft = 1;
+    final retry = Smb2Pool.debugRefusedRetry;
+    Smb2Pool.debugRefusedRetry = const Duration(milliseconds: 500);
+    addTearDown(() {
+      Worker.debugConnectFailure = null;
+      Worker.debugConnectsLeft = 0;
+      Smb2Pool.debugRefusedRetry = retry;
+    });
+    final p = await connectPool(workers: 4);
+    addTearDown(p.disconnect);
+    final spawns = Worker.debugSpawns;
+    await Future<void>.delayed(const Duration(milliseconds: 2300));
+    // One login each time, not one and then none for good.
+    expect(Worker.debugSpawns - spawns, inInclusiveRange(3, 4));
+    Worker.debugConnectFailure = null;
+    await Future<void>.delayed(const Duration(seconds: 2));
+    expect(poolWorkers(p).where((w) => w.isUsable), hasLength(4));
+  });
+
+  group('calls made as soon as the pool has connected', () {
+    test('share the workers that are about to join', () async {
+      final front = await _front(
+        after: (n) => Duration(milliseconds: n == 1 ? 0 : 150),
+      );
+      addTearDown(front.close);
+      final p = await connectPool(
+        workers: 4,
+        host: '127.0.0.1:${front.port}',
+        joined: false,
+        pipelined: false,
+      );
+      addTearDown(p.disconnect);
+      // The one connection is slow to answer.
+      poolWorkers(p).firstWhere((w) => w.isUsable).busy(300);
+      final got = await Future.wait([
+        for (var i = 0; i < 40; i++) p.readFile(seedFile),
+      ]);
+      expect(got, everyElement(hasLength(seedSize)));
+      await poolJoined(p);
+      final served = [for (final w in poolWorkers(p)) await w.fileCompounds()];
+      expect(served, everyElement(greaterThan(3)));
+    });
+
+    test('do not wait for them when they are few', () async {
+      final front = await _front(
+        after: (n) => Duration(milliseconds: n == 1 ? 0 : 1500),
+      );
+      addTearDown(front.close);
+      final p = await connectPool(
+        workers: 4,
+        host: '127.0.0.1:${front.port}',
+        joined: false,
+      );
+      addTearDown(p.disconnect);
+      final watch = Stopwatch()..start();
+      await Future.wait([for (var i = 0; i < 5; i++) p.stat(seedFile)]);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+    });
   });
 
   test('a password refused after an outage costs one failed login', () async {

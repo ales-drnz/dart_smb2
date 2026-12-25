@@ -88,7 +88,7 @@ mixin _PoolServerCopy on _PoolCore, _PoolCalls {
       _closeLater(to);
       rethrow;
     }
-    await Future.wait([closeHandle(from), closeHandle(to)]);
+    await Future.wait([closeHandle(from), _closeWritten(to)]);
     return done;
   }
 

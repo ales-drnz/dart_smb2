@@ -14,7 +14,8 @@
 /// The ops starting with `p` (`pread`, `pwrite`, `pstat`, `pecho`, `plist`, `popen`,
 /// `preadfile`, `prange`, `pstream`, `pcompounds`, `pdelete`) go through a pool of one
 /// pipelined worker, which reads and writes handles, lists, opens, closes, reads small
-/// files and stats with libsmb2's async calls.
+/// files and stats with libsmb2's async calls. The same op with a `y` in
+/// place of the `p` goes through a pool of one sync worker.
 library;
 
 import 'dart:convert';
@@ -32,7 +33,7 @@ Future<void> main(List<String> args) async {
   Object? result;
   Map<String, Object?>? error;
   try {
-    if (op.startsWith('p')) {
+    if (op.startsWith('p') || op.startsWith('y')) {
       result = await _pipelined(host, op, timeout);
     } else if (op == 'shares') {
       final shares = Smb2Client.listShares(
@@ -100,6 +101,18 @@ Future<void> main(List<String> args) async {
           result = [n, debugFileCompounds];
         case 'readfile':
           result = client.readFile('dir/file.bin').length;
+        case 'readbytes':
+          final bytes = client.readFile('dir/file.bin');
+          result = [bytes.length, ...bytes.toSet()];
+        case 'rangebytes':
+          final bytes = client.readFileRange('dir/file.bin', length: 200000);
+          result = [bytes.length, ...bytes.toSet()];
+        case 'writefile':
+          client.writeFile('dir/file.bin', Uint8List(3 << 20));
+          result = 'ok';
+        case 'writechunked':
+          client.writeFileChunked('dir/file.bin', [Uint8List(70000)]);
+          result = 'ok';
         case 'readrange':
           result = client.readFileRange('dir/file.bin', length: 200000).length;
         case 'delete':
@@ -131,7 +144,7 @@ Future<void> main(List<String> args) async {
   stdout.writeln('done');
 }
 
-/// [op] through a pool of one pipelined worker.
+/// [op] through a pool of one worker.
 Future<Object?> _pipelined(String host, String op, Duration timeout) async {
   final pool = await Smb2Pool.connect(
     host: host,
@@ -140,10 +153,10 @@ Future<Object?> _pipelined(String host, String op, Duration timeout) async {
     password: 'testpass',
     timeout: timeout,
     workers: 1,
-    pipelined: true,
+    pipelined: op.startsWith('p'),
   );
   try {
-    switch (op) {
+    switch ('p${op.substring(1)}') {
       case 'pdelete':
         await pool.deleteFile('dir/here.bin');
         return 'ok';
@@ -188,6 +201,28 @@ Future<Object?> _pipelined(String host, String op, Duration timeout) async {
         } finally {
           await pool.closeHandle(h);
         }
+        return 'ok';
+      case 'preadbytes':
+        final bytes = await pool.readFile('dir/file.bin');
+        return [bytes.length, ...bytes.toSet()];
+      case 'prangebytes':
+        final bytes = await pool.readFileRange('dir/file.bin', length: 200000);
+        return [bytes.length, ...bytes.toSet()];
+      case 'pwritefile':
+        await pool.writeFile('dir/file.bin', Uint8List(3 << 20));
+        return 'ok';
+      case 'pupload':
+        final dir = await Directory.systemTemp.createTemp('dart_smb2_up_');
+        try {
+          final file = File('${dir.path}/up.bin')
+            ..writeAsBytesSync(Uint8List(3 << 20));
+          await pool.uploadFile(file.path, 'dir/file.bin');
+        } finally {
+          await dir.delete(recursive: true);
+        }
+        return 'ok';
+      case 'pcopy':
+        await pool.copy('dir/file.bin', 'dir/copy.bin', overwrite: true);
         return 'ok';
       case 'preadfile':
         return (await pool.readFile('dir/file.bin')).length;

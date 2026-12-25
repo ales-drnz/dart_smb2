@@ -474,8 +474,8 @@ final class Smb2Pipeline {
   }
 
   /// Queues CREATE, READ and CLOSE in one compound: [count] bytes of
-  /// [path] at [offset] into [buf]. [done] gets the bytes read and the size
-  /// of the file when it was opened, or the failure, or `link` when the
+  /// [path] at [offset] into [buf]. [done] gets the bytes read and which
+  /// file it was, or the failure, or `link` when the
   /// path is a symbolic link the compound stops on (which an open
   /// follows). Returns false, with nothing sent, when one request cannot
   /// carry the read; throws when it cannot be queued. [done] is never
@@ -485,24 +485,26 @@ final class Smb2Pipeline {
     int offset,
     Pointer<Uint8> buf,
     int count,
-    void Function(int n, int size, Smb2Exception? error, {bool link}) done,
+    void Function(int n, FileIdentity? file, Smb2Exception? error, {bool link})
+    done,
   ) => _queue(
     path,
     (ctx, status, data) {
       if (status < 0) {
         if (_stoppedOn(ctx, status)) {
-          done(0, 0, null, link: true);
+          done(0, null, null, link: true);
         } else {
-          done(0, 0, _replyError(ctx, 'Read failed', status, path));
+          done(0, null, _replyError(ctx, 'Read failed', status, path));
         }
         return;
       }
       if (status > count) {
-        done(0, 0, _overrun('Read', status, count, path));
+        done(0, null, _overrun('Read', status, count, path));
         return;
       }
       debugFileCompounds++;
-      done(status, data.cast<smb2_read_file_cb_data>().ref.end_of_file, null);
+      final read = data.cast<smb2_read_file_cb_data>().ref;
+      done(status, _identity(read.identity), null);
     },
     (name, id) => smb2_read_file_async(
       _client._ctx,
@@ -543,7 +545,7 @@ final class Smb2Pipeline {
     // Freed by the call when nothing is queued.
     return _readFileAsync(path, offset, buf, length, (
       n,
-      size,
+      file,
       e, {
       link = false,
     }) {
@@ -570,7 +572,7 @@ final class Smb2Pipeline {
       }
       // A legal short read is not the end of the file: the rest comes
       // through a handle, as in readFileOnce.
-      final end = _clamp(length, size - offset);
+      final end = _clamp(length, file!.size - offset);
       if (n > 0 && n < end) {
         later(
           () => _settle(done, () {
@@ -578,11 +580,20 @@ final class Smb2Pipeline {
               final rest = _readOnHandle(
                 _client,
                 path,
+                file,
                 buf + n,
                 offset + n,
                 end - n,
               );
               return _fitted(buf, n + rest, length);
+            } on _Replaced {
+              malloc.free(buf);
+              return readOpenedNative(
+                _client,
+                path,
+                offset: offset,
+                length: length,
+              );
             } catch (_) {
               malloc.free(buf);
               rethrow;
@@ -613,7 +624,7 @@ final class Smb2Pipeline {
     final first = _compoundRead(_client, firstRead);
     final buf = allocateBytes(first, 'the read', path);
     // Freed by the call when nothing is queued.
-    return _readFileAsync(path, 0, buf, first, (n, size, e, {link = false}) {
+    return _readFileAsync(path, 0, buf, first, (n, file, e, {link = false}) {
       if (link) {
         malloc.free(buf);
         later(
@@ -634,6 +645,7 @@ final class Smb2Pipeline {
         done(null, e);
         return;
       }
+      final size = file!.size;
       final end = _clamp(first, size);
       final short = n > 0 && n < end;
       // Fewer bytes than asked, and not short, are the end of the file.
@@ -646,14 +658,24 @@ final class Smb2Pipeline {
           var got = n;
           if (short) {
             try {
-              got += _readOnHandle(_client, path, buf + got, got, end - got);
+              got += _readOnHandle(
+                _client,
+                path,
+                file,
+                buf + got,
+                got,
+                end - got,
+              );
+            } on _Replaced {
+              malloc.free(buf);
+              return readOpenedNative(_client, path, length: _maxLength);
             } catch (_) {
               malloc.free(buf);
               rethrow;
             }
           }
           if (got < first || size <= got) return _fitted(buf, got, first);
-          return _readFileRest(_client, path, buf.address, got, size);
+          return _readFileRest(_client, path, buf.address, got, file);
         }),
       );
     });

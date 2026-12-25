@@ -50,7 +50,11 @@ void main() {
 
       test('an id that does not last does not tell files apart', () {
         expect(same(file(), file(id: 8)), isTrue);
+      });
+
+      test('the volume of a disk mounted again does not tell', () {
         expect(same(file(), file(volume: 2)), isTrue);
+        expect(same(file(), file(volume: 2, written: 300, size: 9000)), isTrue);
       });
 
       test('without ids the times tell', () {

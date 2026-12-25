@@ -403,26 +403,63 @@ abstract class _PoolCore {
     }
   }
 
-  /// Whether a slot that serves [request] is making its first connection.
-  bool _joinersFor(Request<Object?> request) =>
-      _slots.any((s) => s.joining && (request.isInteractive || !s.interactive));
-
-  /// The first slot with nothing to do to join the pool, for [request]; or
-  /// the least busy one when none does within [_joinWait].
-  Future<Slot> _pickJoined(Request<Object?> request, Slot busy) async {
-    final waited = Stopwatch()..start();
-    var best = busy;
-    while (best.load > 0 && _joinersFor(request)) {
-      final left = _joinWait - waited.elapsed;
-      if (left <= Duration.zero) break;
-      await Future.any([
-        for (final s in _slots)
-          if (s.joining) ?s.reconnecting,
-      ]).timeout(left, onTimeout: () => busy);
-      _ensureStillOpen(null);
-      best = _pickNow(request) ?? await _pickLater(request);
+  /// The least busy of the slots still making their first connection that
+  /// is worth waiting for rather than queueing [request] on [live]; null
+  /// when none is.
+  ///
+  /// An open is worth it whenever [live] has something to do, as the file
+  /// stays on its worker. Any other call is only behind [_worthJoining]
+  /// more than the joiner has, and not when the pool is pipelined, where a
+  /// worker serves many calls at once.
+  Slot? _joinerFor(Request<Object?> request, Slot live) {
+    final opens = request is OpensHandle;
+    if (_params.pipelined && !opens) return null;
+    final worth = opens ? 0 : _worthJoining;
+    Slot? best;
+    for (final s in _slots) {
+      if (!s.joining || s.reconnecting == null) continue;
+      if (s.interactive && !request.isInteractive) continue;
+      if (s.load + worth >= live.load) continue;
+      if (best == null ||
+          s.load < best.load ||
+          (s.load == best.load && s.interactive)) {
+        best = s;
+      }
     }
     return best;
+  }
+
+  /// The slot for [request] while the pool's workers are still joining it:
+  /// [live], or one that joins and takes its share of the calls. Each call
+  /// waits for the one it counts on, [_joinWait] at most.
+  Future<Slot> _whileJoining(
+    Request<Object?> request,
+    Slot live,
+    Smb2CancelToken? cancelToken,
+    String? path,
+  ) async {
+    var slot = live;
+    while (true) {
+      final joiner = _joinerFor(request, slot);
+      if (joiner == null) return slot;
+      joiner.held++;
+      try {
+        await _orCancel(
+          joiner.reconnecting!.timeout(_joinWait, onTimeout: () => joiner),
+          cancelToken,
+          path,
+        );
+      } finally {
+        joiner.held--;
+      }
+      _ensureStillOpen(path);
+      if (joiner.worker.isUsable) return joiner;
+      slot =
+          _pickNow(request) ??
+          await _orCancel(_pickLater(request), cancelToken, path);
+      // Too slow to join, or the server has no room for it.
+      if (joiner.joining) return slot;
+    }
   }
 
   /// Runs [request] on the least busy worker, reconnecting and repeating
@@ -546,11 +583,8 @@ abstract class _PoolCore {
     Slot slot =
         _pickNow(request) ??
         await _orCancel(_pickLater(request), cancelToken, path);
-    if (request is OpensHandle && slot.load > 0 && _joinersFor(request)) {
-      // The pool has just connected: a file stays on the worker that opens
-      // it, so one more is left to a worker that is about to join.
-      slot = await _orCancel(_pickJoined(request, slot), cancelToken, path);
-      _ensureStillOpen(path);
+    if (_joinerFor(request, slot) != null) {
+      slot = await _whileJoining(request, slot, cancelToken, path);
     }
     // Each slot at most once: a slot picked again after a check is checked
     // in turn, as another worker's line may have died in the same pause.
@@ -1311,7 +1345,12 @@ abstract class _PoolCore {
       // The refusal stands for every other call until this login ends.
       await _reconnect(dead.first, dead.first.worker, afterRefusal: true);
     } on Smb2Exception catch (e) {
-      if (_isRefusal(e)) return; // Refused again: a new timer is set.
+      if (_isRefusal(e)) {
+        // Refused again: the next try is set here, as a slot that never
+        // joined does not do it for the pool.
+        _refuse(e);
+        return;
+      }
       // Nothing says that the server still refuses: back to the retries.
       _refusal = null;
       dead.skip(1).forEach(_scheduleRetry);
@@ -1475,8 +1514,13 @@ const Duration _settleLimit = Duration(seconds: 5);
 /// remove their temporary files.
 const Duration _undoLimit = Duration(seconds: 3);
 
-/// How long an open waits for a worker that is about to join the pool.
+/// How long a call waits for a worker that is about to join the pool.
 const Duration _joinWait = Duration(seconds: 2);
+
+/// How many more calls than a worker about to join a live one has before the
+/// next call waits for the other: a login takes as long as about five short
+/// calls.
+const int _worthJoining = 5;
 
 /// How long a read waits before it tries again after a network failure: the
 /// first time, and at most.

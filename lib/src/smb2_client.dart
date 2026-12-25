@@ -581,11 +581,7 @@ final class Smb2Client implements Finalizable {
     _checkRange(offset, data.length, path);
     if (_writeOnce(path, data, offset: offset)) return;
     final handle = openFileWrite(path);
-    try {
-      writeToHandle(handle, data, offset: offset);
-    } finally {
-      closeHandle(handle);
-    }
+    _written(handle, () => writeToHandle(handle, data, offset: offset));
   }
 
   /// Replaces the content of [path] with [data], creating the file if it
@@ -593,26 +589,32 @@ final class Smb2Client implements Finalizable {
   void writeFile(String path, Uint8List data) {
     if (_writeOnce(path, data, truncate: true)) return;
     final handle = openFileWrite(path, truncate: true);
-    try {
-      writeToHandle(handle, data);
-    } finally {
-      closeHandle(handle);
-    }
+    _written(handle, () => writeToHandle(handle, data));
   }
 
   /// Replaces the content of [path] with [chunks], written in order through
   /// one handle, so only one chunk is in memory at a time.
   void writeFileChunked(String path, Iterable<Uint8List> chunks) {
     final handle = openFileWrite(path, truncate: true);
-    try {
+    _written(handle, () {
       var offset = 0;
       for (final chunk in chunks) {
         writeToHandle(handle, chunk, offset: offset);
         offset += chunk.length;
       }
-    } finally {
+    });
+  }
+
+  /// Runs [write] on [handle] and closes it. The close fails too when the
+  /// server could not keep what was written.
+  void _written(Smb2Handle handle, void Function() write) {
+    try {
+      write();
+    } catch (_) {
       closeHandle(handle);
+      rethrow;
     }
+    closeWritten(this, handle);
   }
 
   /// Deletes the file [path]; a directory, or a link to one, fails with

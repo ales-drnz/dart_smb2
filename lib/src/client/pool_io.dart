@@ -29,14 +29,29 @@ int sessionOf(Smb2Client client) => using((arena) {
 FileIdentity identityOf(Smb2Handle handle) => using((arena) {
   final id = arena<smb2_file_identity>();
   smb2_fh_identity(handle._fh, id);
-  return FileIdentity(
-    diskId: id.ref.disk_id,
-    volumeId: id.ref.volume_id,
-    created: id.ref.creation_time,
-    written: id.ref.last_write_time,
-    size: id.ref.end_of_file,
-  );
+  return _identity(id.ref);
 });
+
+FileIdentity _identity(smb2_file_identity id) => FileIdentity(
+  diskId: id.disk_id,
+  volumeId: id.volume_id,
+  created: id.creation_time,
+  written: id.last_write_time,
+  size: id.end_of_file,
+);
+
+/// A read that takes more than one open found another file at its path the
+/// second time: what it has is of no use, and it starts again through one
+/// handle.
+final class _Replaced implements Exception {
+  const _Replaced();
+}
+
+/// Throws [_Replaced] when [again], what a second open of a path found, is
+/// not the file of the first, [file].
+void _sameFile(FileIdentity file, FileIdentity again) {
+  if (!file.isStill(again, writing: false)) throw const _Replaced();
+}
 
 /// Reads up to [length] bytes of [handle] at [offset] into the native
 /// buffer at [address], which holds at least [length] bytes and stays the
@@ -228,12 +243,12 @@ bool _stoppedOn(Pointer<smb2_context> ctx, int rc) =>
 /// Reads up to [length] bytes of [path] at [offset] with one request
 /// (CREATE, READ and CLOSE in a compound), into a buffer of its own, and
 /// returns its address, the bytes read (fewer only when the file ends; with
-/// 0 the address is 0 and nothing is to free) and the size of the file.
+/// 0 the address is 0 and nothing is to free) and which file it was.
 /// Returns null, having sent nothing or only a CREATE that stopped on a
 /// link, when the call has to go through a handle: more than one read
-/// request carries, too few credits, or a link.
+/// request carries, too few credits, a link, or a file replaced meanwhile.
 @internal
-(int, int, int)? readFileOnce(
+(int, int, FileIdentity)? readFileOnce(
   Smb2Client client,
   String path, {
   int offset = 0,
@@ -252,17 +267,20 @@ bool _stoppedOn(Pointer<smb2_context> ctx, int rc) =>
       malloc.free(buf);
       return null;
     }
-    var (n, size) = read;
+    var (n, file) = read;
     // A server may answer a read with fewer bytes than the file has there
     // (a legal short read): the rest comes through a handle.
-    final end = _clamp(length, size - offset);
+    final end = _clamp(length, file.size - offset);
     if (n > 0 && n < end) {
-      n += _readOnHandle(client, path, buf + n, offset + n, end - n);
+      n += _readOnHandle(client, path, file, buf + n, offset + n, end - n);
     }
     // A first read of almost 1 MiB for a small file moves into a buffer of
     // its size.
     final (address, got) = _fitted(buf, n, length);
-    return (address, got, size);
+    return (address, got, file);
+  } on _Replaced {
+    malloc.free(buf);
+    return null;
   } catch (_) {
     malloc.free(buf);
     rethrow;
@@ -271,16 +289,19 @@ bool _stoppedOn(Pointer<smb2_context> ctx, int rc) =>
 
 /// Reads up to [length] bytes of [path] at [offset] into [to] through a
 /// handle of its own, as far as the file goes, and returns the bytes read:
-/// what a short read in one request left.
+/// what a short read in one request left. Throws [_Replaced] when [path] no
+/// longer leads to [file], which that request read.
 int _readOnHandle(
   Smb2Client client,
   String path,
+  FileIdentity file,
   Pointer<Uint8> to,
   int offset,
   int length,
 ) {
   final h = client.openFile(path);
   try {
+    _sameFile(file, identityOf(h));
     return readNativeInto(
       client,
       h,
@@ -313,9 +334,9 @@ const int _compoundRoom = 4096;
 
 /// Reads up to [length] bytes of [path] at [offset] into [buf] with one
 /// request (CREATE, READ and CLOSE in a compound), and returns the bytes
-/// read and the size of the file; null, having sent nothing or only a
+/// read and which file it was; null, having sent nothing or only a
 /// CREATE that stopped on a link, when the call has to go through a handle.
-(int, int)? _readFileInto(
+(int, FileIdentity)? _readFileInto(
   Smb2Client client,
   String path,
   Pointer<Uint8> buf,
@@ -323,17 +344,17 @@ const int _compoundRoom = 4096;
   int length,
 ) {
   final ctx = client._ctx;
-  final (n, size) = using((arena) {
-    final out = arena<Uint64>();
-    final n = smb2_read_file(ctx, _path(path, arena), offset, buf, length, out);
-    return (n, out.value);
+  final (n, file) = using((arena) {
+    final id = arena<smb2_file_identity>();
+    final n = smb2_read_file(ctx, _path(path, arena), offset, buf, length, id);
+    return (n, _identity(id.ref));
   });
   _lastStoppedOnLink = _stoppedOn(ctx, n);
   if (n == -_e2big || _lastStoppedOnLink) return null;
   if (n < 0) throw _error(ctx, 'Read failed', rc: n, path: path);
   if (n > length) throw _overrun('Read', n, length, path);
   debugFileCompounds++;
-  return (n, size);
+  return (n, file);
 }
 
 /// Opens [path] for reading and reads up to [length] bytes of it at
@@ -613,7 +634,8 @@ const int firstRead = 1024 * 1024 - 64 * 1024;
 /// one request too, the second one reading it at its offset; else the
 /// second request opens the file with the next part and the rest is read
 /// through that handle. As far as the file goes when the first request
-/// sees it.
+/// sees it; one that is replaced before the second is read again from the
+/// start, through one handle.
 @internal
 (int, int) readFileNative(Smb2Client client, String path) {
   final first = _compoundRead(client, firstRead);
@@ -626,13 +648,13 @@ const int firstRead = 1024 * 1024 - 64 * 1024;
       compound: !_lastStoppedOnLink,
     );
   }
-  final (address, n, size) = once;
+  final (address, n, file) = once;
   // readFileOnce reads as far as the file goes: fewer bytes are its end.
-  if (n < first || size <= n) return (address, n);
-  return _readFileRest(client, path, address, n, size);
+  if (n < first || file.size <= n) return (address, n);
+  return _readFileRest(client, path, address, n, file);
 }
 
-/// The rest of the whole file at [path], of [size] bytes when its first
+/// The rest of the whole file at [path], which was [file] when its first
 /// request saw it, after the [n] bytes of that request in the buffer at
 /// [address], which this takes over: freed, or moved into the buffer it
 /// returns, with the bytes read in all, as [readFileNative] does.
@@ -641,8 +663,24 @@ const int firstRead = 1024 * 1024 - 64 * 1024;
   String path,
   int address,
   int n,
-  int size,
+  FileIdentity file,
 ) {
+  try {
+    return _readSameRest(client, path, address, n, file);
+  } on _Replaced {
+    return readOpenedNative(client, path, length: _maxLength);
+  }
+}
+
+/// [_readFileRest], or [_Replaced] when [path] leads to another file.
+(int, int) _readSameRest(
+  Smb2Client client,
+  String path,
+  int address,
+  int n,
+  FileIdentity file,
+) {
+  final size = file.size;
   final first = Pointer<Uint8>.fromAddress(address);
   final Pointer<Uint8> all;
   try {
@@ -662,11 +700,12 @@ const int firstRead = 1024 * 1024 - 64 * 1024;
         ? _readFileInto(client, path, all + got, got, rest)
         : null;
     if (more != null) {
+      _sameFile(file, more.$2);
       got += more.$1;
       // No bytes: the file ended first. Fewer than asked: a short read,
       // whose rest comes through a handle.
       if (more.$1 == 0 || got >= size) return (all.address, got);
-      got += _readOnHandle(client, path, all + got, got, size - got);
+      got += _readOnHandle(client, path, file, all + got, got, size - got);
       return (all.address, got);
     }
     final opened = openReadInto(
@@ -677,11 +716,12 @@ const int firstRead = 1024 * 1024 - 64 * 1024;
       length: _compoundRead(client, size - got),
     );
     if (opened == null) {
-      got += _readOnHandle(client, path, all + got, got, size - got);
+      got += _readOnHandle(client, path, file, all + got, got, size - got);
       return (all.address, got);
     }
     final (h, m, _) = opened;
     try {
+      _sameFile(file, identityOf(h));
       got += m;
       if (m == 0 || got >= size) return (all.address, got);
       got += readNativeInto(
@@ -826,6 +866,25 @@ T _within<T>(
 /// its timeout.
 @internal
 void dropConnection(Smb2Client client) => client._disconnect(logoff: false);
+
+/// Closes [handle], whose file was written whole, and fails when the server
+/// says only now that it could not keep the data it had taken. After a
+/// network failure the file goes with the connection, which the next call
+/// finds.
+@internal
+void closeWritten(Smb2Client client, Smb2Handle handle) {
+  if (handle.isClosed) return;
+  client._owned(handle);
+  final ctx = client._ctx;
+  final fh = handle._fh;
+  handle._fh = nullptr;
+  client._handles.remove(handle);
+  if (ctx == nullptr) return;
+  final rc = smb2_close(ctx, fh);
+  if (rc >= 0) return;
+  final e = _error(ctx, 'Close failed', rc: rc, path: handle.path);
+  if (!e.isNetworkFailure) throw e;
+}
 
 /// Closes [handle], which nobody waits for, within [seconds] and not the
 /// client's timeout, as the calls queued behind it wait too. When the

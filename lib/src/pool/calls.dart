@@ -442,16 +442,25 @@ mixin _PoolCalls on _PoolCore {
   /// a delete or rename of it can follow. Closing a closed handle does
   /// nothing, and a close that fails is not reported: the server drops the
   /// handle with the connection anyway.
-  Future<void> closeHandle(Smb2PoolHandle handle) async {
+  Future<void> closeHandle(Smb2PoolHandle handle) =>
+      _close(handle, reports: false);
+
+  /// Closes [handle], whose file the pool has written whole, and fails when
+  /// the server says only now that it could not keep the data: a Samba
+  /// share of a network disk finds it full when the file is closed.
+  Future<void> _closeWritten(Smb2PoolHandle handle) =>
+      _close(handle, reports: true);
+
+  Future<void> _close(Smb2PoolHandle handle, {required bool reports}) async {
     final started = handle.markClosed();
     if (started == null) return;
     // The calls started before, still waiting to be sent (the check of the
     // worker's line), go first: none is, usually, and the close is sent
     // now, after the calls the caller made before it.
     final done = started.isEmpty
-        ? _sendClose(handle)
-        : Future.wait(started).then((_) => _sendClose(handle));
-    _holdPath(handle.path, done);
+        ? _sendClose(handle, reports)
+        : Future.wait(started).then((_) => _sendClose(handle, reports));
+    _holdPath(handle.path, done.catchError((Object _) {}));
     await done;
     _noteClosed(handle.path);
   }
@@ -461,24 +470,29 @@ mixin _PoolCalls on _PoolCore {
   /// After a long idle the worker's line is checked first, as before any
   /// call: when it is dead the file went with it, and there is nothing to
   /// wait for, neither the pool's timeout nor the reconnect.
-  Future<void> _sendClose(Smb2PoolHandle handle) {
+  Future<void> _sendClose(Smb2PoolHandle handle, bool reports) {
     if (!_ending && !handle.isStale) {
       final check = _checkBeforeUse(handle.slot, null, handle.path);
       if (check != null) {
-        return (handle.slot.echo ?? check).then((_) => _closeNow(handle));
+        return (handle.slot.echo ?? check).then(
+          (_) => _closeNow(handle, reports),
+        );
       }
     }
-    return _closeNow(handle);
+    return _closeNow(handle, reports);
   }
 
-  Future<void> _closeNow(Smb2PoolHandle handle) {
+  Future<void> _closeNow(Smb2PoolHandle handle, bool reports) {
     final target = handle.closeTarget;
     if (target == null) return Future.value();
     final (worker, id) = target;
     return worker
-        .call(CloseHandle(id))
+        .call(CloseHandle(id, reports: reports))
         // The worker is gone or reconnecting; its handles went with it.
-        .catchError((Object _) {}, test: (e) => e is Smb2Exception);
+        .catchError(
+          (Object _) {},
+          test: (e) => e is Smb2Exception && (!reports || e.isNetworkFailure),
+        );
   }
 
   /// Closes [handle] without waiting: for a call that failed or was

@@ -363,8 +363,7 @@ final class _Async {
 
   /// Sends the close of handle [id], whose I/O is back, and answers [c]
   /// once the server has closed the file, as a sync close does. A failure
-  /// answers the same: a sync close does not report one either, and the
-  /// server lets the file go with the connection.
+  /// answers the same, unless the close reports it ([CloseHandle.reports]).
   void _sendClose(Call c, int id) {
     _io.remove(id);
     final h = server.handles.remove(id);
@@ -379,8 +378,11 @@ final class _Async {
         _inFlight(c, (ended) {
           pipeline.close(
             h,
-            (_) => ended((mine) {
-              if (mine) server._reply(c, null);
+            (e) => ended((mine) {
+              if (!mine) return;
+              final reports = (c.request as CloseHandle).reports;
+              if (e != null && reports) return server._fail(c, e);
+              server._reply(c, null);
             }),
           );
           return true;

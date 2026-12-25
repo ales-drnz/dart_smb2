@@ -404,9 +404,10 @@ final class _Server {
         client.fsyncHandle(_handle(id, 'Fsync'));
       case FtruncateHandle(:final id, :final length):
         client.ftruncateHandle(_handle(id, 'Ftruncate'), length);
-      case CloseHandle(:final id):
+      case CloseHandle(:final id, :final reports):
         final h = handles.remove(id);
-        if (h != null) client.closeHandle(h);
+        if (h == null) break;
+        reports ? closeWritten(client, h) : client.closeHandle(h);
       default:
         throw _misrouted(r);
     }
@@ -489,9 +490,11 @@ final class _Server {
         offset: offset,
         stop: _cancelledMeanwhile,
       );
-    } finally {
+    } catch (_) {
       client.closeHandle(h);
+      rethrow;
     }
+    closeWritten(client, h);
   }
 
   /// The server-side copy: the two handles, then the chunks.

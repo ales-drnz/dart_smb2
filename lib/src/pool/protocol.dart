@@ -633,8 +633,12 @@ final class CloseHandle extends Request<void> {
   /// The handle id.
   final int id;
 
+  /// Whether a server that could not keep the data it had taken fails the
+  /// call, rather than nobody hearing of it.
+  final bool reports;
+
   /// Closes handle [id].
-  const CloseHandle(this.id);
+  const CloseHandle(this.id, {this.reports = false});
 }
 
 /// Closes every handle and logs off, or drops the connection.

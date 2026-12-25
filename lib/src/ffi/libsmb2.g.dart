@@ -725,8 +725,10 @@ external int smb2_pwrite_async(
 );
 
 /// Sync read_file(). Returns the number of bytes read, or -errno. On success,
-/// *size (when size is not NULL) is the size of the file when it was opened:
-/// the read has the whole file when offset + the bytes read is *size.
+/// *identity (when identity is not NULL) tells which file it was and its size
+/// when it was opened: the read has the whole file when offset + the bytes
+/// read is identity->end_of_file, and a second read for the rest has the same
+/// file when its identity says so.
 @ffi.Native<
   ffi.Int Function(
     ffi.Pointer<smb2_context>,
@@ -734,7 +736,7 @@ external int smb2_pwrite_async(
     ffi.Uint64,
     ffi.Pointer<ffi.Uint8>,
     ffi.Uint32,
-    ffi.Pointer<ffi.Uint64>,
+    ffi.Pointer<smb2_file_identity>,
   )
 >()
 external int smb2_read_file(
@@ -743,7 +745,7 @@ external int smb2_read_file(
   int offset,
   ffi.Pointer<ffi.Uint8> buf,
   int count,
-  ffi.Pointer<ffi.Uint64> size,
+  ffi.Pointer<smb2_file_identity> identity,
 );
 
 /// Async read_file(): read count bytes of path at offset.
@@ -1547,17 +1549,8 @@ final class smb2_read_file_cb_data extends ffi.Struct {
   @ffi.Uint64()
   external int end_of_file;
 
-  static ffi.Pointer<smb2_read_file_cb_data> $allocate(
-    ffi.Allocator $allocator, {
-    required ffi.Pointer<ffi.Uint8> buf,
-    required int count,
-    required int offset,
-    required int end_of_file,
-  }) => $allocator<smb2_read_file_cb_data>()
-    ..ref.buf = buf
-    ..ref.count = count
-    ..ref.offset = offset
-    ..ref.end_of_file = end_of_file;
+  /// Which file it was (the same reply), as smb2_fh_identity().
+  external smb2_file_identity identity;
 }
 
 /// Result of a share enumeration. share_info holds entries_read entries of the
