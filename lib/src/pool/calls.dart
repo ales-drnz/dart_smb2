@@ -85,11 +85,10 @@ mixin _PoolCalls on _PoolCore {
   /// Stops what the pool does on its own while nobody calls it, until
   /// [checkConnections]: the echoes of `idleCheck` on a timer, the retries of
   /// a worker that could not reconnect, and the echoes and retries of the
-  /// watches. For an app that goes to
-  /// the background. The connections stay open, and calls work as before,
-  /// with their check of an idle line and their reconnects. Only a login
-  /// the server refused is still tried once every five minutes. Does
-  /// nothing on a closed pool.
+  /// watches. For an app that goes to the background. The connections stay
+  /// open, and calls work as before, with their check of an idle line and
+  /// their reconnects. Only a login the server refused is still tried once
+  /// every five minutes. Does nothing on a closed pool.
   void pauseChecks() {
     if (_ending) return;
     _paused = true;
