@@ -8,6 +8,7 @@ library;
 import 'dart:async';
 import 'dart:ffi';
 import 'dart:isolate';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -223,21 +224,22 @@ final class Worker {
       _pending.values.every((p) => p.request.onlyReads) &&
       _abandoned.values.every((a) => a.request.onlyReads);
 
+  /// How often [sendAgain] has cut short the same call of those pending.
+  int get cuts => _pending.values.fold(0, (n, p) => max(n, p.cuts));
+
   /// The requests that [sendAgain] cut short, whose failure is not their
   /// caller's.
   final Set<int> _again = {};
 
   /// Cuts short the calls of a sync worker, which [onlyReads], and sends
   /// each again once the worker has let go of it: what is sent meanwhile goes
-  /// ahead of them. The connection stays up. Returns whether it did: not
-  /// for a call that was cut short before, which would never end if this
-  /// went on, nor for a pipelined worker, which is not held by its calls.
+  /// ahead of them. The connection stays up. Returns whether it did: not for
+  /// a pipelined worker, which is not held by its calls.
   bool sendAgain() {
     final interrupt = _interrupt, cancels = _cancels;
     if (interrupt == null || cancels == null || !onlyReads) return false;
-    if (_pending.values.any((p) => p.again)) return false;
     for (final MapEntry(key: id, value: pending) in _pending.entries) {
-      pending.again = true;
+      pending.cuts++;
       _again.add(id);
       cancels.signalToken(id);
       interrupt.signalToken(id);
@@ -808,8 +810,8 @@ final class _Pending<T> {
   final Completer<T> completer = Completer<T>();
   void Function()? unregister;
 
-  /// Whether [Worker.sendAgain] cut it short.
-  bool again = false;
+  /// How often [Worker.sendAgain] cut it short.
+  int cuts = 0;
   _Pending(this.id, this.request, this.path, this.chunk);
 
   void complete(Object? value) => completer.complete(value as T);

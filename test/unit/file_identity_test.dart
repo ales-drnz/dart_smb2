@@ -40,6 +40,14 @@ void main() {
         expect(same(file(), file(id: 8, size: 9000)), isFalse);
       });
 
+      test('a later creation tells nothing of a file that has not changed', () {
+        expect(same(file(), file(created: 200)), isTrue);
+        expect(
+          same(file(), file(created: 200, written: 300, size: 9000)),
+          isTrue,
+        );
+      });
+
       test('an id that does not last does not tell files apart', () {
         expect(same(file(), file(id: 8)), isTrue);
         expect(same(file(), file(volume: 2)), isTrue);
@@ -47,11 +55,17 @@ void main() {
 
       test('without ids the times tell', () {
         expect(same(file(id: 0), file(id: 0)), isTrue);
-        expect(same(file(id: 0), file(id: 0, created: 300)), isFalse);
         expect(same(file(), file(id: 0)), isTrue);
       });
     });
   }
+
+  test('the id of a deleted file, given to the next one', () {
+    final next = file(created: 300, written: 300);
+    expect(file().isStill(next, writing: false), isFalse);
+    // Its own writes and Samba's made up creation time look the same.
+    expect(file().isStill(next, writing: true), isTrue);
+  });
 
   test('without ids, only a write may change the size and the date', () {
     final after = file(id: 0, written: 300, size: 9000);

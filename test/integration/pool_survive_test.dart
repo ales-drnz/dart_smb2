@@ -74,6 +74,12 @@ Future<ServerSocket> _front({
   return front;
 }
 
+int _plus(int a, int b) => a + b;
+
+/// The inode of the file at [path] on this machine.
+Future<String> _inodeOf(String path) async =>
+    (await Process.run('stat', ['-c', '%i', path])).stdout as String;
+
 void main() {
   final scratch = Scratch('survive');
   late TcpProxy proxy;
@@ -153,6 +159,41 @@ void main() {
         expect(others, isEmpty, reason: 'nothing of the new file');
       });
     }
+
+    test('ends a read with an error, by one with the id of the old', () async {
+      final path = hostPath(scratch.path('again'));
+      File(path).writeAsBytesSync(filled(4096, 0x41));
+      final p = await connectPool(workers: 1, host: proxy.host);
+      addTearDown(p.disconnect);
+      final handle = await p.openFile(scratch.path('again'));
+      proxy.drop();
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      // ext4 gives the inode of the file just deleted to the next one.
+      final id = await _inodeOf(path);
+      File(path).deleteSync();
+      File(path).writeAsBytesSync(filled(4096, 0x42));
+      if (await _inodeOf(path) != id) return markTestSkipped('another inode');
+      await expectLater(handle.read(length: 16), throwsType(Smb2ErrorType.io));
+      await handle.close();
+    });
+
+    test('is not one that is written over as it is read', () async {
+      // Made here, not by Samba, which makes up when it was created.
+      final path = hostPath(scratch.path('filling'));
+      final p = await connectPool(workers: 1, host: proxy.host);
+      addTearDown(p.disconnect);
+      File(path).writeAsBytesSync(filled(4096, 0x41));
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      File(path).writeAsBytesSync(filled(4096, 0x41), mode: FileMode.append);
+      final handle = await p.openFile(scratch.path('filling'));
+      expect(await handle.read(length: 16), hasLength(16));
+      File(path).writeAsBytesSync(filled(4096, 0x41), mode: FileMode.append);
+      proxy.drop();
+      expect(await handle.read(length: 12288), hasLength(12288));
+      proxy.drop();
+      expect(await handle.read(length: 16), hasLength(16));
+      await handle.close();
+    });
 
     test('fails the calls on a handle that writes too', () async {
       replace('written', filled(4096, 0x41));
@@ -355,6 +396,41 @@ void main() {
     });
   });
 
+  for (final late in [1, 4]) {
+    test('a handle that moves is open once, with $late reads behind', () async {
+      final p = await connectPool(workers: 5);
+      addTearDown(p.disconnect);
+      Future<List<int>> open() async => [
+        for (final w in poolWorkers(p))
+          if (w.isUsable) await w.handleCount(),
+      ];
+      final handle = await p.openFile(seedFile);
+      var own = 0;
+      while (await poolWorkers(p)[own].handleCount() == 0) {
+        own++;
+      }
+      Worker.debugConnectFailure = const Smb2Exception(
+        'No network, for the test',
+        type: Smb2ErrorType.connection,
+      );
+      addTearDown(() => Worker.debugConnectFailure = null);
+      final worker = poolWorkers(p)[own];
+      await worker.failNext(1);
+      final first = handle.read(length: 16);
+      while (worker.isUsable) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      final got = await Future.wait([
+        first,
+        for (var i = 0; i < late; i++) handle.read(offset: i, length: 16),
+      ]);
+      expect(got, everyElement(hasLength(16)));
+      await eventually(() async => (await open()).fold(0, _plus) == 1);
+      await handle.close();
+      await eventually(() async => (await open()).fold(0, _plus) == 0);
+    });
+  }
+
   group('refusals', () {
     test('a share that is missing for a while is found again soon', () async {
       Future<void> available(bool yes) async {
@@ -467,6 +543,38 @@ void main() {
     });
   });
 
+  test('connections that the server drops do not count as lost', () async {
+    // It lets the first two in.
+    final front = await _front(refuses: (n) => n > 2);
+    addTearDown(front.close);
+    final p = await connectPool(workers: 5, host: '127.0.0.1:${front.port}');
+    addTearDown(p.disconnect);
+    expect(await p.checkConnections(), isTrue);
+  });
+
+  test('a password refused after an outage costs one failed login', () async {
+    // The first worker gets in, and the network goes before the others do.
+    Worker.debugConnectFailure = const Smb2Exception(
+      'No network, for the test',
+      type: Smb2ErrorType.connection,
+    );
+    Worker.debugConnectsLeft = 1;
+    addTearDown(() {
+      Worker.debugConnectFailure = null;
+      Worker.debugConnectsLeft = 0;
+    });
+    final p = await connectPool(workers: 5);
+    addTearDown(p.disconnect);
+    Worker.debugConnectFailure = const Smb2Exception(
+      'Refused for the test',
+      type: Smb2ErrorType.auth,
+      ntStatus: 0xC000006D,
+    );
+    final spawns = Worker.debugSpawns;
+    await Future<void>.delayed(const Duration(seconds: 6));
+    expect(Worker.debugSpawns - spawns, 1);
+  });
+
   group('an app in the background', () {
     test('has its watch send nothing', () async {
       final p = await connectPool(workers: 1, host: proxy.host);
@@ -538,6 +646,24 @@ void main() {
         proxy.thaw();
       });
     }
+
+    test('has a read go on when the line dies after a first check', () async {
+      proxy.replyRate = 32 * 1024;
+      final p = await connectPool(workers: 1, host: proxy.host);
+      addTearDown(p.disconnect);
+      replace('dying', filled(256 * 1024, 0x41));
+      final read = p.readFile(scratch.path('dying'))..ignore();
+      // The line is slow, and the call is sent again.
+      expect(await p.checkConnections(), isTrue);
+      proxy
+        ..freeze()
+        ..replyRate = null;
+      final watch = Stopwatch()..start();
+      expect(await p.checkConnections(), isTrue);
+      expect(await read, hasLength(256 * 1024));
+      expect(watch.elapsed, lessThan(const Duration(seconds: 20)));
+      proxy.thaw();
+    }, timeout: const Timeout(Duration(seconds: 90)));
 
     test('keeps a line that is only slow', () async {
       // 15 s for one request: the check hears nothing for its 5 s, and the

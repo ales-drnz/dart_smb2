@@ -29,6 +29,9 @@ final class Slot {
   /// one that has, and works without the others.
   bool joined = false;
 
+  /// Whether the slot has tried to connect.
+  bool tried = false;
+
   /// Whether the first connection of the slot is being made.
   bool joining = false;
 
@@ -93,10 +96,10 @@ final class Slot {
 /// the file again before the next call on the handle, so a handle outlives
 /// a reconnect; one that reads goes to another worker when its own cannot.
 /// When another file is at its path by then, the calls on it fail with
-/// [Smb2ErrorType.io] rather than go on in that one. Once closed it stays closed: closing it again does nothing,
-/// and any other use throws a [Smb2Exception] of type
-/// [Smb2ErrorType.state]. A handle dropped without being closed is closed
-/// when it is garbage collected.
+/// [Smb2ErrorType.io] rather than go on in that one. Once closed it stays
+/// closed: closing it again does nothing, and any other use throws a
+/// [Smb2Exception] of type [Smb2ErrorType.state]. A handle dropped without
+/// being closed is closed when it is garbage collected.
 ///
 /// {@category Reading and writing}
 final class Smb2PoolHandle {
@@ -252,9 +255,9 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
   }
 
   /// The worker and id to close the file on, once the calls started
-  /// before the close are sent; null when the worker was replaced, and the
-  /// file went with it.
-  (Worker, int)? get closeTarget => isStale ? null : (_slot.worker, _id);
+  /// before the close are sent; null when the worker is gone, and the file
+  /// went with it.
+  (Worker, int)? get closeTarget => _worker.isUsable ? (_worker, _id) : null;
 
   /// The calls started and not sent yet (see [started]), as they are now.
   List<Future<void>> get waiting => [for (final c in _started) c.future];
@@ -332,7 +335,9 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
       try {
         final worker = _slot.worker;
         final Opened(:id, :identity) = await open(worker);
-        if (!_identity.isStill(identity, writing: writable)) {
+        // The name of a temporary file is the pool's own: nobody makes
+        // another there.
+        if (!_temporary && !_identity.isStill(identity, writing: writable)) {
           worker.post(CloseHandle(id));
           throw Smb2Exception(
             'The file was replaced by another while it was open',
@@ -348,6 +353,9 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
             path: path,
           );
         }
+        // Left open on a worker that lives, when the handle has moved on
+        // from there.
+        if (_worker.isUsable) _worker.post(CloseHandle(_id));
         _id = id;
         _worker = worker;
         _identity = identity;

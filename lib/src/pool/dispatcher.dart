@@ -166,13 +166,15 @@ abstract class _PoolCore {
   /// ends: a line that is slow keeps it. Calls that change the share are left
   /// alone.
   Future<void> _probeBusy(Slot slot, Worker worker) async {
-    final limit = Duration(seconds: debugProbeSeconds);
     final answers = worker.answers;
     while (true) {
       if (_closed || !worker.isUsable || !identical(slot.worker, worker)) {
         return;
       }
       if (worker.answers != answers || !worker.onlyReads) return;
+      // Twice as long each time the same call is cut short: on a line that
+      // is only slow it must end, however often the app asks.
+      final limit = Duration(seconds: debugProbeSeconds << worker.cuts);
       final left = limit - worker.silentFor;
       if (left <= Duration.zero) break;
       await _pause(left);
@@ -715,10 +717,14 @@ abstract class _PoolCore {
     final path = handle.path;
     final since = Stopwatch()..start();
     var last = failure;
-    var lost = failed ?? handle.slot.worker;
+
+    // The worker to replace; null when another call has moved the handle to
+    // a live one meanwhile.
+    var lost = failed;
     var tries = 0;
-    if (failed == null) {
+    if (failed == null && !handle.slot.worker.isUsable) {
       // It was never sent: its worker could not reconnect just now.
+      lost = handle.slot.worker;
       final other = _pickNow(Open(path));
       if (other != null && other.worker.isUsable) {
         handle.moveTo(other);
@@ -756,7 +762,7 @@ abstract class _PoolCore {
         _ensureHandleOpen(handle);
         final slot = handle.slot;
         try {
-          await within(_reconnect(slot, lost));
+          if (lost != null) await within(_reconnect(slot, lost));
         } on Smb2Exception catch (e) {
           if (e.isCancelled || _closed) rethrow;
           // Moved already by another read of the handle.
@@ -797,8 +803,8 @@ abstract class _PoolCore {
   }
 
   /// Sends [call] on [handle] for the first time, telling [using] the worker
-  /// that gets it, or that is asked to open the file again, and with [repeat] once more after a network
-  /// failure.
+  /// that gets it, or that is asked to open the file again, and with
+  /// [repeat] once more after a network failure.
   Future<T> _sendFirst<T>(
     Smb2PoolHandle handle,
     int call,
@@ -976,7 +982,9 @@ abstract class _PoolCore {
         !(_paused && _isShareMissing(refusal))) {
       return Future.error(refusal);
     }
-    slot.joining = !slot.joined && slot.leftOut == null && slot.failures == 0;
+    slot
+      ..joining = !slot.tried
+      ..tried = true;
     slot.retry?.cancel();
     slot.retry = null;
     final future = slot.reconnecting = _replace(
@@ -1053,10 +1061,10 @@ abstract class _PoolCore {
   /// with its refusal: a password changed meanwhile costs one bad login,
   /// not one for each worker. They wait [_firstLoginWait] at most, as a
   /// server that does not answer refuses nothing. [lost] is the session of
-  /// the worker it takes the place of. A slot that is still to join the pool
-  /// does not wait: the login of the pool's first worker went ahead of it.
+  /// the worker it takes the place of. The first login of a slot does not
+  /// wait: that of the pool's first worker went ahead of it.
   Future<Worker> _login(Slot slot, int lost) async {
-    if (!slot.joined) return _connect(slot, lost);
+    if (slot.joining) return _connect(slot, lost);
     final first = _firstLogin;
     if (first != null) {
       await first.future.timeout(_firstLoginWait, onTimeout: () {});
@@ -1076,9 +1084,9 @@ abstract class _PoolCore {
     }
   }
 
-  /// Spawns a worker for [slot] that has the server close the session [lost], should it
-  /// still hold it: its files are free at once, and nothing sent on the lost
-  /// line lands after what the new one sends.
+  /// Spawns a worker for [slot] that has the server close the session
+  /// [lost], should it still hold it: its files are free at once, and
+  /// nothing sent on the lost line lands after what the new one sends.
   ///
   /// A server that has restarted may give the ids of the old sessions out
   /// again (ksmbd counts from 1), so that [lost] would name a session in
@@ -1305,6 +1313,7 @@ abstract class _PoolCore {
     }
     slot
       ..worker = worker
+      ..tried = true
       ..joined = true;
     _watch(slot, worker);
   }

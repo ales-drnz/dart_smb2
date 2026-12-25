@@ -64,7 +64,7 @@ mixin _PoolCalls on _PoolCore {
   /// check their connections as well, but are not waited for.
   ///
   /// Completes with whether every worker has a connection, once each has
-  /// answered or its reconnect has ended; the ones the server never took
+  /// answered or its reconnect has ended; the ones that never got in
   /// ([Smb2Pool.connect]) do not count. A connection that cannot be made
   /// is no error; a closed pool is.
   Future<bool> checkConnections({Smb2CancelToken? cancelToken}) async {
@@ -79,7 +79,8 @@ mixin _PoolCalls on _PoolCore {
     }
     await _orCancel(_restoreAll(), cancelToken, null);
     _ensureStillOpen(null);
-    return _slots.every((s) => s.worker.isUsable || s.leftOut != null);
+    return _slots.any((s) => s.worker.isUsable) &&
+        _slots.every((s) => s.worker.isUsable || !s.joined);
   }
 
   /// Stops what the pool does on its own while nobody calls it, until

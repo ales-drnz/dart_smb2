@@ -40,20 +40,29 @@ final class FileIdentity {
   /// Whether [again], what a later open of the same path found, is this
   /// file.
   ///
-  /// The same id is the same file, though it has grown. Another id is
-  /// another file, unless its times and size are the same: a server whose
-  /// ids do not last (some network and union file systems make them up)
-  /// still opens the same file. Without ids the times and the size tell, or
-  /// when [writing] to the file the creation alone, as the
-  /// writes change the rest.
+  /// The same id is the same file, though it has grown; but a disk may give
+  /// the id of a deleted file to the next one. That one has another
+  /// creation time, which alone proves nothing: Samba makes up the time of a
+  /// file it did not create from its other times, so it moves as the file is
+  /// read or written. It counts when the content changed and did not grow,
+  /// and not when [writing], as the writes change all of these.
+  ///
+  /// Another id is another file, unless its times and size are the same: a
+  /// server whose ids do not last (some network and union file systems make
+  /// them up) still opens the same file. Without ids the date and the size
+  /// tell, or when [writing] the creation alone.
   bool isStill(FileIdentity again, {required bool writing}) {
-    final known = diskId != 0 && again.diskId != 0;
-    if (known && diskId == again.diskId && volumeId == again.volumeId) {
-      return true;
+    final unchanged = written == again.written && size == again.size;
+    if (diskId == 0 || again.diskId == 0) {
+      return writing ? created == again.created : unchanged;
     }
-    if (created != again.created) return false;
-    if (writing && !known) return true;
-    return written == again.written && size == again.size;
+    if (diskId != again.diskId || volumeId != again.volumeId) {
+      return created == again.created && unchanged;
+    }
+    return writing ||
+        unchanged ||
+        created == again.created ||
+        again.size > size;
   }
 }
 

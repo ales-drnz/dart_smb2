@@ -211,7 +211,7 @@ Windows and Linux need nothing. User defines go under `hooks: user_defines: dart
 
 - SMB 2.0.2 to 3.1.1, without SMB1. Sign-in is NTLM, without Kerberos.
 - The default pool opens five connections. If the server accepts fewer, the pool works with those it has.
-- After a reconnect a file is reopened by its path. If someone replaced it meanwhile, the call fails with `io`. A file that was written over in place counts as the same one.
+- After a reconnect a file is reopened by its path. If someone replaced it meanwhile, the call fails with `io`. A file that was written over in place counts as the same one, and so can one that was deleted and made again, if the server gives it the id of the old one.
 - An upload does not wait for the network to return: it fails, and you start it again.
 - No web, where Dart has no `dart:ffi`.
 
