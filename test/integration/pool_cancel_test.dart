@@ -101,8 +101,8 @@ void main() {
     });
 
     test('a cancelled connect still logs its workers off', () async {
-      // As the share listing above: the workers are in their connect when
-      // the token comes, and connect once the server answers.
+      // As the share listing above: the first worker is in its connect when
+      // the token comes, and connects once the server answers.
       proxy.holdNewReplies = true;
       final token = Smb2CancelToken();
       final connecting = Smb2Pool.connect(
@@ -114,7 +114,7 @@ void main() {
         cancelToken: token,
         pipelined: pipelinedRun,
       );
-      await eventually(() => proxy.forwarded >= 2);
+      await eventually(() => proxy.forwarded >= 1);
       token.cancel();
       await expectLater(connecting, throwsType(Smb2ErrorType.cancelled));
       proxy

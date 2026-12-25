@@ -1032,6 +1032,12 @@ final class _Async {
     _kick();
   }
 
+  /// Fails everything in flight with [e]: the worker is about to drop the
+  /// connection.
+  void lose(Smb2Exception e) {
+    if (_broken == null) _break(e);
+  }
+
   /// The connection failed under the event loop, which closed its socket:
   /// everything in flight fails with [e], and so does what waits its turn.
   /// libsmb2 still holds the sub-reads' buffers, which no byte reaches any

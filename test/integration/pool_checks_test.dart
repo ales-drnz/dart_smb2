@@ -137,6 +137,7 @@ void main() {
           workers: 1,
           timeout: const Duration(seconds: 20),
           connectTimeout: const Duration(seconds: 2),
+          resumeWithin: Duration.zero,
         );
         try {
           final handle = await pool.openFile(seedFile);
@@ -253,17 +254,19 @@ void main() {
       },
     );
 
-    test('checkConnections leaves a worker in a call alone', () async {
+    test('checkConnections leaves a worker in a change alone', () async {
       final pool = await connectPool(workers: 1, host: proxy.host);
       try {
         final probes = Smb2Pool.debugProbes;
         proxy.holdReplies();
-        final call = pool.stat(seedFile);
+        final call = pool.mkdir(scratch.path('change'));
         await eventually(() => poolWorkers(pool).single.load == 1);
+        expect(await pool.checkConnections(), isTrue);
+        await Future<void>.delayed(const Duration(seconds: 6));
         expect(await pool.checkConnections(), isTrue);
         expect(Smb2Pool.debugProbes, probes);
         proxy.thaw();
-        expect((await call).size, seedSize);
+        await call;
       } finally {
         await pool.disconnect();
       }

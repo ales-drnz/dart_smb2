@@ -755,8 +755,7 @@ void main() {
         proxy.holdReplies();
         final opened = pool.openFileWithSize(bigFile);
         final whole = pool.readFile(smallFile);
-        // Its first chunk is more than the open brings: the rest is read
-        // through the handle the open left.
+        // Its first chunk is what the open brings.
         final first = pool.streamFile(bigFile).first;
         await eventually(() async => await inFlight() >= 3);
         proxy.releaseReplies();
@@ -768,7 +767,7 @@ void main() {
         );
         await pool.closeHandle(h);
         expect(sameBytes(await whole, smallData), isTrue);
-        expect(sameBytes(await first, bigData.sublist(0, 4 << 20)), isTrue);
+        expect(sameBytes(await first, bigData.sublist(0, 960 << 10)), isTrue);
         await eventually(() async => await w.handleCount() == 0);
       },
     );

@@ -664,7 +664,7 @@ abstract class _PoolCore {
           repeat: true,
         );
       }
-      var used = handle.slot.worker;
+      Worker? used;
       try {
         return await _sendFirst(
           handle,
@@ -697,7 +697,8 @@ abstract class _PoolCore {
       e.isNetworkFailure || identical(e, _refusal);
 
   /// Goes on with [call], a read of [handle] that ended with [failure] on
-  /// [failed], which is lost: once as any call, and then until
+  /// [failed], which is lost, or before it was sent when that is null: once
+  /// as any call, and then until
   /// [ConnectParams.resumeWithin] has passed since. Each time on its own
   /// slot's new connection, or when that cannot be made on another live
   /// worker, with the file opened again there. A login that the server
@@ -709,12 +710,24 @@ abstract class _PoolCore {
     NativeChunk Function()? buffer,
     Smb2CancelToken? cancelToken, {
     required Smb2Exception failure,
-    required Worker failed,
+    required Worker? failed,
   }) async {
     final path = handle.path;
     final since = Stopwatch()..start();
     var last = failure;
-    var lost = failed;
+    var lost = failed ?? handle.slot.worker;
+    var tries = 0;
+    if (failed == null) {
+      // It was never sent: its worker could not reconnect just now.
+      final other = _pickNow(Open(path));
+      if (other != null && other.worker.isUsable) {
+        handle.moveTo(other);
+      } else if (_params.resumeWithin <= Duration.zero) {
+        throw failure;
+      } else {
+        tries = 1;
+      }
+    }
     var pause = _firstPause;
     var expired = false;
     Never expire() {
@@ -722,7 +735,7 @@ abstract class _PoolCore {
       throw last;
     }
 
-    for (var tries = 0; ; tries++) {
+    for (; ; tries++) {
       // The first is not held to the limit, as the repeat of any call.
       final left = tries == 0 ? null : _params.resumeWithin - since.elapsed;
       Future<R> within<R>(Future<R> work) => _orCancel(
@@ -784,7 +797,7 @@ abstract class _PoolCore {
   }
 
   /// Sends [call] on [handle] for the first time, telling [using] the worker
-  /// it is about to use, and with [repeat] once more after a network
+  /// that gets it, or that is asked to open the file again, and with [repeat] once more after a network
   /// failure.
   Future<T> _sendFirst<T>(
     Smb2PoolHandle handle,
@@ -824,7 +837,9 @@ abstract class _PoolCore {
         wait != null;
         wait = _beforeSend(handle, call, cancelToken)
       ) {
-        using?.call(handle.slot.worker);
+        if (handle.slot.reconnecting == null && handle.isStale) {
+          using?.call(handle.slot.worker);
+        }
         await wait;
         _ensureStillOpen(path);
         if (sent == null) _ensureHandleOpen(handle);

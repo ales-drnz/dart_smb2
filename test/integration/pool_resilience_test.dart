@@ -410,6 +410,7 @@ void main() {
         (await connect(workers: 1), 1, 1),
         (await connect(pipelined: true), 4, 4),
       ]) {
+        await poolJoined(pool);
         expect(pool.workerCount, count);
         // As many opens at once as there are workers for them.
         final handles = [

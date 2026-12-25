@@ -539,6 +539,14 @@ final class _Server {
         handles.clear();
         client.disconnect();
       case Close():
+        // The calls in flight fail with the line, not with their handles.
+        async?.lose(
+          lineLost ??
+              const Smb2Exception(
+                'The connection was given up',
+                type: Smb2ErrorType.connection,
+              ),
+        );
         handles.clear();
         dropConnection(client);
       case AbortCall():
