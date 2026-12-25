@@ -152,7 +152,7 @@ benchmark/run.sh smoke
 ```
 
 On the wifi profile with one worker, a 4 KiB `readFile` must take at most
-1.5 round trips and a listing of 100 entries at most 2.5; the exit code is
+1.5 round trips and a listing of 100 entries at most 1.5; the exit code is
 1 above either. The same calls are timed first on the server without the
 relay (`--local-host`), and that p50, the local work of the client and of
 Samba, is taken off before the time is divided by the round trip
