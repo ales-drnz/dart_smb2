@@ -4,7 +4,7 @@ Your code keeps building. Read on if it works out positions from `chunkSize`, or
 
 ## What behaves differently
 
-- **The first piece of `streamFile` is smaller.** It has 960 KiB at most, whatever `chunkSize` is. Add up the lengths of the pieces to know where you are.
+- **The first chunk of `streamFile` is smaller.** It has 960 KiB at most, whatever `chunkSize` is. Add up the lengths of the chunks to know where you are.
 - **Reads wait for the network.** After a lost connection, a download, a stream or a read through a handle goes on trying for 30 seconds. `resumeWithin: Duration.zero` gives you the error as soon as before.
 - **`connect` returns after the first connection.** The others join a moment later, and a server that accepts fewer no longer makes it fail.
 - **Watches pause with the pool.** After `pauseChecks`, a watch that loses its connection waits for `checkConnections`. Call it when your app comes back.

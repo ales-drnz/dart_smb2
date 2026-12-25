@@ -41,7 +41,8 @@ part 'watch_stream.dart';
 /// own connection to the share.
 ///
 /// Every method is async and safe to call from the UI isolate. Calls go to
-/// the least busy worker; a file handle stays on the worker that opened it.
+/// the least busy worker; a file handle stays on the worker that opened it,
+/// unless that worker cannot reconnect while another can read.
 /// When a worker's connection drops, the pool reconnects it and repeats the
 /// call once, for every call that is safe to repeat (see [connect]).
 ///

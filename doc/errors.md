@@ -81,7 +81,7 @@ The pool opens the connection again and, where it is safe, repeats the call that
 
 Downloads, streams and reads through a handle also wait for the network to return, for up to 30 seconds, and then go on from where they were. You can change that time with `resumeWithin` when you connect. Other calls, such as `stat`, `listDirectory` and uploads, fail after the first new attempt, so your app can tell the user.
 
-<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/reconnect.svg" width="100%" alt="When a line is lost one new worker logs in for all its calls, which are repeated once when safe, and idle workers are checked. If the network fails or the share is missing the pool tries again after 1, 2, 4, 8, 16 and then every 32 seconds; if the server refuses the login, once every 5 minutes for the whole pool."></picture>
+<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/reconnect.svg" width="100%" alt="When a line is lost one new worker logs in for all its calls, which are repeated once when safe, and idle workers are checked. If the network fails or the share is missing the pool tries again after 1, 2, 4, 8, 16 and then every 32 seconds; if the server refuses the login, once every 5 minutes for the whole pool. A download, a stream or a read through a handle waits up to 30 seconds for the network."></picture>
 
 If a network failure does reach your code, the pool could not get through this time. Keep the pool, because it goes on trying. Show the user a message, and when they ask to try again, repeat the call. You can also have the pool try at once, for example when the device is back on Wi-Fi:
 

@@ -49,7 +49,7 @@ final entries = await pool.listDirectory('Night Ferry');
 </td>
 <td width="50%" valign="top">
 <h3><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/icon_4.svg" width="28" align="absmiddle" alt=""></picture> Streams with read-ahead</h3>
-<p><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/feature_4.svg" width="100%" alt="streamFile in chunks of 4 MiB: while your listener handles one chunk the next two are read ahead. While it is paused no new read is sent"></picture></p>
+<p><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/feature_4.svg" width="100%" alt="streamFile in chunks of 4 MiB, the first of 960 KiB at most: while your listener handles one chunk the next two are read ahead. While it is paused no new read is sent"></picture></p>
 <p><code>streamFile</code> keeps two chunks ahead of your listener, and sends no new read while it is paused.</p>
 </td>
 </tr>
