@@ -611,7 +611,7 @@ void main() {
       Worker.debugConnectsLeft = 0;
       Smb2Pool.debugRefusedRetry = retry;
     });
-    final p = await connectPool(workers: 4);
+    final p = await connectPool(workers: 4, interactiveWorkers: 1);
     addTearDown(p.disconnect);
     Worker.debugConnectFailure = const Smb2Exception(
       'Refused for the test',
