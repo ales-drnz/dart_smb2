@@ -596,10 +596,12 @@ void main() {
     expect((await p.stat(seedFile)).size, seedSize);
   });
 
-  test('a server with no room is asked again until it has some', () async {
+  test('a refusal that ends has the whole pool back', () async {
+    // The network goes before the others get in, then the server refuses
+    // the one line that drops, and one of those that never got in.
     Worker.debugConnectFailure = const Smb2Exception(
-      'No room, for the test',
-      type: Smb2ErrorType.accessDenied,
+      'No network, for the test',
+      type: Smb2ErrorType.connection,
     );
     Worker.debugConnectsLeft = 1;
     final retry = Smb2Pool.debugRefusedRetry;
@@ -611,12 +613,17 @@ void main() {
     });
     final p = await connectPool(workers: 4);
     addTearDown(p.disconnect);
-    final spawns = Worker.debugSpawns;
-    await Future<void>.delayed(const Duration(milliseconds: 2300));
-    // One login each time, not one and then none for good.
-    expect(Worker.debugSpawns - spawns, inInclusiveRange(3, 4));
+    Worker.debugConnectFailure = const Smb2Exception(
+      'Refused for the test',
+      type: Smb2ErrorType.accessDenied,
+    );
+    await poolWorkers(p).firstWhere((w) => w.isUsable).failNext(1);
+    await expectLater(p.stat(seedFile), throwsType(Smb2ErrorType.accessDenied));
+    await Future<void>.delayed(const Duration(seconds: 2));
     Worker.debugConnectFailure = null;
     await Future<void>.delayed(const Duration(seconds: 2));
+    expect((await p.stat(seedFile)).size, seedSize);
+    await poolJoined(p);
     expect(poolWorkers(p).where((w) => w.isUsable), hasLength(4));
   });
 
