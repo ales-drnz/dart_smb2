@@ -23,6 +23,11 @@ import '_fixture.dart';
 
 const _mib = 1024 * 1024;
 
+/// Why a test that replaces an open file is skipped, null where it runs.
+final String? noReplace = server.kind == ServerKind.windows
+    ? 'Windows replaces no file that is open'
+    : null;
+
 /// Byte [i] of the files of [_patterned].
 int _byteAt(int i) => (i * 31 + (i >> 12) * 7) & 0xFF;
 
@@ -157,7 +162,7 @@ void main() {
           }
         }(), throwsType(Smb2ErrorType.io));
         expect(others, isEmpty, reason: 'nothing of the new file');
-      });
+      }, skip: noReplace);
     }
 
     test('ends a read with an error, by one with the id of the old', () async {
@@ -212,7 +217,7 @@ void main() {
         File(hostPath(scratch.path('written'))).readAsBytesSync(),
         everyElement(0x42),
       );
-    });
+    }, skip: noReplace);
 
     test('is not one that has only grown', () async {
       replace('grown', filled(4096, 0x41));
@@ -468,7 +473,7 @@ void main() {
       } finally {
         await available(true);
       }
-    });
+    }, tags: 'samba-only');
 
     test('a wrong password costs one failed login', () async {
       var refused = 0;
@@ -592,7 +597,7 @@ void main() {
       replace('noticed', filled(1, 1));
       await eventually(() => events.isNotEmpty);
       await sub.cancel();
-    });
+    }, skip: noWatch);
 
     test('has its watch back at once with checkConnections', () async {
       final p = await connectPool(workers: 1, host: proxy.host);
@@ -613,7 +618,7 @@ void main() {
       expect(watch.elapsed, lessThan(const Duration(seconds: 3)));
       expect(events.first.action, Smb2ChangeAction.overflow);
       await sub.cancel();
-    });
+    }, skip: noWatch);
 
     for (final what in ['stat', 'download']) {
       test('has a $what on a dead line go on', () async {
@@ -681,43 +686,49 @@ void main() {
     }, timeout: const Timeout(Duration(seconds: 90)));
   });
 
-  test('streamDirectory goes on past what it cannot read', () async {
-    final root = Directory(hostPath(scratch.path('walk')))..createSync();
-    for (final d in ['a', 'b', 'c']) {
-      Directory('${root.path}/$d').createSync();
-      File('${root.path}/$d/f').writeAsStringSync('x');
-    }
-    final closed = '${root.path}/b';
-    await Process.run('chmod', ['000', closed]);
-    addTearDown(() => Process.run('chmod', ['755', closed]));
-    final p = await connectPool();
-    addTearDown(p.disconnect);
-    final skipped = <String, Smb2ErrorType>{};
-    final names = await p
-        .streamDirectory(
-          scratch.path('walk'),
-          recursive: true,
-          onError: (path, e) => skipped[path] = e.type,
-        )
-        .map((e) => e.name)
-        .toList();
-    expect(names, containsAll(['a/f', 'b', 'c/f']));
-    expect(skipped, {'b': Smb2ErrorType.accessDenied});
-    await expectLater(
-      p.streamDirectory(scratch.path('walk'), recursive: true).drain<void>(),
-      throwsType(Smb2ErrorType.accessDenied),
-    );
-    await expectLater(
-      p
+  test(
+    'streamDirectory goes on past what it cannot read',
+    () async {
+      final root = Directory(hostPath(scratch.path('walk')))..createSync();
+      for (final d in ['a', 'b', 'c']) {
+        Directory('${root.path}/$d').createSync();
+        File('${root.path}/$d/f').writeAsStringSync('x');
+      }
+      final closed = '${root.path}/b';
+      await Process.run('chmod', ['000', closed]);
+      addTearDown(() => Process.run('chmod', ['755', closed]));
+      final p = await connectPool();
+      addTearDown(p.disconnect);
+      final skipped = <String, Smb2ErrorType>{};
+      final names = await p
           .streamDirectory(
-            scratch.path('missing'),
+            scratch.path('walk'),
             recursive: true,
-            onError: (path, _) => skipped[path] = Smb2ErrorType.unknown,
+            onError: (path, e) => skipped[path] = e.type,
           )
-          .drain<void>(),
-      throwsType(Smb2ErrorType.notFound),
-    );
-  });
+          .map((e) => e.name)
+          .toList();
+      expect(names, containsAll(['a/f', 'b', 'c/f']));
+      expect(skipped, {'b': Smb2ErrorType.accessDenied});
+      await expectLater(
+        p.streamDirectory(scratch.path('walk'), recursive: true).drain<void>(),
+        throwsType(Smb2ErrorType.accessDenied),
+      );
+      await expectLater(
+        p
+            .streamDirectory(
+              scratch.path('missing'),
+              recursive: true,
+              onError: (path, _) => skipped[path] = Smb2ErrorType.unknown,
+            )
+            .drain<void>(),
+        throwsType(Smb2ErrorType.notFound),
+      );
+    },
+    skip: server.kind == ServerKind.windows
+        ? 'chmod closes no directory on Windows'
+        : null,
+  );
 
   test('streamFile brings its first bytes with the open', () async {
     replace('first', _patterned(9 * _mib));
