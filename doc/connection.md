@@ -126,7 +126,7 @@ final listener = AppLifecycleListener(
 );
 ```
 
-`pauseChecks` saves battery, because it stops the regular checks while nobody is looking, those of your watches included. `checkConnections` wakes them all, and a watch that had lost its connection tries again at once. It also helps a read that was left on a dead connection when the phone went to sleep: the read goes on within about ten seconds. Dispose the listener when you disconnect the pool.
+`pauseChecks` saves battery, because it stops the regular checks while nobody is looking, those of your watches included. `checkConnections` wakes them all, and a watch that had lost its connection tries again at once. It also helps a read that was left on a dead connection when the phone went to sleep: the read goes on within about ten seconds, or a little more if you had checked during the same read before. Dispose the listener when you disconnect the pool.
 
 ## Tuning the pool
 

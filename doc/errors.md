@@ -104,8 +104,8 @@ Sometimes it cannot tell what happened, and you get the network failure instead.
 
 ### Files that were open
 
-Streams, uploads, downloads and handles go on from where they were. The pool opens the file again by its path, and checks that it is still the same file. If someone has put another one in its place meanwhile, the call fails with `io`, so you never get the start of one file and the end of another. Start again to read the new one.
+Streams, uploads, downloads and handles go on from where they were. The pool opens the file again by its path, and checks that it is still the same file. If someone has put another one in its place meanwhile, the call fails with `io` instead of going on in the wrong file. Start again to read the new one.
 
-A file that has grown is still the same file, and so is one that a program has written over without replacing it. When others may do that while you read, compare `size` and `modified` from `pool.stat` before and after.
+A file that has grown is still the same file, and so is one that a program has written over without replacing it. A file that was deleted and made again can pass for the old one too, when the server gives it the same id and it is larger, or when you are writing to it. When others may do that while you read, compare `size` and `modified` from `pool.stat` before and after.
 
 A write does not create the file again if someone has removed it. It fails with `notFound`.

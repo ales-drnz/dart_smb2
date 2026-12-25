@@ -557,6 +557,31 @@ void main() {
     expect(await p.checkConnections(), isTrue);
   });
 
+  test('a server with no room for more still takes back a line', () async {
+    Worker.debugConnectFailure = const Smb2Exception(
+      'No room, for the test',
+      type: Smb2ErrorType.accessDenied,
+    );
+    Worker.debugConnectsLeft = 1;
+    final retry = Smb2Pool.debugRefusedRetry;
+    Smb2Pool.debugRefusedRetry = const Duration(seconds: 2);
+    addTearDown(() {
+      Worker.debugConnectFailure = null;
+      Worker.debugConnectsLeft = 0;
+      Smb2Pool.debugRefusedRetry = retry;
+    });
+    final p = await connectPool(workers: 5);
+    addTearDown(p.disconnect);
+    final spawns = Worker.debugSpawns;
+    // The others are tried again, one of them first, and refused.
+    await Future<void>.delayed(const Duration(milliseconds: 2500));
+    expect(Worker.debugSpawns - spawns, 1);
+    // It has room for the line that drops.
+    Worker.debugConnectsLeft = 1;
+    await poolWorkers(p).firstWhere((w) => w.isUsable).failNext(1);
+    expect((await p.stat(seedFile)).size, seedSize);
+  });
+
   test('a password refused after an outage costs one failed login', () async {
     // The first worker gets in, and the network goes before the others do.
     Worker.debugConnectFailure = const Smb2Exception(

@@ -35,7 +35,8 @@ abstract class _PoolCore {
 
   /// When the pool closed a file last, by path, oldest first, for those of
   /// the last second or so: see [_noteClosed].
-  final Map<String, DateTime> _closedAt = {};
+  final Map<String, Duration> _closedAt = {};
+  final Stopwatch _clock = Stopwatch()..start();
 
   /// The server's refusal of the last reconnect (credentials, the share),
   /// while it stands: reconnects fail with it at once, without asking the
@@ -53,7 +54,7 @@ abstract class _PoolCore {
   Timer? _leftOutRetry;
 
   /// The login under way that goes ahead of the others: see [_login].
-  Completer<void>? _firstLogin;
+  Completer<Smb2Exception?>? _firstLogin;
 
   /// Checks the idle workers' connections, every half of
   /// [ConnectParams.idleCheck]; null when it is off.
@@ -492,10 +493,10 @@ abstract class _PoolCore {
   /// Whether the pool closed one of the files [change] conflicts with a
   /// moment ago.
   bool _justClosed(Mutation change) {
-    final since = DateTime.now().subtract(_letGo);
+    final since = _clock.elapsed - _letGo;
     return _closedAt.entries.any(
       (closed) =>
-          closed.value.isAfter(since) &&
+          closed.value > since &&
           change.conflicts
               .map(pathKey)
               .any(
@@ -508,13 +509,13 @@ abstract class _PoolCore {
 
   /// Notes that the file at [path] has just been closed.
   void _noteClosed(String path) {
-    final now = DateTime.now();
+    final now = _clock.elapsed;
     final key = pathKey(path);
     // The oldest are the first.
     _closedAt
       ..remove(key)
       ..[key] = now;
-    while (now.difference(_closedAt.values.first) > _letGo) {
+    while (now - _closedAt.values.first > _letGo) {
       _closedAt.remove(_closedAt.keys.first);
     }
   }
@@ -1135,24 +1136,35 @@ abstract class _PoolCore {
   /// server that does not answer refuses nothing. [lost] is the session of
   /// the worker it takes the place of. The first login of a slot does not
   /// wait: that of the pool's first worker went ahead of it.
+  ///
+  /// What a slot that never joined is refused is not the pool's, unless it is
+  /// the password: a server with no room for one more still takes back a
+  /// line it had.
   Future<Worker> _login(Slot slot, int lost) async {
     if (slot.joining) return _connect(slot, lost);
-    final first = _firstLogin;
-    if (first != null) {
-      await first.future.timeout(_firstLoginWait, onTimeout: () {});
+    for (var first = _firstLogin; first != null; first = _firstLogin) {
+      final why = await first.future.timeout(
+        _firstLoginWait,
+        onTimeout: () => null,
+      );
       _ensureStillOpen(null);
       if (_refusal case final refusal?) throw refusal;
-      return _connect(slot, lost);
+      if (why == null) return _connect(slot, lost);
+      if (!slot.joined) throw why;
     }
-    final mine = _firstLogin = Completer<void>();
+    final mine = _firstLogin = Completer<Smb2Exception?>();
+    Smb2Exception? why;
     try {
       return await _connect(slot, lost);
     } on Smb2Exception catch (e) {
-      if (_isRefusal(e) && !_closed) _refuse(e);
+      if (_isRefusal(e) && !_closed) {
+        why = e;
+        if (slot.joined || e.type == Smb2ErrorType.auth) _refuse(e);
+      }
       rethrow;
     } finally {
       _firstLogin = null;
-      mine.complete();
+      mine.complete(why);
     }
   }
 
