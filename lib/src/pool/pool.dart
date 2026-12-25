@@ -65,7 +65,15 @@ final class Smb2Pool extends _PoolCore
     with _PoolCalls, _PoolServerCopy, _PoolTransfers, _PoolTrees, _PoolWatch {
   Smb2Pool._(super._slots, super._params, super._board);
 
-  /// Connects [workers] worker isolates to [share] on [host], in parallel.
+  /// Connects [workers] worker isolates to [share] on [host].
+  ///
+  /// [host] is a name or an address, with the port when it is not 445:
+  /// `nas:1445`, `[fd00::10]:1445`.
+  ///
+  /// Completes once the first worker has connected; the others join behind
+  /// it, in parallel, so bad credentials cost one failed login. When the
+  /// server refuses some of them (a limit on the connections), the pool
+  /// works with those it has and tries one more every five minutes.
   ///
   /// [timeout] bounds every request a worker makes, the connection
   /// included; a request that runs out of it fails with
@@ -98,18 +106,28 @@ final class Smb2Pool extends _PoolCore
   /// it is not, and fails when that cannot be told. [link] and [symlink]
   /// are not repeated, and their failure reaches the caller.
   ///
+  /// A read on an open file, with the streams and downloads made of them,
+  /// goes on longer: for up to [resumeWithin] after the connection was lost
+  /// it waits for the network, or for the share, to return, and it goes to
+  /// another worker when its own cannot reconnect. With [Duration.zero] it
+  /// is repeated once, as any call. The file opened again must be the one it
+  /// was, by its id on the server, or its times and size where there is
+  /// none; the call fails with [Smb2ErrorType.io] when another has taken its
+  /// place, for a handle that writes too.
+  ///
   /// When a reconnect fails, the slot's calls go to the other workers, and
   /// the slot tries again in the background, from 1 to 32 seconds apart,
-  /// after a network failure. A refusal (credentials, the share) is kept for
-  /// five minutes: reconnects fail with it at once, and one login is tried
-  /// per interval for the whole pool.
+  /// after a network failure. A refusal (the credentials) is kept for five
+  /// minutes: reconnects fail with it at once, and one login is tried per
+  /// interval for the whole pool. A share that is missing, as on a server
+  /// that is still starting, is tried again after 1 to 32 seconds.
   ///
   /// The credentials work as in [Smb2Client.connect]: without a [user], or
   /// with a null [password], the logon is anonymous; `password: ''` logs on
   /// to an account whose password is empty.
   ///
-  /// Throws the first worker's [Smb2Exception] when one cannot connect
-  /// (the others are closed): [Smb2ErrorType.auth] for bad credentials,
+  /// Throws the first worker's [Smb2Exception] when it cannot connect:
+  /// [Smb2ErrorType.auth] for bad credentials,
   /// [Smb2ErrorType.notFound] for a share that does not exist, a network
   /// failure for a host that does not answer. [workers] below 1, and an
   /// [idleCheck] above zero but under a second, throw

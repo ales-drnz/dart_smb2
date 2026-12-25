@@ -39,6 +39,22 @@ await for (final entry in pool.streamDirectory('Albums', recursive: true)) {
 
 The entries arrive while the scan goes on, so you can show the first albums before the last ones are found. Here `entry.name` is the path below the folder you asked for, such as `Night Ferry/01.flac`. To stop the scan early, leave the loop or cancel the subscription.
 
+A folder that you are not allowed to read ends the scan with an error. To go on without it, pass `onError`, which gets the path of each folder that was left out:
+
+```dart
+final skipped = <String>[];
+
+await for (final entry in pool.streamDirectory(
+  'Albums',
+  recursive: true,
+  onError: (path, error) => skipped.add(path),
+)) {
+  index(entry);
+}
+```
+
+A lost connection still ends the scan, so a folder is never missing without a reason.
+
 <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/list.svg" width="100%" alt="listDirectory lists a small directory in one round trip, a larger one with 2 queries in five, and gives name, type, size and times of each entry. streamDirectory with recursive: true keeps 4 listings going: while Album 1 is yielded, Albums 2 to 4 are listed ahead, 5 and 6 wait."></picture>
 
 ## Looking up one file

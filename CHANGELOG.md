@@ -1,3 +1,23 @@
+## [0.7.7] - 25-12-2026
+
+**Added**
+- `connect` takes `resumeWithin`, how long a download, a stream or a read through a handle waits for the network to return: 30 seconds by default, and `Duration.zero` for no wait.
+- `streamDirectory` takes `onError`, which gets the directories that cannot be read while the walk goes on.
+
+**Changed**
+- `connect` returns after the first login and the other workers join later, so a wrong password counts as one failed login instead of five.
+- A server that accepts fewer connections than `workers` no longer makes `connect` fail: the pool works with those it has.
+- The first piece of `streamFile` is 960 KiB at most, so playback starts sooner on a slow connection.
+- `pauseChecks` and `checkConnections` now apply to watches too.
+- libsmb2 is now [libsmb2-r26](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r26).
+
+**Fixed**
+- A file that is replaced while you read or write it no longer mixes with the new one after a reconnect: the call fails with `io`.
+- A read through a handle goes on through another worker when its own cannot reconnect.
+- A share that is missing while the server starts is found again within seconds, no longer after five minutes.
+- `checkConnections` frees the reads that were waiting on a dead connection.
+- On Windows, a large upload no longer loses its connection when the server is slow to take the data.
+
 ## [0.7.6] - 24-12-2026
 
 **Changed**

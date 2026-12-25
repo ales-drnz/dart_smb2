@@ -79,6 +79,8 @@ An upload of a small file can also finish before the cancel reaches it. The call
 
 The pool opens the connection again and, where it is safe, repeats the call that was cut off. When the server can be reached again at once, your code sees a call that took longer, and no error. You do not need to write a loop that tries again.
 
+Downloads, streams and reads through a handle also wait for the network to return, for up to 30 seconds, and then go on from where they were. You can change that time with `resumeWithin` when you connect. Other calls, such as `stat`, `listDirectory` and uploads, fail after the first new attempt, so your app can tell the user.
+
 <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/reconnect.svg" width="100%" alt="When a line is lost one new worker logs in for all its calls, which are repeated once when safe, and idle workers are checked. If the network fails the pool tries again after 1, 2, 4, 8, 16 and then every 32 seconds; if the server refuses, once every 5 minutes for the whole pool."></picture>
 
 If a network failure does reach your code, the pool could not get through this time. Keep the pool, because it goes on trying. Show the user a message, and when they ask to try again, repeat the call. You can also have the pool try at once, for example when the device is back on Wi-Fi:
@@ -87,6 +89,8 @@ If a network failure does reach your code, the pool could not get through this t
 final connected = await pool.checkConnections();
 if (connected) await openFolder(currentPath);
 ```
+
+A NAS that has just started may answer before its shares are ready. The pool then tries again after 1, 2, 4 and up to 32 seconds, as it does for the network.
 
 The case that a new attempt does not solve is a password that has changed. A pool keeps the user name and password it was created with. When a call fails with `isAuthError`, ask for the password again, disconnect the old pool and connect a new one.
 
@@ -100,6 +104,8 @@ Sometimes it cannot tell what happened, and you get the network failure instead.
 
 ### Files that were open
 
-Streams, uploads, downloads and handles go on from where they were. The pool opens the file again by its path. If someone has put another file in its place meanwhile, the rest of a read comes from the new one. When others may replace a file while you read it, compare `size` and `modified` from `pool.stat` before and after.
+Streams, uploads, downloads and handles go on from where they were. The pool opens the file again by its path, and checks that it is still the same file. If someone has put another one in its place meanwhile, the call fails with `io`, so you never get the start of one file and the end of another. Start again to read the new one.
+
+A file that has grown is still the same file, and so is one that a program has written over without replacing it. When others may do that while you read, compare `size` and `modified` from `pool.stat` before and after.
 
 A write does not create the file again if someone has removed it. It fails with `notFound`.

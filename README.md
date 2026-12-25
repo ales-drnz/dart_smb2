@@ -74,7 +74,7 @@ final entries = await pool.listDirectory('Night Ferry');
 
 ```yaml
 dependencies:
-  dart_smb2: ^0.7.6
+  dart_smb2: ^0.7.7
 ```
 
 Needs Dart 3.10 or later, and Flutter 3.47 or later in a Flutter app. The first build downloads libsmb2 and checks its SHA-256.
@@ -182,7 +182,7 @@ try {
 }
 ```
 
-Every failure has the same `type` on every platform. When a connection drops, the pool connects again and repeats a read or a listing once, while the other workers go on. See [Errors and cancellation](https://pub.dev/documentation/dart_smb2/latest/topics/Errors%20and%20cancellation-topic.html).
+Every failure has the same `type` on every platform. When a connection drops, the pool connects again and repeats a read or a listing once, while the other workers go on. A download, a stream or a read of an open file also waits for the network, 30 seconds by default. See [Errors and cancellation](https://pub.dev/documentation/dart_smb2/latest/topics/Errors%20and%20cancellation-topic.html).
 
 ---
 
@@ -190,7 +190,7 @@ Every failure has the same `type` on every platform. When a connection drops, th
 
 | Platform&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | What the app declares |
 | :--- | :--- |
-| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_android.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Android | `android.permission.INTERNET` in the manifest |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_android.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Android | `android.permission.INTERNET` in the manifest. An app that targets SDK 37 also asks the user for `android.permission.ACCESS_LOCAL_NETWORK` |
 | <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_apple.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;iOS, tvOS | `NSLocalNetworkUsageDescription` in `Info.plist` |
 | <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_apple.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;macOS | `com.apple.security.network.client` in both entitlements files |
 | <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_harmonyos.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;HarmonyOS | `ohos.permission.INTERNET` in `module.json5`. Builds with [Flutter-OH](https://gitcode.com/CPF-Flutter/flutter_flutter) 3.41.9 or later |
@@ -210,8 +210,9 @@ Windows and Linux need nothing. User defines go under `hooks: user_defines: dart
 ## Limits
 
 - SMB 2.0.2 to 3.1.1, without SMB1. Sign-in is NTLM, without Kerberos.
-- The default pool opens five connections. If the server accepts fewer, `connect` fails: pass a lower `workers`.
-- After a reconnect a file is reopened by its path. If someone replaced it meanwhile, a read goes on in the new file.
+- The default pool opens five connections. If the server accepts fewer, the pool works with those it has.
+- After a reconnect a file is reopened by its path. If someone replaced it meanwhile, the call fails with `io`. A file that was written over in place counts as the same one.
+- An upload does not wait for the network to return: it fails, and you start it again.
 - No web, where Dart has no `dart:ffi`.
 
 ---

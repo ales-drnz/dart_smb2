@@ -35,6 +35,10 @@ mixin _PoolWatch on _PoolCore {
   /// [Smb2ErrorType.cancelled] one. Cancelling the subscription, or
   /// [Smb2Pool.disconnect], ends the watch.
   ///
+  /// [Smb2Pool.pauseChecks] keeps the watch from sending anything on its
+  /// own, and [Smb2Pool.checkConnections] has it check its connection, or
+  /// try to reconnect, at once.
+  ///
   /// A paused subscription, as `await for` and [StreamIterator] make
   /// between events, keeps the changes that arrive meanwhile in memory, as
   /// any stream does. Do not leave one paused for long on a busy directory:

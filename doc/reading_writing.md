@@ -211,7 +211,7 @@ class TrackSource {
 }
 ```
 
-`size` is known for every handle opened for reading. Always close the handle when you are done, because an open file can stop others from renaming or deleting it. A handle survives a lost connection: the pool opens the file again before the next read.
+`size` is known for every handle opened for reading. Always close the handle when you are done, because an open file can stop others from renaming or deleting it. A handle survives a lost connection: the pool opens the file again before the next read, on another connection if need be. If another file has taken its place, the read fails with `io`.
 
 <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/handle.svg" width="100%" alt="openFile gives a handle and its size, reads run in order on the worker that opened it, and close completes when the server has closed the file. If the line is lost the worker is replaced, the file opened again by its path, once for every waiting call, and the read repeated at its offset."></picture>
 

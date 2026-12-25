@@ -17,6 +17,10 @@ One pool is enough for a share. It opens several connections and gives each call
 
 <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/pool_architecture.svg" width="100%" alt="Your app calls Smb2Pool, which gives each call to the least busy of five worker isolates, here worker 4. Each has a queue, an Smb2Client and a TCP connection to port 445 of the share. Worker 1 takes short calls only, a watch has its own isolate. Answers come back in native buffers."></picture>
 
+The host is a name or an address. If the server listens on another port than 445, add it: `nas.local:1445`. An IPv6 address with a port goes in brackets: `[fd00::10]:1445`.
+
+`connect` returns as soon as the first connection is up, and the others join it a moment later. A wrong password therefore counts as one failed login on the server.
+
 When the pool cannot connect, the exception says why:
 
 ```dart
@@ -38,6 +42,16 @@ try {
 Some NAS devices answer a wrong user name with `accessDenied` instead. If you connect with a password, treat `e.type == Smb2ErrorType.accessDenied` in the same way.
 
 Once connected, a pool takes care of its connections. If one drops, the pool opens it again and goes on. [Errors and cancellation](https://pub.dev/documentation/dart_smb2/latest/topics/Errors%20and%20cancellation-topic.html) explains what your calls see when that happens.
+
+### The local network on Android
+
+From Android 17, an app that targets SDK 37 or later needs the user's permission to reach devices on the local network. Declare it in the manifest, and request it before you connect:
+
+```xml
+<uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+```
+
+Without the permission the server seems not to answer, and `connect` usually ends with a `timeout`. An app that targets an earlier SDK needs only `INTERNET`.
 
 ### Paths
 
@@ -112,7 +126,7 @@ final listener = AppLifecycleListener(
 );
 ```
 
-`pauseChecks` saves battery, because it stops the regular checks while nobody is looking. Dispose the listener when you disconnect the pool.
+`pauseChecks` saves battery, because it stops the regular checks while nobody is looking, those of your watches included. `checkConnections` wakes them all, and a watch that had lost its connection tries again at once. It also helps a read that was left on a dead connection when the phone went to sleep: the read goes on within about ten seconds. Dispose the listener when you disconnect the pool.
 
 ## Tuning the pool
 
@@ -128,8 +142,9 @@ These are the settings worth knowing, with the reason to change each one:
 | `interactiveWorkers` | 1 | You set `workers` yourself and still want quick listings during transfers |
 | `timeout` | 30 s | Your requests should fail sooner, or your server is slow to answer. A slow link needs no more: an answer that is still arriving is waited for |
 | `connectTimeout` | same as `timeout` | You want to know quickly that a server is off |
+| `resumeWithin` | 30 s | Your downloads and streams should wait longer for the network, or fail at once with `Duration.zero` |
 
-If the server allows fewer connections than `workers`, `connect` fails, so lower the number. When you set `workers`, no connection is kept free for short calls unless you ask for that too:
+If the server allows fewer connections than `workers`, the pool works with those it has. When you set `workers`, no connection is kept free for short calls unless you ask for that too:
 
 ```dart
 final pool = await Smb2Pool.connect(

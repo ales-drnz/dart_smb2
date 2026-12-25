@@ -57,11 +57,15 @@ mixin _PoolCalls on _PoolCore {
   /// pool's `timeout`, when shorter), and one that could not reconnect
   /// tries again at once instead of at its next retry, also when it was
   /// trying already and fails; a login the server
-  /// refused is not tried again before its five minutes. A worker in the
-  /// middle of a call is left to it.
+  /// refused is not tried again before its five minutes. A worker that is
+  /// reading and has had no answer for 5 seconds is checked too, and its
+  /// reads are sent again: on the same connection when that is only slow.
+  /// One in the middle of a change to the share is left to it. The watches
+  /// check their connections as well, but are not waited for.
   ///
   /// Completes with whether every worker has a connection, once each has
-  /// answered or its reconnect has ended. A connection that cannot be made
+  /// answered or its reconnect has ended; the ones the server never took
+  /// ([Smb2Pool.connect]) do not count. A connection that cannot be made
   /// is no error; a closed pool is.
   Future<bool> checkConnections({Smb2CancelToken? cancelToken}) async {
     _ensureOpen(null);
@@ -79,8 +83,9 @@ mixin _PoolCalls on _PoolCore {
   }
 
   /// Stops what the pool does on its own while nobody calls it, until
-  /// [checkConnections]: the echoes of `idleCheck` on a timer, and the
-  /// retries of a worker that could not reconnect. For an app that goes to
+  /// [checkConnections]: the echoes of `idleCheck` on a timer, the retries of
+  /// a worker that could not reconnect, and the echoes and retries of the
+  /// watches. For an app that goes to
   /// the background. The connections stay open, and calls work as before,
   /// with their check of an idle line and their reconnects. Only a login
   /// the server refused is still tried once every five minutes. Does
