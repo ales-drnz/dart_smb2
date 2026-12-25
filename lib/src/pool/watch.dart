@@ -97,41 +97,8 @@ const Duration watchRequestTimeout = Duration(seconds: 5);
 /// Its requests time out after [watchRequestTimeout], or the pool's
 /// timeout when shorter, so a stop is seen within a few seconds.
 Future<void> watchMain(WatchInit init) async {
-  final commands = ReceivePort();
-  var stop = false;
-  var paused = init.paused;
-  var check = false;
-  var received = 0;
-  Completer<void>? next;
-  commands.listen((command) {
-    received++;
-    switch (command! as WatchCommand) {
-      case WatchCommand.stop:
-        stop = true;
-      case WatchCommand.pause:
-        paused = true;
-      case WatchCommand.check:
-        paused = false;
-        check = true;
-    }
-    next?.complete();
-    next = null;
-  });
-  // Completes with the next command, after [limit] at most.
-  Future<void> command([Duration? limit]) {
-    final arrives = (next ??= Completer<void>()).future;
-    return limit == null ? arrives : arrives.timeout(limit, onTimeout: () {});
-  }
-
-  // Lets in the commands whose signal ended the wait.
-  Future<void> heed() async {
-    final signalled = WakeChannel.readTokens(init.wakeFd).fold(0, max);
-    do {
-      await Future<void>.delayed(Duration.zero);
-    } while (received < signalled);
-  }
-
-  init.replies.send(commands.sendPort);
+  final commands = _Commands(init);
+  init.replies.send(commands.port.sendPort);
   final p = init.params;
   final timeout = p.timeout > Duration.zero && p.timeout < watchRequestTimeout
       ? p.timeout
@@ -157,7 +124,7 @@ Future<void> watchMain(WatchInit init) async {
   }
 
   try {
-    while (!stop) {
+    while (!commands.stop) {
       try {
         if (watcher == null) {
           final c = client = Smb2Client()
@@ -197,7 +164,7 @@ Future<void> watchMain(WatchInit init) async {
         }
         // Waits for the changes, the stop, or the next echo: no turn of
         // the loop while nothing happens.
-        final untilEcho = paused
+        final untilEcho = commands.paused
             ? _pausedWait
             : _echoInterval - sinceEcho.elapsed;
         final events = watcher!.nextOrWake(
@@ -205,11 +172,12 @@ Future<void> watchMain(WatchInit init) async {
           wakeFd: init.wakeFd,
         );
         if (events.isNotEmpty) init.replies.send(events);
-        await heed();
-        if (stop) break;
-        if (check || (!paused && sinceEcho.elapsed >= _echoInterval)) {
+        await commands.heed();
+        if (commands.stop) break;
+        if (commands.check ||
+            (!commands.paused && sinceEcho.elapsed >= _echoInterval)) {
           client!.echo();
-          check = false;
+          commands.check = false;
           sinceEcho.reset();
         }
       } on Smb2Exception catch (e) {
@@ -221,13 +189,17 @@ Future<void> watchMain(WatchInit init) async {
         final waited = Stopwatch()..start();
         final wait = Duration(seconds: backoff);
         backoff = backoff >= 32 ? 32 : backoff * 2;
-        await heed();
-        while (!stop && !check && (paused || waited.elapsed < wait)) {
-          await (paused ? command() : command(wait - waited.elapsed));
+        await commands.heed();
+        while (!commands.stop &&
+            !commands.check &&
+            (commands.paused || waited.elapsed < wait)) {
+          await (commands.paused
+              ? commands.next()
+              : commands.next(wait - waited.elapsed));
         }
         // Back to the first of the intervals, should it fail again.
-        if (check) backoff = 1;
-        check = false;
+        if (commands.check) backoff = 1;
+        commands.check = false;
       }
     }
   } catch (e) {
@@ -239,6 +211,50 @@ Future<void> watchMain(WatchInit init) async {
     );
   } finally {
     drop();
-    commands.close();
+    commands.port.close();
+  }
+}
+
+/// What the pool asks of a watch, as its [WatchCommand]s come.
+final class _Commands {
+  final WatchInit init;
+  final ReceivePort port = ReceivePort();
+  bool stop = false;
+  bool paused;
+
+  /// Whether the line is to be tried now; the watch clears it.
+  bool check = false;
+  int _received = 0;
+  Completer<void>? _next;
+
+  _Commands(this.init) : paused = init.paused {
+    port.listen((command) {
+      _received++;
+      switch (command! as WatchCommand) {
+        case WatchCommand.stop:
+          stop = true;
+        case WatchCommand.pause:
+          paused = true;
+        case WatchCommand.check:
+          paused = false;
+          check = true;
+      }
+      _next?.complete();
+      _next = null;
+    });
+  }
+
+  /// Completes with the next command, after [limit] at most.
+  Future<void> next([Duration? limit]) {
+    final arrives = (_next ??= Completer<void>()).future;
+    return limit == null ? arrives : arrives.timeout(limit, onTimeout: () {});
+  }
+
+  /// Lets in the commands whose signal ended the wait.
+  Future<void> heed() async {
+    final signalled = WakeChannel.readTokens(init.wakeFd).fold(0, max);
+    do {
+      await Future<void>.delayed(Duration.zero);
+    } while (_received < signalled);
   }
 }
