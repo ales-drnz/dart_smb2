@@ -20,6 +20,7 @@ import '../smb2_error_type.dart';
 import '../smb2_exception.dart';
 import '../smb2_types.dart';
 import 'buffers.dart';
+import 'file_identity.dart';
 import 'handle.dart';
 import 'protocol.dart';
 import 'watch.dart';
@@ -178,6 +179,7 @@ final class Smb2Pool extends _PoolCore
     bool signing = false,
     Smb2Version version = Smb2Version.any,
     bool pipelined = false,
+    Duration resumeWithin = const Duration(seconds: 30),
     Smb2CancelToken? cancelToken,
   }) async {
     if (workers == null && interactiveWorkers == null && !pipelined) {
@@ -213,6 +215,7 @@ final class Smb2Pool extends _PoolCore
       timeout: timeout,
       connectTimeout: connectTimeout,
       idleCheck: idleCheck,
+      resumeWithin: resumeWithin,
       seal: seal,
       signing: signing,
       version: version,
@@ -220,48 +223,23 @@ final class Smb2Pool extends _PoolCore
     );
     cancelToken?.throwIfCancelled();
     final board = pipelined ? LinkBoard.allocate(workers) : 0;
-    final spawned = await Future.wait(
-      List.generate(
-        workers,
-        (i) => _spawnResult(params, cancelToken, board: board, line: i),
-      ),
-    );
-    final failure = spawned.whereType<Smb2Exception>().firstOrNull;
-    if (failure != null || (cancelToken?.isCancelled ?? false)) {
-      await Future.wait(spawned.whereType<Worker>().map((w) => w.close()));
-      if (board != 0) LinkBoard.giveBack(board);
-      if (cancelToken != null && cancelToken.isCancelled) {
-        throw cancelToken.cancelledException();
-      }
-      throw failure!;
-    }
     final pool = Smb2Pool._(
-      [
-        for (final (i, w) in spawned.indexed)
-          Slot(w as Worker, interactive: i < interactiveWorkers),
-      ],
+      List.generate(workers, (i) => Slot(interactive: i < interactiveWorkers!)),
       params,
       board,
     );
-    for (final slot in pool._slots) {
-      pool._watch(slot, slot.worker);
+    try {
+      // One that serves every call, while it is alone.
+      await pool._connectFirst(pool._slots[interactiveWorkers], cancelToken);
+    } catch (_) {
+      if (board != 0) LinkBoard.giveBack(board);
+      rethrow;
     }
-    pool._startIdleChecks();
+    pool
+      .._joinOthers()
+      .._startIdleChecks();
     return pool;
   }
-
-  static Future<Object> _spawnResult(
-    ConnectParams params,
-    Smb2CancelToken? cancelToken, {
-    required int board,
-    required int line,
-  }) => Worker.spawn(params, abort: cancelToken, board: board, line: line)
-      .then<Object>(
-        (w) => w,
-        onError: (Object e) => e is Smb2Exception
-            ? e
-            : Smb2Exception('Cannot start a worker: $e', cause: e),
-      );
 
   /// Lists the shares of [host] from a short-lived isolate, without a pool.
   /// [seal], [signing] and [version] work as in [connect].
@@ -411,7 +389,9 @@ final class Smb2Pool extends _PoolCore
     _closing.cancel();
     _refusalRetry?.cancel();
     _refusalRetry = null;
-    await Future.wait([for (final stop in _watches.toList()) stop()]);
+    _leftOutRetry?.cancel();
+    _leftOutRetry = null;
+    await Future.wait([for (final watch in _watches.toList()) watch.stop()]);
     // Wait for the reconnects so nothing outlives this call.
     await Future.wait(_reconnects.toList());
     await Future.wait(_slots.map((s) => s.worker.close()));

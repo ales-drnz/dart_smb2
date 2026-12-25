@@ -36,14 +36,13 @@ mixin _PoolServerCopy on _PoolCore, _PoolCalls {
     if (_serverCopyRefused) return null;
     final (from, to, size) = await _dispatch(
       OpenCopy(source, part),
-      (slot, (int, int, int) opened) => (
+      (slot, (Opened, Opened) opened) => (
         Smb2PoolHandleInternal.create(
           _self,
           slot,
           opened.$1,
           source,
           writable: false,
-          size: opened.$3,
         ),
         Smb2PoolHandleInternal.create(
           _self,
@@ -53,7 +52,7 @@ mixin _PoolServerCopy on _PoolCore, _PoolCalls {
           writable: true,
           temporary: true,
         ),
-        opened.$3,
+        opened.$1.size,
       ),
       path: source,
       cancelToken: cancelToken,

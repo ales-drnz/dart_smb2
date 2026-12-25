@@ -13,19 +13,29 @@ import 'package:meta/meta.dart';
 import '../smb2_cancel_token.dart';
 import '../smb2_error_type.dart';
 import '../smb2_exception.dart';
+import 'file_identity.dart';
 import 'pool.dart';
 import 'protocol.dart';
 import 'worker.dart';
 
-/// A worker slot of a pool: the worker serving it now, and how many times
-/// it has been replaced.
+/// A worker slot of a pool: the worker serving it now, and what is under way
+/// to replace it.
 @internal
 final class Slot {
   /// The worker serving the slot now.
   Worker worker;
 
-  /// How many times [worker] has been replaced.
-  int generation = 0;
+  /// Whether a worker has ever connected for the slot: the pool is made with
+  /// one that has, and works without the others.
+  bool joined = false;
+
+  /// Whether the first connection of the slot is being made.
+  bool joining = false;
+
+  /// Why the server would not take one more connection, for a slot that never
+  /// [joined] while others did: it is tried again now and then, and the
+  /// others are not held back by it.
+  Smb2Exception? leftOut;
 
   /// The replacement being connected, while there is one: completes with
   /// the [Worker], or with the error it failed with as a value.
@@ -68,8 +78,8 @@ final class Slot {
   /// serve [Interactive] requests only.
   final bool interactive;
 
-  /// A slot served by [worker].
-  Slot(this.worker, {this.interactive = false});
+  /// A slot whose worker is still to connect.
+  Slot({this.interactive = false}) : worker = Worker.absent();
 }
 
 /// A file opened through a [Smb2Pool], bound to one of its workers.
@@ -81,7 +91,9 @@ final class Slot {
 ///
 /// When the worker's connection drops, the pool reconnects it and opens
 /// the file again before the next call on the handle, so a handle outlives
-/// a reconnect. Once closed it stays closed: closing it again does nothing,
+/// a reconnect; one that reads goes to another worker when its own cannot.
+/// When another file is at its path by then, the calls on it fail with
+/// [Smb2ErrorType.io] rather than go on in that one. Once closed it stays closed: closing it again does nothing,
 /// and any other use throws a [Smb2Exception] of type
 /// [Smb2ErrorType.state]. A handle dropped without being closed is closed
 /// when it is garbage collected.
@@ -106,9 +118,12 @@ final class Smb2PoolHandle {
   /// can be renamed or removed while a handle is open.
   final bool _temporary;
 
-  final Slot _slot;
-  int _generation;
+  Slot _slot;
+
+  /// The worker that has the file open, as [_id].
+  Worker _worker;
   int _id;
+  FileIdentity _identity;
   bool _closed = false;
 
   /// The file being opened again: completes with null, or with the error it
@@ -122,10 +137,9 @@ final class Smb2PoolHandle {
   /// The calls made and not sent yet, by number, oldest first.
   final Set<int> _unsent = {};
 
-  /// The calls sent and not done yet, oldest first, by the
-  /// [Slot.generation] of the worker each went to. One sent to a worker
-  /// replaced since may come back, to be repeated.
-  final Map<int, Set<int>> _sent = {};
+  /// The calls sent and not done yet, oldest first, by the worker each went
+  /// to. One sent to a worker replaced since may come back, to be repeated.
+  final Map<Worker, Set<int>> _sent = {};
 
   /// The calls that wait for those before them (see
   /// [Smb2PoolHandleInternal.turn]).
@@ -135,13 +149,15 @@ final class Smb2PoolHandle {
   Smb2PoolHandle._(
     this._pool,
     this._slot,
-    this._id,
+    Opened file,
     this.path, {
     required this.writable,
-    this.size,
     bool temporary = false,
   }) : _temporary = temporary,
-       _generation = _slot.generation {
+       size = writable ? null : file.size,
+       _id = file.id,
+       _identity = file.identity,
+       _worker = _slot.worker {
     _finalizer.attach(this, _Leak(_slot.worker, _id), detach: this);
   }
 
@@ -188,37 +204,42 @@ final class _Leak {
 /// Package-private access to [Smb2PoolHandle] for the pool.
 @internal
 extension Smb2PoolHandleInternal on Smb2PoolHandle {
-  /// A handle of [pool] on [slot] for the worker-local [id], with the
-  /// [size] of the file when it was opened for reading.
+  /// A handle of [pool] for the [file] that [slot]'s worker opened.
   static Smb2PoolHandle create(
     Smb2Pool pool,
     Slot slot,
-    int id,
+    Opened file,
     String path, {
     required bool writable,
-    int? size,
     bool temporary = false,
   }) => Smb2PoolHandle._(
     pool,
     slot,
-    id,
+    file,
     path,
     writable: writable,
-    size: size,
     temporary: temporary,
   );
 
   /// Whether the file is a temporary one of the pool's.
   bool get temporary => _temporary;
 
-  /// The slot whose worker holds the file.
+  /// The slot whose worker holds the file, or will once it is opened again.
   Slot get slot => _slot;
+
+  /// Leaves the slot, whose worker is lost, for [other]: the file is opened
+  /// again there.
+  void moveTo(Slot other) {
+    _slot = other;
+    _wakeNext();
+  }
 
   /// The worker-local id of the open file.
   int get id => _id;
 
-  /// Whether the slot's worker was replaced since the file was opened.
-  bool get isStale => _generation != _slot.generation;
+  /// Whether the file is not open on the slot's worker, which took the place
+  /// of the one that had it.
+  bool get isStale => !identical(_worker, _slot.worker);
 
   /// Marks the handle closed and returns the calls started before, which
   /// the close waits for to be sent (see [started]); null when it was
@@ -261,7 +282,7 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
   /// [call] was sent to the slot's current worker.
   void sentNow(int call) {
     _forget(call);
-    (_sent[_slot.generation] ??= {}).add(call);
+    (_sent[_slot.worker] ??= {}).add(call);
     _wakeNext();
   }
 
@@ -279,8 +300,8 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
   /// The oldest call that is not over nor with the slot's current worker.
   int? get _oldest {
     int? oldest = _unsent.firstOrNull;
-    for (final MapEntry(key: generation, value: calls) in _sent.entries) {
-      if (generation == _slot.generation) continue;
+    for (final MapEntry(key: worker, value: calls) in _sent.entries) {
+      if (identical(worker, _slot.worker)) continue;
       if (oldest == null || calls.first < oldest) oldest = calls.first;
     }
     return oldest;
@@ -304,13 +325,21 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
       isTurn(call) ? Future.value() : (_turns[call] ??= Completer()).future;
 
   /// Opens the file again on the slot's current worker, once for any
-  /// number of concurrent callers.
-  Future<void> reopen(Future<int> Function(Worker worker) open) {
+  /// number of concurrent callers. Fails with [Smb2ErrorType.io] when
+  /// another file is at its path.
+  Future<void> reopen(Future<Opened> Function(Worker worker) open) {
     final reopening = _reopening ??= () async {
       try {
         final worker = _slot.worker;
-        final generation = _slot.generation;
-        final id = await open(worker);
+        final Opened(:id, :identity) = await open(worker);
+        if (!_identity.isStill(identity, writing: writable)) {
+          worker.post(CloseHandle(id));
+          throw Smb2Exception(
+            'The file was replaced by another while it was open',
+            type: Smb2ErrorType.io,
+            path: path,
+          );
+        }
         if (_closed) {
           worker.post(CloseHandle(id));
           throw Smb2Exception(
@@ -320,7 +349,8 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
           );
         }
         _id = id;
-        _generation = generation;
+        _worker = worker;
+        _identity = identity;
         Smb2PoolHandle._finalizer
           ..detach(this)
           ..attach(this, _Leak(worker, id), detach: this);

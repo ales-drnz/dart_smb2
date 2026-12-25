@@ -18,6 +18,7 @@ import '../smb2_cancel_token.dart';
 import '../smb2_error_type.dart';
 import '../smb2_exception.dart';
 import 'buffers.dart';
+import 'file_identity.dart';
 import 'protocol.dart';
 import 'worker_main.dart';
 
@@ -40,9 +41,10 @@ DateTime _now() => DateTime.now().add(debugClockAhead);
 /// sent, or the isolate has exited, and only then lets it go — never while
 /// the worker may still be using it.
 final class Worker {
-  final Isolate _isolate;
-  final RawReceivePort _port;
-  final SendPort _commands;
+  /// Null for an [Worker.absent] one, as the next two.
+  final Isolate? _isolate;
+  final RawReceivePort? _port;
+  final SendPort? _commands;
 
   /// The id of its session on the server: what the worker that takes its
   /// place after a drop closes there. 0 when it is not known, or when the
@@ -79,6 +81,21 @@ final class Worker {
   /// does not on every platform (Android, iOS).
   DateTime _active = _now();
 
+  /// When the worker last answered, or was given a request with none before
+  /// it.
+  DateTime _heard = _now();
+
+  /// How long the oldest thing asked of the worker has gone without any
+  /// answer coming; zero while it has nothing to do.
+  Duration get silentFor {
+    if (load == 0) return Duration.zero;
+    final silent = _now().difference(_heard);
+    return silent.isNegative ? Duration.zero : silent;
+  }
+
+  /// The answers that came so far.
+  int answers = 0;
+
   /// How long the worker has had nothing to do, the device's sleep
   /// included: zero while it has a request.
   Duration get idleFor {
@@ -93,8 +110,8 @@ final class Worker {
   bool get interrupted => _interrupted;
   bool _interrupted = false;
 
-  bool _dead = false;
-  bool _exited = false;
+  bool _dead;
+  bool _exited;
   Completer<void>? _closing;
 
   Worker._(
@@ -105,7 +122,18 @@ final class Worker {
     this._wake,
     this._interrupt,
     this._cancels,
-  );
+  ) : _dead = false,
+      _exited = false;
+
+  /// The place of a worker that is still to connect: it takes no request, as
+  /// one that is gone.
+  Worker.absent()
+    : _isolate = null,
+      _port = null,
+      _commands = null,
+      session = 0,
+      _dead = true,
+      _exited = true;
 
   /// Workers spawning or alive, in this isolate. For tests that check
   /// nothing outlives a pool.
@@ -157,6 +185,10 @@ final class Worker {
   @visibleForTesting
   static Smb2Exception? debugConnectFailure;
 
+  /// How many more spawns [debugConnectFailure] lets connect. For tests.
+  @visibleForTesting
+  static int debugConnectsLeft = 0;
+
   /// Called when the worker is lost without the caller of a pending
   /// request learning it: the isolate died while not closing, or a request
   /// whose caller cancelled failed with a network failure. The pool
@@ -186,6 +218,33 @@ final class Worker {
   static bool _isTransfer(Request<Object?> r) =>
       !r.isInteractive && r is! Probe;
 
+  /// Whether no request of [load] changes anything on the share.
+  bool get onlyReads =>
+      _pending.values.every((p) => p.request.onlyReads) &&
+      _abandoned.values.every((a) => a.request.onlyReads);
+
+  /// The requests that [sendAgain] cut short, whose failure is not their
+  /// caller's.
+  final Set<int> _again = {};
+
+  /// Cuts short the calls of a sync worker, which [onlyReads], and sends
+  /// each again once the worker has let go of it: what is sent meanwhile goes
+  /// ahead of them. The connection stays up. Returns whether it did: not
+  /// for a call that was cut short before, which would never end if this
+  /// went on, nor for a pipelined worker, which is not held by its calls.
+  bool sendAgain() {
+    final interrupt = _interrupt, cancels = _cancels;
+    if (interrupt == null || cancels == null || !onlyReads) return false;
+    if (_pending.values.any((p) => p.again)) return false;
+    for (final MapEntry(key: id, value: pending) in _pending.entries) {
+      pending.again = true;
+      _again.add(id);
+      cancels.signalToken(id);
+      interrupt.signalToken(id);
+    }
+    return true;
+  }
+
   /// Spawns a worker and waits until it is connected.
   ///
   /// Throws the connection's own [Smb2Exception] (auth, not found, ...)
@@ -206,7 +265,7 @@ final class Worker {
     debugSpawns++;
     try {
       final failure = debugConnectFailure;
-      if (failure != null) {
+      if (failure != null && debugConnectsLeft-- <= 0) {
         // As long as a login's round trips.
         await Future<void>.delayed(const Duration(milliseconds: 20));
         throw failure;
@@ -464,10 +523,12 @@ final class Worker {
     }
     final id = _nextId++;
     _active = _now();
-    final pending = _Pending<T>(request, path, chunk);
+    if (load == 0) _heard = _active;
+    final pending = _Pending<T>(id, request, path, chunk);
     _pending[id] = pending;
     if (cancelToken != null) {
       pending.unregister = cancelToken.register(() {
+        final id = pending.id;
         if (request is Settled) {
           // Its caller still waits: skipped if it has not started.
           if (_wake != null) post(AbortCall(id));
@@ -492,7 +553,7 @@ final class Worker {
         );
       });
     }
-    _commands.send(Call(id, request, chunk?.address));
+    _commands!.send(Call(id, request, chunk?.address));
     _wake?.signal();
     return pending.completer.future;
   }
@@ -501,14 +562,15 @@ final class Worker {
   /// reply.
   void post(Request<Object?> request) {
     if (_dead) return;
-    _commands.send(Call(0, request));
+    _commands!.send(Call(0, request));
     _wake?.signal();
   }
 
   void _receive(Object? message) {
     switch (message) {
       case Reply(:final id, :final value):
-        _active = _now();
+        _noteAnswer();
+        _again.remove(id);
         final pending = _pending.remove(id);
         if (pending == null) {
           final abandoned = _abandoned.remove(id);
@@ -530,18 +592,24 @@ final class Worker {
           pending.complete(_unwrap(value));
         }
       case Failure(:final id):
-        _active = _now();
+        _noteAnswer();
+        var e = message.toException();
+        if (_again.remove(id) && e.isCancelled) {
+          if (_requeue(id)) return;
+          // Closing: its caller cancelled nothing.
+          if (_pending[id]?.path case final path) e = _gone(path);
+        }
         final abandoned = _abandoned.remove(id);
         abandoned?.chunk?.release();
         abandoned?.ended.complete();
         if (abandoned != null) _interrupted = true;
-        if (abandoned != null && message.toException().isNetworkFailure) {
+        if (abandoned != null && e.isNetworkFailure) {
           onLost?.call();
         }
         final pending = _pending.remove(id);
         pending?.chunk?.release();
         pending?.unregister?.call();
-        pending?.completer.completeError(message.toException());
+        pending?.completer.completeError(e);
       case null:
         // onExit: the isolate is gone, and with it any use of the buffers.
         final unexpected = !_dead && _closing == null;
@@ -549,7 +617,7 @@ final class Worker {
         if (unexpected) onLost?.call();
         _exited = true;
         _releaseOrphans();
-        _port.close();
+        _port?.close();
         _wake?.close();
         _wake = null;
         _interrupt?.close();
@@ -562,6 +630,23 @@ final class Worker {
         _markDead(message);
         if (unexpected) onLost?.call();
     }
+  }
+
+  void _noteAnswer() {
+    _active = _heard = _now();
+    answers++;
+  }
+
+  /// Sends the request [id], which [sendAgain] cut short, again under a new
+  /// id; false when nobody waits for it any more, or the worker is closing.
+  bool _requeue(int id) {
+    if (_dead || _closing != null) return false;
+    final pending = _pending.remove(id);
+    if (pending == null) return false;
+    final again = pending.id = _nextId++;
+    _pending[again] = pending;
+    _commands!.send(Call(again, pending.request, pending.chunk?.address));
+    return true;
   }
 
   /// Asks the worker to close its handles and log off, then ends the
@@ -586,7 +671,7 @@ final class Worker {
         // Dead, stuck or failing: kill it below either way.
       }
     }
-    _isolate.kill(priority: _killPriority);
+    _isolate?.kill(priority: _killPriority);
     _markDead(null);
     closing.complete();
   }
@@ -604,7 +689,7 @@ final class Worker {
   /// Ends the isolate without the logoff, as a crash would. For tests.
   @visibleForTesting
   void killForTest() {
-    _isolate.kill(priority: _killPriority);
+    _isolate?.kill(priority: _killPriority);
     _markDead(null);
   }
 
@@ -643,7 +728,7 @@ final class Worker {
     } else {
       // Wait for onExit to free the orphans, without keeping this isolate
       // alive for a worker that never exits.
-      _port.keepIsolateAlive = false;
+      _port?.keepIsolateAlive = false;
     }
   }
 
@@ -660,17 +745,14 @@ final class Worker {
       case NativeBytes(:final address) when address != 0:
         malloc.free(Pointer<Uint8>.fromAddress(address));
         debugReadBuffersFreed++;
-      case final int id when request is OpensHandle:
+      case Opened(:final id):
         post(CloseHandle(id));
-      case (final int id, int _) when request is OpenWithSize:
-        post(CloseHandle(id));
-      case (final int id, final NativeBytes bytes, int _)
-          when request is OpenRead:
-        post(CloseHandle(id));
+      case (final Opened opened, final NativeBytes bytes):
+        post(CloseHandle(opened.id));
         _dispose(null, bytes);
-      case (final int source, final int target, int _) when request is OpenCopy:
-        post(CloseHandle(source));
-        post(CloseHandle(target));
+      case (final Opened source, final Opened target):
+        post(CloseHandle(source.id));
+        post(CloseHandle(target.id));
     }
   }
 }
@@ -688,11 +770,10 @@ Object? _unwrap(Object? value) => switch (value) {
   NativeBytes(:final address, :final length) => Pointer<Uint8>.fromAddress(
     address,
   ).asTypedList(length, finalizer: malloc.nativeFree),
-  // An [OpenRead]'s answer: the handle, the bytes and the size.
-  (final int id, final NativeBytes bytes, final int size) => (
-    id,
+  // An [OpenRead]'s answer.
+  (final Opened opened, final NativeBytes bytes) => (
+    opened,
     _unwrap(bytes)! as Uint8List,
-    size,
   ),
   _ => value,
 };
@@ -719,12 +800,17 @@ void _free(int buffer) {
 void _noop() {}
 
 final class _Pending<T> {
+  /// The id it was sent under, last.
+  int id;
   final Request<T> request;
   final String? path;
   final NativeChunk? chunk;
   final Completer<T> completer = Completer<T>();
   void Function()? unregister;
-  _Pending(this.request, this.path, this.chunk);
+
+  /// Whether [Worker.sendAgain] cut it short.
+  bool again = false;
+  _Pending(this.id, this.request, this.path, this.chunk);
 
   void complete(Object? value) => completer.complete(value as T);
 }

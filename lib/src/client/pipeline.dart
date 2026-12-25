@@ -399,30 +399,21 @@ final class Smb2Pipeline {
   }
 
   /// Queues the open of [path] for reading. [done] gets the handle, a
-  /// client's handle as one [Smb2Client.openFile] returns, and the size of
-  /// the file when it was opened, which the reply carries; or the failure. libsmb2 follows a
-  /// link, as smb2_open() does. Throws when it cannot be queued, and [done]
-  /// is never called then.
-  void open(String path, void Function(Smb2Handle?, int, Smb2Exception?) done) {
+  /// client's handle as one [Smb2Client.openFile] returns, or the failure.
+  /// libsmb2 follows a link, as smb2_open() does. Throws when it cannot be
+  /// queued, and [done] is never called then.
+  void open(String path, void Function(Smb2Handle?, Smb2Exception?) done) {
     _client._ensureConnected();
     _queue(
       path,
       (ctx, status, data) {
         if (status < 0 || data == nullptr) {
-          done(null, 0, _replyError(ctx, 'Open failed', status, path));
+          done(null, _replyError(ctx, 'Open failed', status, path));
           return;
         }
         final handle = Smb2Handle._(_client, data.cast(), path);
         _client._handles.add(handle);
-        // Local, as in openFileWithSize: the size of the CREATE reply.
-        final size = smb2_lseek(ctx, handle._fh, 0, _seekEnd, nullptr);
-        if (size < 0) {
-          final e = _error(ctx, 'Seek failed', rc: size, path: path);
-          _closeQuietly(handle);
-          done(null, 0, e);
-          return;
-        }
-        done(handle, size, null);
+        done(handle, null);
       },
       (name, id) => smb2_open2_async(
         _client._ctx,
@@ -674,7 +665,7 @@ final class Smb2Pipeline {
   ///
   /// [done] gets the handle, a client's handle as one [Smb2Client.openFile]
   /// returns; the address of a buffer of its own with the bytes read
-  /// first; their count, `n`; the size of the file when it was opened; and
+  /// first; their count, `n`; and
   /// `want`, the bytes the buffer is for: as many as [length], no further
   /// than that size. With `n` short of `want`, the caller reads the rest
   /// into the buffer after them, through the handle; else `want` is `n`.
@@ -703,14 +694,14 @@ final class Smb2Pipeline {
           if (_stoppedOn(ctx, status)) {
             later(
               () => _settle(done, () {
-                final (h, address, n, size) = openReadNative(
+                final (h, address, n, _) = openReadNative(
                   _client,
                   path,
                   offset: offset,
                   length: length,
                   compound: false,
                 );
-                return (handle: h, address: address, n: n, size: size, want: n);
+                return (handle: h, address: address, n: n, want: n);
               }),
             );
           } else {
@@ -739,13 +730,7 @@ final class Smb2Pipeline {
         final want = _clamp(length, size - offset);
         if (status == 0 || status >= want) {
           final (address, n) = _fitted(head, status, first);
-          done((
-            handle: handle,
-            address: address,
-            n: n,
-            size: size,
-            want: n,
-          ), null);
+          done((handle: handle, address: address, n: n, want: n), null);
           return;
         }
         final Pointer<Uint8> all;
@@ -763,7 +748,6 @@ final class Smb2Pipeline {
           handle: handle,
           address: all.address,
           n: status,
-          size: size,
           want: want,
         ), null);
       },
@@ -857,13 +841,7 @@ typedef _Completion =
 
 /// What [Smb2Pipeline.openRead] opened and read.
 @internal
-typedef OpenedRead = ({
-  Smb2Handle handle,
-  int address,
-  int n,
-  int size,
-  int want,
-});
+typedef OpenedRead = ({Smb2Handle handle, int address, int n, int want});
 
 void _noRelease() {}
 

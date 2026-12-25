@@ -10,13 +10,29 @@ library;
 
 import 'dart:async';
 import 'dart:isolate';
+import 'dart:math';
 
 import 'package:meta/meta.dart';
 
+import '../ffi/wake.dart';
 import '../smb2_client.dart';
 import '../smb2_exception.dart';
 import '../smb2_types.dart';
 import 'protocol.dart';
+
+/// What the pool tells a watch isolate, each with the count of the messages
+/// so far as a token on its wake-up channel.
+@internal
+enum WatchCommand {
+  /// Ends the watch.
+  stop,
+
+  /// No echo and no reconnect until the next [check].
+  pause,
+
+  /// Checks the connection, or tries the next reconnect, now.
+  check,
+}
 
 /// What a watch isolate watches, and where it reports.
 @internal
@@ -37,10 +53,13 @@ final class WatchInit {
   /// The [Smb2ChangeFilter] mask.
   final int filter;
 
-  /// The read end of the channel the pool signals after the stop message:
-  /// the isolate waits on it and on its socket, and turns to its messages
-  /// once it is readable.
+  /// The read end of the channel the pool signals after each
+  /// [WatchCommand]: the isolate waits on it and on its socket, and turns to
+  /// its messages once it is readable.
   final int wakeFd;
+
+  /// Whether the watch starts paused: see [WatchCommand.pause].
+  final bool paused;
 
   /// The settings of one watch.
   const WatchInit(
@@ -50,12 +69,16 @@ final class WatchInit {
     required this.recursive,
     required this.filter,
     required this.wakeFd,
+    required this.paused,
   });
 }
 
 /// How often an idle watch sends an echo, to notice a connection that died
 /// without closing.
 const Duration _echoInterval = Duration(seconds: 30);
+
+/// How long a paused watch waits for a change at a time.
+const Duration _pausedWait = Duration(days: 1);
 
 /// The longest a watch's request may take: a stop waits for the one in
 /// flight, since the isolate is never killed.
@@ -64,11 +87,11 @@ const Duration watchRequestTimeout = Duration(seconds: 5);
 /// Entry point of a watch isolate.
 ///
 /// Connects and starts the watch, then reports each batch of changes until
-/// it is told to stop (any message on its port, with a signal on its
-/// wake-up channel, so the wait for the server ends at once). A network failure is not
-/// the end: it reconnects, 1 to 32 seconds apart, starts the watch again
-/// and reports a [Smb2ChangeAction.overflow], since changes may have been
-/// missed meanwhile. Any other failure, or one before the first watch
+/// it is told to stop (each [WatchCommand] comes with a signal on its
+/// wake-up channel, so the wait for the server ends at once). A network
+/// failure is not the end: it reconnects, 1 to 32 seconds apart, starts the
+/// watch again and reports a [Smb2ChangeAction.overflow], since changes may
+/// have been missed meanwhile. Any other failure, or one before the first watch
 /// started, is sent as a [Failure] and ends the isolate.
 ///
 /// Its requests time out after [watchRequestTimeout], or the pool's
@@ -76,7 +99,38 @@ const Duration watchRequestTimeout = Duration(seconds: 5);
 Future<void> watchMain(WatchInit init) async {
   final commands = ReceivePort();
   var stop = false;
-  commands.listen((_) => stop = true);
+  var paused = init.paused;
+  var check = false;
+  var received = 0;
+  Completer<void>? next;
+  commands.listen((command) {
+    received++;
+    switch (command! as WatchCommand) {
+      case WatchCommand.stop:
+        stop = true;
+      case WatchCommand.pause:
+        paused = true;
+      case WatchCommand.check:
+        paused = false;
+        check = true;
+    }
+    next?.complete();
+    next = null;
+  });
+  // Completes with the next command, after [limit] at most.
+  Future<void> command([Duration? limit]) {
+    final arrives = (next ??= Completer<void>()).future;
+    return limit == null ? arrives : arrives.timeout(limit, onTimeout: () {});
+  }
+
+  // Lets in the commands whose signal ended the wait.
+  Future<void> heed() async {
+    final signalled = WakeChannel.readTokens(init.wakeFd).fold(0, max);
+    do {
+      await Future<void>.delayed(Duration.zero);
+    } while (received < signalled);
+  }
+
   init.replies.send(commands.sendPort);
   final p = init.params;
   final timeout = p.timeout > Duration.zero && p.timeout < watchRequestTimeout
@@ -143,30 +197,37 @@ Future<void> watchMain(WatchInit init) async {
         }
         // Waits for the changes, the stop, or the next echo: no turn of
         // the loop while nothing happens.
-        final untilEcho = _echoInterval - sinceEcho.elapsed;
+        final untilEcho = paused
+            ? _pausedWait
+            : _echoInterval - sinceEcho.elapsed;
         final events = watcher!.nextOrWake(
           timeout: untilEcho > Duration.zero ? untilEcho : Duration.zero,
           wakeFd: init.wakeFd,
         );
         if (events.isNotEmpty) init.replies.send(events);
-        if (sinceEcho.elapsed >= _echoInterval) {
+        await heed();
+        if (stop) break;
+        if (check || (!paused && sinceEcho.elapsed >= _echoInterval)) {
           client!.echo();
+          check = false;
           sinceEcho.reset();
         }
-        // Lets the stop message in. The channel is never drained: once
-        // signalled, every wait returns at once until the message is here.
-        await Future<void>.delayed(Duration.zero);
       } on Smb2Exception catch (e) {
         drop();
         if (!started || !e.isNetworkFailure) {
           init.replies.send(Failure(-1, e));
           return;
         }
-        final until = DateTime.now().add(Duration(seconds: backoff));
+        final waited = Stopwatch()..start();
+        final wait = Duration(seconds: backoff);
         backoff = backoff >= 32 ? 32 : backoff * 2;
-        while (!stop && DateTime.now().isBefore(until)) {
-          await Future<void>.delayed(const Duration(milliseconds: 100));
+        await heed();
+        while (!stop && !check && (paused || waited.elapsed < wait)) {
+          await (paused ? command() : command(wait - waited.elapsed));
         }
+        // Back to the first of the intervals, should it fail again.
+        if (check) backoff = 1;
+        check = false;
       }
     }
   } catch (e) {

@@ -15,6 +15,7 @@ import '../smb2_error_type.dart';
 import '../smb2_exception.dart';
 import '../smb2_types.dart';
 import 'buffers.dart';
+import 'file_identity.dart';
 
 /// What a worker can be asked to do, and the type of its answer, [T].
 ///
@@ -25,6 +26,24 @@ sealed class Request<T> {
 
   /// Whether the pool's interactive workers serve it: see [Interactive].
   bool get isInteractive => this is Interactive;
+
+  /// Whether it only reads: it may be cut short and sent again, whatever the
+  /// server did with it.
+  bool get onlyReads => switch (this) {
+    ListDirectory() ||
+    ListDirectoryIds() ||
+    Stat() ||
+    StatVfs() ||
+    Readlink() ||
+    Echo() ||
+    ReadFile() ||
+    ReadRange() ||
+    Open() ||
+    OpenRead() ||
+    ReadHandle() ||
+    ReadHandleInto() => true,
+    _ => false,
+  };
 }
 
 /// A request that conflicts with a file still open on the server: it waits
@@ -137,8 +156,12 @@ final class Probe extends Request<void> {
   /// The echo's timeout in seconds, at most the worker's own timeout.
   final int seconds;
 
+  /// Whether it goes on past [seconds] while the replies before its own are
+  /// arriving: for a worker that has calls, whose line may only be slow.
+  final bool patient;
+
   /// A probe that gives up after [seconds].
-  const Probe(this.seconds);
+  const Probe(this.seconds, {this.patient = false});
 }
 
 /// Reads a whole file.
@@ -435,8 +458,8 @@ final class SetFileTimes extends Request<void>
   bool get coversTree => false;
 }
 
-/// Opens a file for reading; answers the handle id.
-final class Open extends Request<int> implements OpensHandle {
+/// Opens a file for reading.
+final class Open extends Request<Opened> implements OpensHandle {
   /// The file.
   final String path;
 
@@ -444,20 +467,10 @@ final class Open extends Request<int> implements OpensHandle {
   const Open(this.path);
 }
 
-/// Opens a file for reading; answers the handle id and the size.
-final class OpenWithSize extends Request<(int, int)> implements OpensHandle {
-  /// The file.
-  final String path;
-
-  /// Opens [path].
-  const OpenWithSize(this.path);
-}
-
 /// Opens a file for reading with a range of it, read in the same request
-/// as the open when one carries its first part; answers the handle id,
-/// the bytes (fewer only when the file ends first) and the size of the
-/// file.
-final class OpenRead extends Request<(int, Uint8List, int)>
+/// as the open when one carries its first part; answers the file and the
+/// bytes (fewer only when the file ends first).
+final class OpenRead extends Request<(Opened, Uint8List)>
     implements OpensHandle {
   /// The file.
   final String path;
@@ -472,8 +485,8 @@ final class OpenRead extends Request<(int, Uint8List, int)>
   const OpenRead(this.path, this.offset, this.length);
 }
 
-/// Opens a file for writing; answers the handle id.
-final class OpenWrite extends Request<int> implements OpensHandle, Mutation {
+/// Opens a file for writing.
+final class OpenWrite extends Request<Opened> implements OpensHandle, Mutation {
   /// The file.
   final String path;
 
@@ -533,9 +546,8 @@ final class ReadHandleInto extends Request<FilledChunk> implements Fills {
 }
 
 /// Opens a file for reading and a temporary file for writing, emptied, to
-/// copy the first into on the server; answers both handle ids and the
-/// size of the source.
-final class OpenCopy extends Request<(int, int, int)>
+/// copy the first into on the server; answers both.
+final class OpenCopy extends Request<(Opened, Opened)>
     implements OpensHandle, Mutation {
   /// The file copied.
   final String source;
@@ -671,7 +683,6 @@ bool abortable(Request<Object?> r) => switch (r) {
   Readlink() ||
   Echo() ||
   Open() ||
-  OpenWithSize() ||
   OpenRead() => true,
   _ => false,
 };
@@ -809,6 +820,10 @@ final class ConnectParams {
   /// zero for never.
   final Duration idleCheck;
 
+  /// How long a read on an open file goes on trying after its connection
+  /// was lost; zero for the one repeat of any call.
+  final Duration resumeWithin;
+
   /// Whether to require SMB3 encryption.
   final bool seal;
 
@@ -832,6 +847,7 @@ final class ConnectParams {
     required this.timeout,
     this.connectTimeout,
     this.idleCheck = Duration.zero,
+    this.resumeWithin = Duration.zero,
     this.seal = false,
     this.signing = false,
     this.version = Smb2Version.any,

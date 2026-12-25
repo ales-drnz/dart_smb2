@@ -38,6 +38,10 @@ ChunkPool poolChunks(Smb2Pool pool) => pool.chunksForTest;
 @internal
 bool serverCopyRefused(Smb2Pool pool) => pool.serverCopyRefusedForTest;
 
+/// Completes once every worker of [pool] has joined it, or could not.
+@internal
+Future<void> poolJoined(Smb2Pool pool) => pool.joinedForTest;
+
 /// The worker-local id of the file [handle] holds open, as the worker
 /// knows it.
 @internal

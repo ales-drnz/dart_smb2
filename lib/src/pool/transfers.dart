@@ -23,7 +23,8 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   ///
   /// The stream covers the bytes from [start] to [end] (exclusive), or to
   /// the end of the file without [end] or when the file ends first. The
-  /// open brings the first chunk, or its first part, in the same request.
+  /// open brings the first chunk in the same request: 960 KiB at most, so
+  /// that the first bytes come soon whatever [chunkSize] is.
   /// A negative [start], or an [end] before it, throws
   /// [Smb2ErrorType.invalidParam].
   ///
@@ -162,7 +163,8 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   int get _streamDepth => workerCount > 1 || _params.pipelined ? _readAhead : 1;
 
   /// Opens [path] for a [Smb2Pool.streamFile] from [start] to [end], with
-  /// its first chunk of [chunkSize] at most in the same request, and
+  /// its first chunk of [chunkSize] or [firstRead] at most in the same
+  /// request, and
   /// returns the handle, that chunk, where the stream stops and the bytes
   /// it covers.
   Future<(Smb2PoolHandle, Uint8List, int, int)> _openStream(
@@ -172,7 +174,10 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     int? end,
     Smb2CancelToken reads,
   ) async {
-    final asked = end == null ? chunkSize : min(chunkSize, end - start);
+    // What one request brings with the open, so the first bytes do not wait
+    // for a whole chunk.
+    final piece = min(chunkSize, firstRead);
+    final asked = end == null ? piece : min(piece, end - start);
     final (opened, first, size) = await _openRead(
       path,
       start,

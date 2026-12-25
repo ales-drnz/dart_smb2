@@ -23,6 +23,7 @@ import '../ffi/wake.dart';
 import '../smb2_client.dart';
 import '../smb2_error_type.dart';
 import '../smb2_exception.dart';
+import 'file_identity.dart';
 import 'protocol.dart';
 import 'window.dart';
 
@@ -241,10 +242,10 @@ final class _Server {
     return h;
   }
 
-  int _keep(Smb2Handle h) {
+  Opened _keep(Smb2Handle h) {
     final id = nextHandle++;
     handles[id] = h;
-    return id;
+    return Opened(id, identityOf(h));
   }
 
   /// Serves [r], with the native [buffer] of a write, which stays the main
@@ -269,7 +270,6 @@ final class _Server {
           ? _none(b)
           : _batchCall(b).run(client, window: b.paths.length),
     Open() ||
-    OpenWithSize() ||
     OpenRead() ||
     OpenWrite() ||
     ReadHandle() ||
@@ -350,11 +350,8 @@ final class _Server {
     switch (r) {
       case Open(:final path):
         return _keep(client.openFile(path));
-      case OpenWithSize(:final path):
-        final (h, size) = client.openFileWithSize(path);
-        return (_keep(h), size);
       case OpenRead(:final path, :final offset, :final length):
-        final (h, address, n, size) = openReadNative(
+        final (h, address, n, _) = openReadNative(
           client,
           path,
           offset: offset,
@@ -362,7 +359,7 @@ final class _Server {
         );
         // A short read cuts the bytes the open brought, as it does those of
         // a handle read asked for as far as the file goes.
-        return (_keep(h), NativeBytes(address, faults.readLength(n)), size);
+        return (_keep(h), NativeBytes(address, faults.readLength(n)));
       case OpenWrite(
         :final path,
         :final truncate,
@@ -501,7 +498,7 @@ final class _Server {
   Object? _copy(Request<Object?> r) {
     switch (r) {
       case OpenCopy(:final source, :final target):
-        final (from, size) = client.openFileWithSize(source);
+        final from = client.openFile(source);
         final Smb2Handle to;
         try {
           to = openTemporaryWrite(client, target, truncate: true);
@@ -509,7 +506,7 @@ final class _Server {
           client.closeHandle(from);
           rethrow;
         }
-        return (_keep(from), _keep(to), size);
+        return (_keep(from), _keep(to));
       case CopyChunks(
         :final source,
         :final target,
@@ -534,8 +531,8 @@ final class _Server {
     switch (r) {
       case Echo():
         client.echo();
-      case Probe(:final seconds):
-        echoWithin(client, seconds);
+      case Probe(:final seconds, :final patient):
+        echoWithin(client, seconds, patient: patient);
       case Close(logoff: true):
         // A handle must not close under a read in flight.
         async?.drain();

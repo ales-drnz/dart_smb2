@@ -25,6 +25,7 @@ import 'ffi/poll.dart';
 import 'ffi/socket_fd.dart';
 import 'ffi/wake.dart';
 import 'libsmb2_release.dart';
+import 'pool/file_identity.dart';
 import 'smb2_error_type.dart';
 import 'smb2_exception.dart';
 import 'smb2_types.dart';

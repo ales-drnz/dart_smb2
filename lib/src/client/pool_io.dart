@@ -24,6 +24,20 @@ int sessionOf(Smb2Client client) => using((arena) {
   return smb2_get_session_id(client._ctx, id) < 0 ? 0 : id.value;
 });
 
+/// Which file [handle] is on, as the reply to its open said.
+@internal
+FileIdentity identityOf(Smb2Handle handle) => using((arena) {
+  final id = arena<smb2_file_identity>();
+  smb2_fh_identity(handle._fh, id);
+  return FileIdentity(
+    diskId: id.ref.disk_id,
+    volumeId: id.ref.volume_id,
+    created: id.ref.creation_time,
+    written: id.ref.last_write_time,
+    size: id.ref.end_of_file,
+  );
+});
+
 /// Reads up to [length] bytes of [handle] at [offset] into the native
 /// buffer at [address], which holds at least [length] bytes and stays the
 /// caller's, and returns the bytes read: fewer only when the file ends.
@@ -769,19 +783,26 @@ final class BatchCall {
 
 /// Sends an echo that times out after [seconds], or the client's own
 /// timeout when shorter; the requests after it have the client's again.
+/// A [patient] one is still waited for past that while the reply to an
+/// older request is arriving.
 @internal
-void echoWithin(Smb2Client client, int seconds) {
+void echoWithin(Smb2Client client, int seconds, {bool patient = false}) {
   client._ensureConnected();
-  _within(client, seconds, client.echo);
+  _within(client, seconds, client.echo, patient: patient);
 }
 
 /// Runs [body], whose requests expire after [seconds], or the client's own
 /// timeout when shorter, even while the reply to an older request is still
-/// arriving.
-T _within<T>(Smb2Client client, int seconds, T Function() body) {
+/// arriving unless [patient].
+T _within<T>(
+  Smb2Client client,
+  int seconds,
+  T Function() body, {
+  bool patient = false,
+}) {
   final own = client._timeoutSeconds;
   smb2_set_timeout(client._ctx, own > 0 && own < seconds ? own : seconds);
-  smb2_set_strict_timeout(client._ctx, 1);
+  smb2_set_strict_timeout(client._ctx, patient ? 0 : 1);
   try {
     return body();
   } finally {

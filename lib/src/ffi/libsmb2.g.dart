@@ -251,6 +251,17 @@ external int smb2_echo_async(
   ffi.Pointer<ffi.Void> cb_data,
 );
 
+/// Fills identity for a handle of smb2_open(), smb2_open2() or
+/// smb2_open_read(). Sends nothing. All 0 for a handle made with
+/// smb2_fh_from_file_id().
+@ffi.Native<
+  ffi.Void Function(ffi.Pointer<smb2fh>, ffi.Pointer<smb2_file_identity>)
+>(isLeaf: true)
+external void smb2_fh_identity(
+  ffi.Pointer<smb2fh> fh,
+  ffi.Pointer<smb2_file_identity> identity,
+);
+
 /// This function is used to free the data returned by the query functions.
 @ffi.Native<
   ffi.Void Function(ffi.Pointer<smb2_context>, ffi.Pointer<ffi.Void>)
@@ -1393,6 +1404,46 @@ final class smb2_batch_cb_data extends ffi.Struct {
 
 /// This creates a new smb2fh based on fileid. Free it with smb2_close_async()
 final class smb2_context extends ffi.Opaque {}
+
+/// Which file a handle is on, as the reply to its open said.
+final class smb2_file_identity extends ffi.Struct {
+  /// The id of the file on the disk of the server and that of its volume; 0
+  /// when the server does not tell.
+  @ffi.Uint64()
+  external int disk_id;
+
+  @ffi.Uint64()
+  external int volume_id;
+
+  /// As on the wire: units of 100 ns since 1601.
+  @ffi.Uint64()
+  external int creation_time;
+
+  @ffi.Uint64()
+  external int last_write_time;
+
+  @ffi.Uint64()
+  external int change_time;
+
+  @ffi.Uint64()
+  external int end_of_file;
+
+  static ffi.Pointer<smb2_file_identity> $allocate(
+    ffi.Allocator $allocator, {
+    required int disk_id,
+    required int volume_id,
+    required int creation_time,
+    required int last_write_time,
+    required int change_time,
+    required int end_of_file,
+  }) => $allocator<smb2_file_identity>()
+    ..ref.disk_id = disk_id
+    ..ref.volume_id = volume_id
+    ..ref.creation_time = creation_time
+    ..ref.last_write_time = last_write_time
+    ..ref.change_time = change_time
+    ..ref.end_of_file = end_of_file;
+}
 
 final class smb2_file_notify_change_information extends ffi.Struct {
   @ffi.Uint32()

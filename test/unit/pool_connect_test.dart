@@ -170,8 +170,8 @@ void main() {
         connectTo('127.0.0.1', workers: 3),
         throwsA(same(refused)),
       );
-      // Every worker was tried, and none is left.
-      expect(Worker.debugSpawns, spawns + 3);
+      // One login, so a wrong password counts once, and no worker is left.
+      expect(Worker.debugSpawns, spawns + 1);
     });
 
     test(

@@ -70,9 +70,12 @@ mixin _PoolCalls on _PoolCore {
       _paused = false;
       _startIdleChecks();
     }
-    await _orCancel(Future.wait(_slots.map(_restore)), cancelToken, null);
+    for (final watch in _watches) {
+      watch.check();
+    }
+    await _orCancel(_restoreAll(), cancelToken, null);
     _ensureStillOpen(null);
-    return _slots.every((slot) => slot.worker.isUsable);
+    return _slots.every((s) => s.worker.isUsable || s.leftOut != null);
   }
 
   /// Stops what the pool does on its own while nobody calls it, until
@@ -86,6 +89,9 @@ mixin _PoolCalls on _PoolCore {
     if (_ending) return;
     _paused = true;
     _stopChecks();
+    for (final watch in _watches) {
+      watch.pause();
+    }
   }
 
   /// Deletes the file [path]; a directory, or a link to one, fails with
@@ -306,18 +312,11 @@ mixin _PoolCalls on _PoolCore {
     String path, {
     Smb2CancelToken? cancelToken,
   }) {
-    return _dispatch<(int, int), (Smb2PoolHandle, int)>(
-      OpenWithSize(path),
-      (slot, opened) => (
-        Smb2PoolHandleInternal.create(
-          _self,
-          slot,
-          opened.$1,
-          path,
-          writable: false,
-          size: opened.$2,
-        ),
-        opened.$2,
+    return _dispatch<Opened, (Smb2PoolHandle, int)>(
+      Open(path),
+      (slot, file) => (
+        Smb2PoolHandleInternal.create(_self, slot, file, path, writable: false),
+        file.size,
       ),
       path: path,
       cancelToken: cancelToken,
@@ -334,7 +333,7 @@ mixin _PoolCalls on _PoolCore {
     int length, {
     Smb2CancelToken? cancelToken,
   }) {
-    return _dispatch<(int, Uint8List, int), (Smb2PoolHandle, Uint8List, int)>(
+    return _dispatch<(Opened, Uint8List), (Smb2PoolHandle, Uint8List, int)>(
       OpenRead(path, offset, length),
       (slot, opened) => (
         Smb2PoolHandleInternal.create(
@@ -343,10 +342,9 @@ mixin _PoolCalls on _PoolCore {
           opened.$1,
           path,
           writable: false,
-          size: opened.$3,
         ),
         opened.$2,
-        opened.$3,
+        opened.$1.size,
       ),
       path: path,
       cancelToken: cancelToken,
@@ -372,12 +370,12 @@ mixin _PoolCalls on _PoolCore {
     bool temporary = false,
     Smb2CancelToken? cancelToken,
   }) {
-    return _dispatch<int, Smb2PoolHandle>(
+    return _dispatch<Opened, Smb2PoolHandle>(
       OpenWrite(path, truncate: truncate, temporary: temporary),
-      (slot, id) => Smb2PoolHandleInternal.create(
+      (slot, file) => Smb2PoolHandleInternal.create(
         _self,
         slot,
-        id,
+        file,
         path,
         writable: true,
         temporary: temporary,

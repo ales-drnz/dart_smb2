@@ -612,17 +612,25 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
   /// never makes a loop. A tree deeper than 256 levels fails with
   /// [Smb2ErrorType.notSupported].
   ///
+  /// A directory that cannot be read ends the stream with its error. With
+  /// [onError] a recursive walk goes on past it instead, and past a tree too
+  /// deep: [onError] gets its path, relative as the names are, and the
+  /// error. [path] itself, a lost connection and a cancellation still end
+  /// the stream.
+  ///
   /// The stream lists further only when the listener asks for more, so
   /// pausing or cancelling the subscription sends no more listings; those
   /// already sent finish on their workers, and their results are dropped.
   Stream<Smb2DirEntry> streamDirectory(
     String path, {
     bool recursive = false,
+    void Function(String path, Smb2Exception error)? onError,
     Smb2CancelToken? cancelToken,
   }) async* {
     await for (final step in _walk(
       _segments(path).join('/'),
       recursive: recursive,
+      onError: onError,
       cancelToken: cancelToken,
     )) {
       if (step.stat case final st?) {
@@ -630,6 +638,14 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
       }
     }
   }
+
+  /// Whether [e] is the server's answer about one directory, and not the end
+  /// of the pool, of its connections or of the walk.
+  bool _isOf(Smb2Exception e) =>
+      !e.isNetworkFailure &&
+      !e.isCancelled &&
+      e.type != Smb2ErrorType.state &&
+      !identical(e, _refusal);
 
   /// Walks the tree at [root], depth first.
   ///
@@ -642,11 +658,13 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
   /// The directories next in line are listed ahead, as many at once as
   /// there are workers (times [_pipelinedLanes] on a pipelined pool), and
   /// their results taken in the same order: the walk yields what one
-  /// listing at a time would.
+  /// listing at a time would. A directory below [root] that cannot be
+  /// listed goes to [onError], when given.
   Stream<({String name, Smb2Stat? stat, bool link})> _walk(
     String root, {
     required bool recursive,
     int parentId = 0,
+    void Function(String path, Smb2Exception error)? onError,
     Smb2CancelToken? cancelToken,
   }) async* {
     final seen = <int>{};
@@ -681,11 +699,14 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
       while (pending.isNotEmpty) {
         final (rel, parent) = pending.removeLast();
         if (tooDeep(rel)) {
-          throw Smb2Exception(
+          final e = Smb2Exception(
             'More than $_maxTreeDepth levels: a link loop?',
             type: Smb2ErrorType.notSupported,
             path: _under(root, rel),
           );
+          if (onError == null) throw e;
+          onError(rel, e);
+          continue;
         }
         final current = listings.remove(rel) ?? list(rel);
         for (var i = pending.length - 1; i >= 0; i--) {
@@ -693,7 +714,15 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
           final next = pending[i].$1;
           if (!tooDeep(next)) listings[next] ??= list(next);
         }
-        final (self, up, entries) = await current;
+        final int self, up;
+        final List<Smb2DirEntry> entries;
+        try {
+          (self, up, entries) = await current;
+        } on Smb2Exception catch (e) {
+          if (onError == null || rel.isEmpty || !_isOf(e)) rethrow;
+          onError(rel, e);
+          continue;
+        }
         if ((up != 0 && parent != 0 && up != parent) ||
             (self != 0 && !seen.add(self))) {
           yield (name: rel, stat: null, link: true);

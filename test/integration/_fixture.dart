@@ -97,6 +97,7 @@ final String containerName = () {
 
 /// A connected pool, to the server or to [host] (a [TcpProxy]'s),
 /// pipelined when [pipelined] is set or, by default, in a [pipelinedRun].
+/// With [joined], once every worker has joined it.
 Future<Smb2Pool> connectPool({
   int workers = 2,
   int interactiveWorkers = 0,
@@ -105,18 +106,25 @@ Future<Smb2Pool> connectPool({
   String? host,
   Duration idleCheck = const Duration(minutes: 1),
   bool? pipelined,
-}) => Smb2Pool.connect(
-  host: host ?? server.host,
-  share: server.share,
-  user: server.user,
-  password: server.password,
-  workers: workers,
-  interactiveWorkers: interactiveWorkers,
-  timeout: timeout ?? const Duration(seconds: 30),
-  connectTimeout: connectTimeout,
-  idleCheck: idleCheck,
-  pipelined: pipelined ?? pipelinedRun,
-);
+  Duration resumeWithin = const Duration(seconds: 30),
+  bool joined = true,
+}) async {
+  final pool = await Smb2Pool.connect(
+    host: host ?? server.host,
+    share: server.share,
+    user: server.user,
+    password: server.password,
+    workers: workers,
+    interactiveWorkers: interactiveWorkers,
+    timeout: timeout ?? const Duration(seconds: 30),
+    connectTimeout: connectTimeout,
+    idleCheck: idleCheck,
+    pipelined: pipelined ?? pipelinedRun,
+    resumeWithin: resumeWithin,
+  );
+  if (joined) await poolJoined(pool);
+  return pool;
+}
 
 /// The next events of [events] until [done] holds for what arrived.
 Future<List<Smb2ChangeEvent>> collect(

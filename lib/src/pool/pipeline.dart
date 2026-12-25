@@ -170,9 +170,7 @@ final class _Async {
       case ListDirectoryIds(:final path) when c.id != 0:
         return _admit(c, () => _send(c, (done) => pipeline.list(path, done)));
       case Open(:final path) when c.id != 0:
-        return _admit(c, () => _open(c, path, withSize: false));
-      case OpenWithSize(:final path) when c.id != 0:
-        return _admit(c, () => _open(c, path, withSize: true));
+        return _admit(c, () => _open(c, path));
       case OpenRead(:final path, :final offset, :final length)
           when c.id != 0 && offset >= 0 && length > 0:
         return _admit(c, () => _openRead(c, path, offset, length));
@@ -442,7 +440,6 @@ final class _Async {
       final Mutation m => (m.conflicts, m.coversTree),
       Stat(:final path) ||
       Open(:final path) ||
-      OpenWithSize(:final path) ||
       OpenRead(:final path) ||
       ReadFile(:final path) ||
       ReadRange(:final path) => ([path], false),
@@ -598,28 +595,22 @@ final class _Async {
       : null;
 
   /// Queues the open [c] of [path], as [Smb2Pipeline.open], and answers
-  /// the id of the handle it keeps, [withSize] with the size of the file.
-  bool _open(Call c, String path, {required bool withSize}) =>
-      _inFlight(c, (ended) {
-        pipeline.open(
-          path,
-          (h, size, e) => ended((mine) {
-            if (h != null && (!mine || _broken != null)) {
-              // Answered already: nobody else will close the file.
-              _closeNative(h);
-              if (mine) server._fail(c, _broken!);
-            } else if (mine) {
-              if (h == null) {
-                server._fail(c, e!);
-              } else {
-                final id = server._keep(h);
-                server._reply(c, withSize ? (id, size) : id);
-              }
-            }
-          }),
-        );
-        return true;
-      });
+  /// the file it keeps.
+  bool _open(Call c, String path) => _inFlight(c, (ended) {
+    pipeline.open(
+      path,
+      (h, e) => ended((mine) {
+        if (h != null && (!mine || _broken != null)) {
+          // Answered already: nobody else will close the file.
+          _closeNative(h);
+          if (mine) server._fail(c, _broken!);
+        } else if (mine) {
+          h == null ? server._fail(c, e!) : server._reply(c, server._keep(h));
+        }
+      }),
+    );
+    return true;
+  });
 
   /// Queues the whole-file read [c] with [queue], which answers the bytes
   /// in a buffer of the worker's own, and answers them; false when [queue]
@@ -667,14 +658,13 @@ final class _Async {
           if (mine) server._fail(c, _broken!);
           return;
         }
-        final id = server._keep(opened.handle);
+        final file = server._keep(opened.handle);
         if (opened.n >= opened.want) {
           // A short read cuts the bytes the open brought, as on a sync
           // worker.
           server._reply(c, (
-            id,
+            file,
             NativeBytes(opened.address, server.faults.readLength(opened.n)),
-            opened.size,
           ));
           return;
         }
@@ -683,13 +673,13 @@ final class _Async {
         _launch(
           _Transfer(
             c,
-            id,
+            file.id,
             opened.handle,
             offset + opened.n,
             opened.want - opened.n,
             Pointer<Uint8>.fromAddress(opened.address) + opened.n,
             owned: false,
-            then: (r) => _opened(r, id, opened),
+            then: (r) => _opened(r, file, opened),
           ),
         );
       }),
@@ -698,13 +688,13 @@ final class _Async {
   );
 
   /// Answers the [OpenRead] whose rest [r] read into the buffer of
-  /// [opened], kept as handle [id]: the handle, the bytes and the size;
-  /// or, failed or abandoned, closes the file its caller never hears of.
-  void _opened(_Transfer r, int id, OpenedRead opened) {
+  /// [opened], kept as [file]: the file and the bytes; or, failed or
+  /// abandoned, closes the file its caller never hears of.
+  void _opened(_Transfer r, Opened file, OpenedRead opened) {
     final failure = r.error ?? (r.aborted ? _abandoned(r.handle.path) : null);
     if (failure != null || r.answered) {
       malloc.free(Pointer<Uint8>.fromAddress(opened.address));
-      _closeQuietly(id);
+      _closeQuietly(file.id);
       if (!r.answered) {
         r.answered = true;
         server._fail(r.call, failure!);
@@ -714,9 +704,8 @@ final class _Async {
     r.answered = true;
     final got = opened.n + r.end;
     server._reply(r.call, (
-      id,
+      file,
       NativeBytes(opened.address, server.faults.readLength(got)),
-      opened.size,
     ));
   }
 

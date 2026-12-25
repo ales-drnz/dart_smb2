@@ -5,6 +5,21 @@
 /// The stream of a watch on a pool, fed by the isolate of watch.dart.
 part of 'pool.dart';
 
+/// How the pool steers a watch in progress.
+final class _WatchControl {
+  /// Ends the watch; completes once its isolate has exited.
+  final Future<void> Function() stop;
+  final void Function(WatchCommand command) _tell;
+
+  _WatchControl(this.stop, this._tell);
+
+  /// See [WatchCommand.pause].
+  void pause() => _tell(WatchCommand.pause);
+
+  /// See [WatchCommand.check].
+  void check() => _tell(WatchCommand.check);
+}
+
 /// [Smb2Pool.watch].
 mixin _PoolWatch on _PoolCore {
   /// Watches the directory [path] for changes, and with [recursive]
@@ -51,9 +66,13 @@ mixin _PoolWatch on _PoolCore {
     late final StreamController<Smb2ChangeEvent> controller;
     RawReceivePort? port;
     SendPort? commands;
-    // Signalled after the stop message, so the isolate's wait ends; closed
-    // once the isolate has exited.
+    // Signalled after each command, so the isolate's wait ends; closed once
+    // the isolate has exited.
     WakeChannel? wake;
+    // The commands given before the isolate's port arrived, and how many
+    // were sent.
+    final early = <WatchCommand>[];
+    var sent = 0;
     var stopping = false;
     final exited = Completer<void>();
     var unlink = _noop;
@@ -65,12 +84,22 @@ mixin _PoolWatch on _PoolCore {
       unawaited(controller.close());
     }
 
-    late final Future<void> Function() stop;
+    void tell(WatchCommand command) {
+      final to = commands;
+      if (to == null) {
+        early.add(command);
+        return;
+      }
+      to.send(command);
+      wake?.signalToken(++sent);
+    }
+
+    late final _WatchControl control;
 
     void gone() {
       port?.close();
       wake?.close();
-      _watches.remove(stop);
+      _watches.remove(control);
       if (!exited.isCompleted) exited.complete();
     }
 
@@ -79,17 +108,16 @@ mixin _PoolWatch on _PoolCore {
     // turn of the loop, once it has the stop message; until then the port
     // stays open, so a stop sent before its SendPort arrived still reaches
     // it.
-    stop = () async {
+    control = _WatchControl(() async {
       if (!stopping) {
         stopping = true;
-        _watches.remove(stop);
+        _watches.remove(control);
         if (port == null) gone();
-        commands?.send(null);
-        wake?.signal();
+        tell(WatchCommand.stop);
       }
       await exited.future;
       finish();
-    };
+    }, tell);
 
     controller = StreamController<Smb2ChangeEvent>(
       onListen: () async {
@@ -104,7 +132,7 @@ mixin _PoolWatch on _PoolCore {
           }
           unlink = cancelToken.register(() {
             finish(cancelToken.cancelledException(path: path));
-            unawaited(stop());
+            unawaited(control.stop());
           });
         }
         final (channel, refused) = _openWake(path);
@@ -113,15 +141,13 @@ mixin _PoolWatch on _PoolCore {
           return;
         }
         wake = channel;
-        _watches.add(stop);
+        _watches.add(control);
         port = RawReceivePort((Object? m) {
           switch (m) {
             case SendPort():
               commands = m;
-              if (stopping) {
-                m.send(null);
-                wake?.signal();
-              }
+              early.forEach(tell);
+              early.clear();
             case List<Smb2ChangeEvent>():
               if (!controller.isClosed) m.forEach(controller.add);
             case Failure():
@@ -150,6 +176,7 @@ mixin _PoolWatch on _PoolCore {
             recursive: recursive,
             filter: filter,
             wakeFd: wake!.readFd,
+            paused: _paused,
           ),
         );
         if (failed != null) {
@@ -157,7 +184,7 @@ mixin _PoolWatch on _PoolCore {
           finish(failed);
         }
       },
-      onCancel: stop,
+      onCancel: control.stop,
     );
     return controller.stream;
   }

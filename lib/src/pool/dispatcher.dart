@@ -22,8 +22,8 @@ abstract class _PoolCore {
   final int _board;
   final Set<Future<void>> _reconnects = {};
 
-  /// Stops the watches in progress, for [Smb2Pool.disconnect].
-  final Set<Future<void> Function()> _watches = {};
+  /// The watches in progress.
+  final Set<_WatchControl> _watches = {};
 
   /// The native buffers of the pool's own transfers.
   final ChunkPool _chunks = ChunkPool();
@@ -38,6 +38,15 @@ abstract class _PoolCore {
   /// server, until [_refusalRetry] tries again.
   Smb2Exception? _refusal;
   Timer? _refusalRetry;
+
+  /// The [_tryRefused] under way.
+  Future<void>? _tryingRefused;
+
+  /// How many times in a row the share was missing, for the retry's backoff.
+  int _shareMissed = 0;
+
+  /// Tries one of the slots with a [Slot.leftOut] again.
+  Timer? _leftOutRetry;
 
   /// The login under way that goes ahead of the others: see [_login].
   Completer<void>? _firstLogin;
@@ -100,10 +109,15 @@ abstract class _PoolCore {
     });
   }
 
-  /// Stops the idle checks and the retries due.
+  /// Stops the idle checks and the retries due, but for that of a login that
+  /// the server refused.
   void _stopChecks() {
     _idleChecks?.cancel();
     _idleChecks = null;
+    if (_refusal case final refusal? when _isShareMissing(refusal)) {
+      _refusalRetry?.cancel();
+      _refusalRetry = null;
+    }
     for (final slot in _slots) {
       slot.retry?.cancel();
       slot.retry = null;
@@ -115,12 +129,15 @@ abstract class _PoolCore {
   /// at its next retry. Completes, never with an error, when that is done.
   ///
   /// A reconnect under way may have started while the network was still
-  /// down: when it fails on that, one more is tried now.
+  /// down: when it fails on that, one more is tried now. A slot that is
+  /// [Slot.leftOut] stays so until its own retry.
   Future<void> _restore(Slot slot) async {
+    if (slot.leftOut != null) return;
     final worker = slot.worker;
     final underWay = slot.reconnecting;
     if (underWay == null && worker.isUsable) {
-      return slot.probe ?? (worker.load == 0 ? _probe(slot) : Future.value());
+      return slot.probe ??
+          (worker.load == 0 ? _probe(slot) : _probeBusy(slot, worker));
     }
     if (underWay != null) {
       final outcome = await underWay;
@@ -130,6 +147,55 @@ abstract class _PoolCore {
     // Back to the first of the retries' intervals, should it fail again.
     if (slot.reconnecting == null) slot.failures = 0;
     await _reconnect(slot, worker).then<void>((_) {}, onError: (Object _) {});
+  }
+
+  /// [_restore] for every slot, once the share is there again.
+  Future<void> _restoreAll() async {
+    if (_refusal case final refusal? when _isShareMissing(refusal)) {
+      await _tryRefused();
+    }
+    if (_closed) return;
+    await Future.wait(_slots.map(_restore));
+  }
+
+  /// Checks the line of [worker], which is in the middle of calls, once they
+  /// have gone without an answer for as long as a [Probe] waits: a read sent
+  /// before the device slept or changed network would otherwise wait for
+  /// its whole timeout. The reads are cut short and sent again behind the
+  /// echo, on the same connection, which only an echo without an answer
+  /// ends: a line that is slow keeps it. Calls that change the share are left
+  /// alone.
+  Future<void> _probeBusy(Slot slot, Worker worker) async {
+    final limit = Duration(seconds: debugProbeSeconds);
+    final answers = worker.answers;
+    while (true) {
+      if (_closed || !worker.isUsable || !identical(slot.worker, worker)) {
+        return;
+      }
+      if (worker.answers != answers || !worker.onlyReads) return;
+      final left = limit - worker.silentFor;
+      if (left <= Duration.zero) break;
+      await _pause(left);
+    }
+    if (slot.probe case final running?) return running;
+    // The echo goes ahead of what is sent again.
+    if (!_params.pipelined && !worker.sendAgain()) return;
+    await _probe(slot, patient: true);
+  }
+
+  /// Waits for [time], or until the pool closes.
+  Future<void> _pause(Duration time) async {
+    final done = Completer<void>();
+    void end() {
+      if (!done.isCompleted) done.complete();
+    }
+
+    final timer = Timer(time, end);
+    final unregister = _closing.register(end);
+    if (_closed) end();
+    await done.future;
+    timer.cancel();
+    unregister();
   }
 
   /// Checks [slot]'s line before a call on it: when its worker has been
@@ -157,8 +223,9 @@ abstract class _PoolCore {
   /// Sends a [Probe] to [slot]'s worker, if it is live and has none on its
   /// way, and reconnects the slot when it finds the connection dead.
   /// Completes, never with an error, once the line has answered or the
-  /// slot's reconnect has ended; a probe on its way is shared.
-  Future<void> _probe(Slot slot) {
+  /// slot's reconnect has ended; a probe on its way is shared. See
+  /// [Probe.patient].
+  Future<void> _probe(Slot slot, {bool patient = false}) {
     final running = slot.probe;
     if (running != null) return running;
     final worker = slot.worker;
@@ -167,7 +234,7 @@ abstract class _PoolCore {
     }
     Smb2Pool.debugProbes++;
     final echo = slot.echo = worker
-        .call(Probe(debugProbeSeconds))
+        .call(Probe(debugProbeSeconds, patient: patient))
         .then<Object?>((_) => null, onError: (Object e) => e);
     final probe = echo.then((e) async {
       if (e is Smb2Exception && e.isNetworkFailure && !_closed) {
@@ -299,7 +366,8 @@ abstract class _PoolCore {
     Slot? best;
     for (var i = 0; i < _slots.length; i++) {
       final slot = _slots[(start + i) % _slots.length];
-      if (slot.reconnecting != null || !serves(slot)) continue;
+      if (slot.reconnecting != null || slot.leftOut != null) continue;
+      if (!serves(slot)) continue;
       if (best == null || _better(slot, best)) best = slot;
     }
     return best;
@@ -318,13 +386,36 @@ abstract class _PoolCore {
   /// The first slot to finish reconnecting, for [request] as [_pickNow].
   Future<Slot> _pickLater(Request<Object?> request) async {
     while (true) {
-      await Future.any(
-        _slots.map((s) => s.reconnecting ?? Future<void>.value()),
-      ).catchError((Object _) {});
+      await Future.any([
+        for (final s in _slots)
+          if (s.leftOut == null) s.reconnecting ?? Future<void>.value(),
+      ]).catchError((Object _) {});
       _ensureStillOpen(null);
       final slot = _pickNow(request);
       if (slot != null) return slot;
     }
+  }
+
+  /// Whether a slot that serves [request] is making its first connection.
+  bool _joinersFor(Request<Object?> request) =>
+      _slots.any((s) => s.joining && (request.isInteractive || !s.interactive));
+
+  /// The first slot with nothing to do to join the pool, for [request]; or
+  /// the least busy one when none does within [_joinWait].
+  Future<Slot> _pickJoined(Request<Object?> request, Slot busy) async {
+    final waited = Stopwatch()..start();
+    var best = busy;
+    while (best.load > 0 && _joinersFor(request)) {
+      final left = _joinWait - waited.elapsed;
+      if (left <= Duration.zero) break;
+      await Future.any([
+        for (final s in _slots)
+          if (s.joining) ?s.reconnecting,
+      ]).timeout(left, onTimeout: () => busy);
+      _ensureStillOpen(null);
+      best = _pickNow(request) ?? await _pickLater(request);
+    }
+    return best;
   }
 
   /// Runs [request] on the least busy worker, reconnecting and repeating
@@ -380,6 +471,12 @@ abstract class _PoolCore {
     Slot slot =
         _pickNow(request) ??
         await _orCancel(_pickLater(request), cancelToken, path);
+    if (request is OpensHandle && slot.load > 0 && _joinersFor(request)) {
+      // The pool has just connected: a file stays on the worker that opens
+      // it, so one more is left to a worker that is about to join.
+      slot = await _orCancel(_pickJoined(request, slot), cancelToken, path);
+      _ensureStillOpen(path);
+    }
     // Each slot at most once: a slot picked again after a check is checked
     // in turn, as another worker's line may have died in the same pause.
     var checked = false;
@@ -537,7 +634,8 @@ abstract class _PoolCore {
 
   /// Runs [request] on [handle]'s worker, reopening the file first when the
   /// worker was replaced, and reconnecting, reopening and repeating once
-  /// after a network failure.
+  /// after a network failure. A handle that reads goes on longer: see
+  /// [_resume].
   ///
   /// With nothing to wait for, the request is sent before the caller's
   /// next statement. One that waits for the check of its worker's line
@@ -556,64 +654,116 @@ abstract class _PoolCore {
     cancelToken?.throwIfCancelled(path: path);
     final call = handle.enter();
     try {
-      final check = _checkBeforeUse(handle.slot, cancelToken, path);
-      // A close that comes while the call waits for the check is sent after
-      // it. Not while it waits for a reconnect: the file goes with the old
-      // worker, and the call would fail all the same once the handle closed.
-      final sent = check != null || handle.waiting.isNotEmpty
-          ? handle.started()
-          : null;
-      final Worker worker;
-      final Future<T> first;
-      try {
-        if (sent != null) {
-          handle.slot.held++;
-          try {
-            if (check != null) await check;
-            if (!handle.isTurn(call)) {
-              await _orCancel(handle.turn(call), cancelToken, path);
-            }
-          } finally {
-            handle.slot.held--;
-          }
-          _ensureStillOpen(path);
-          if (handle.slot.lostOnProbe case final why?) throw why;
-        }
-        for (
-          var wait = _beforeSend(handle, call, cancelToken);
-          wait != null;
-          wait = _beforeSend(handle, call, cancelToken)
-        ) {
-          await wait;
-          _ensureStillOpen(path);
-          if (sent == null) _ensureHandleOpen(handle);
-        }
-        worker = handle.slot.worker;
-        first = worker.call(
-          request(handle.id),
-          chunk: buffer?.call(),
-          cancelToken: cancelToken,
-          path: path,
+      if (handle.writable) {
+        return await _sendFirst(
+          handle,
+          call,
+          request,
+          buffer,
+          cancelToken,
+          repeat: true,
         );
-        handle.sentNow(call);
-      } finally {
-        sent?.call();
       }
+      var used = handle.slot.worker;
       try {
-        return await first;
+        return await _sendFirst(
+          handle,
+          call,
+          request,
+          buffer,
+          cancelToken,
+          using: (worker) => used = worker,
+        );
       } on Smb2Exception catch (e) {
-        if (!e.isNetworkFailure || _closed || handle.isClosed) rethrow;
-        await _orCancel(_reconnect(handle.slot, worker), cancelToken, path);
+        if (!_mayPass(e) || _closed || handle.isClosed) rethrow;
+        return await _resume(
+          handle,
+          call,
+          request,
+          buffer,
+          cancelToken,
+          failure: e,
+          failed: used,
+        );
+      }
+    } finally {
+      handle.leave(call);
+    }
+  }
+
+  /// Whether a read that failed with [e] may still go on: after a network
+  /// failure, or while its worker cannot log on.
+  bool _mayPass(Smb2Exception e) =>
+      e.isNetworkFailure || identical(e, _refusal);
+
+  /// Goes on with [call], a read of [handle] that ended with [failure] on
+  /// [failed], which is lost: once as any call, and then until
+  /// [ConnectParams.resumeWithin] has passed since. Each time on its own
+  /// slot's new connection, or when that cannot be made on another live
+  /// worker, with the file opened again there. A login that the server
+  /// refuses ends it, but for a share that is not there yet.
+  Future<T> _resume<T>(
+    Smb2PoolHandle handle,
+    int call,
+    Request<T> Function(int id) request,
+    NativeChunk Function()? buffer,
+    Smb2CancelToken? cancelToken, {
+    required Smb2Exception failure,
+    required Worker failed,
+  }) async {
+    final path = handle.path;
+    final since = Stopwatch()..start();
+    var last = failure;
+    var lost = failed;
+    var pause = _firstPause;
+    var expired = false;
+    Never expire() {
+      expired = true;
+      throw last;
+    }
+
+    for (var tries = 0; ; tries++) {
+      // The first is not held to the limit, as the repeat of any call.
+      final left = tries == 0 ? null : _params.resumeWithin - since.elapsed;
+      Future<R> within<R>(Future<R> work) => _orCancel(
+        left == null ? work : work.timeout(left, onTimeout: expire),
+        cancelToken,
+        path,
+      );
+      try {
+        if (tries > 0) {
+          if (left! <= pause) expire();
+          await _orCancel(_pause(pause), cancelToken, path);
+          pause = pause * 2 > _longestPause ? _longestPause : pause * 2;
+          if (_refusal case final refusal? when _isShareMissing(refusal)) {
+            await within(_tryRefused());
+          }
+        }
+        _ensureStillOpen(path);
+        _ensureHandleOpen(handle);
+        final slot = handle.slot;
+        try {
+          await within(_reconnect(slot, lost));
+        } on Smb2Exception catch (e) {
+          if (e.isCancelled || _closed) rethrow;
+          // Moved already by another read of the handle.
+          if (identical(handle.slot, slot)) {
+            final other = _pickNow(Open(path));
+            if (other == null || !other.worker.isUsable) rethrow;
+            handle.moveTo(other);
+          }
+        }
         for (
           var wait = _beforeSend(handle, call, cancelToken);
           wait != null;
           wait = _beforeSend(handle, call, cancelToken)
         ) {
-          await wait;
+          lost = handle.slot.worker;
+          await within(wait);
         }
         cancelToken?.throwIfCancelled(path: path);
         _ensureHandleOpen(handle);
-        final fresh = handle.slot.worker;
+        final fresh = lost = handle.slot.worker;
         final again = fresh.call(
           request(handle.id),
           chunk: buffer?.call(),
@@ -622,9 +772,99 @@ abstract class _PoolCore {
         );
         handle.sentNow(call);
         return await _again(handle.slot, fresh, again);
+      } on Smb2Exception catch (e) {
+        if (expired || _closed || handle.isClosed) rethrow;
+        final waits =
+            e.isNetworkFailure ||
+            (identical(e, _refusal) && _isShareMissing(e));
+        if (!waits || since.elapsed >= _params.resumeWithin) rethrow;
+        last = e;
       }
+    }
+  }
+
+  /// Sends [call] on [handle] for the first time, telling [using] the worker
+  /// it is about to use, and with [repeat] once more after a network
+  /// failure.
+  Future<T> _sendFirst<T>(
+    Smb2PoolHandle handle,
+    int call,
+    Request<T> Function(int id) request,
+    NativeChunk Function()? buffer,
+    Smb2CancelToken? cancelToken, {
+    bool repeat = false,
+    void Function(Worker worker)? using,
+  }) async {
+    final path = handle.path;
+    final check = _checkBeforeUse(handle.slot, cancelToken, path);
+    // A close that comes while the call waits for the check is sent after
+    // it. Not while it waits for a reconnect: the file goes with the old
+    // worker, and the call would fail all the same once the handle closed.
+    final sent = check != null || handle.waiting.isNotEmpty
+        ? handle.started()
+        : null;
+    final Worker worker;
+    final Future<T> first;
+    try {
+      if (sent != null) {
+        handle.slot.held++;
+        try {
+          if (check != null) await check;
+          if (!handle.isTurn(call)) {
+            await _orCancel(handle.turn(call), cancelToken, path);
+          }
+        } finally {
+          handle.slot.held--;
+        }
+        _ensureStillOpen(path);
+        if (handle.slot.lostOnProbe case final why?) throw why;
+      }
+      for (
+        var wait = _beforeSend(handle, call, cancelToken);
+        wait != null;
+        wait = _beforeSend(handle, call, cancelToken)
+      ) {
+        using?.call(handle.slot.worker);
+        await wait;
+        _ensureStillOpen(path);
+        if (sent == null) _ensureHandleOpen(handle);
+      }
+      worker = handle.slot.worker;
+      using?.call(worker);
+      first = worker.call(
+        request(handle.id),
+        chunk: buffer?.call(),
+        cancelToken: cancelToken,
+        path: path,
+      );
+      handle.sentNow(call);
     } finally {
-      handle.leave(call);
+      sent?.call();
+    }
+    try {
+      return await first;
+    } on Smb2Exception catch (e) {
+      if (!repeat || !e.isNetworkFailure) rethrow;
+      if (_closed || handle.isClosed) rethrow;
+      await _orCancel(_reconnect(handle.slot, worker), cancelToken, path);
+      for (
+        var wait = _beforeSend(handle, call, cancelToken);
+        wait != null;
+        wait = _beforeSend(handle, call, cancelToken)
+      ) {
+        await wait;
+      }
+      cancelToken?.throwIfCancelled(path: path);
+      _ensureHandleOpen(handle);
+      final fresh = handle.slot.worker;
+      final again = fresh.call(
+        request(handle.id),
+        chunk: buffer?.call(),
+        cancelToken: cancelToken,
+        path: path,
+      );
+      handle.sentNow(call);
+      return _again(handle.slot, fresh, again);
     }
   }
 
@@ -655,7 +895,7 @@ abstract class _PoolCore {
     _ensureHandleOpen(handle);
     return _orCancel(
       handle.reopen(
-        (worker) => worker.call<int>(
+        (worker) => worker.call<Opened>(
           handle.writable
               // Never emptied or made again: the data written so far must
               // be there.
@@ -711,8 +951,17 @@ abstract class _PoolCore {
     if (!identical(slot.worker, failed)) return Future.value(slot.worker);
     final existing = slot.reconnecting;
     if (existing != null) return existing.then(_workerOf);
+    if (slot.leftOut case final why? when !afterRefusal) {
+      return Future.error(why);
+    }
+    // Paused, nothing else finds out that the share is back.
     final refusal = _refusal;
-    if (refusal != null && !afterRefusal) return Future.error(refusal);
+    if (refusal != null &&
+        !afterRefusal &&
+        !(_paused && _isShareMissing(refusal))) {
+      return Future.error(refusal);
+    }
+    slot.joining = !slot.joined && slot.leftOut == null && slot.failures == 0;
     slot.retry?.cancel();
     slot.retry = null;
     final future = slot.reconnecting = _replace(
@@ -722,7 +971,7 @@ abstract class _PoolCore {
     ).then<Object>((worker) => worker, onError: (Object e) => e);
     // A line that drops may not drop alone (the server restarted, the
     // network changed): the idle workers are checked at once.
-    if (slot.failures == 0) {
+    if (slot.failures == 0 && slot.joined) {
       for (final other in _slots) {
         if (!identical(other, slot) && other.worker.load == 0) {
           _probe(other).ignore();
@@ -732,12 +981,22 @@ abstract class _PoolCore {
     final done = future.then<void>((outcome) {
       // First, for the callers told of the outcome next.
       if (identical(slot.reconnecting, future)) slot.reconnecting = null;
+      slot.joining = false;
       if (outcome is Worker) {
-        slot.failures = 0;
+        slot
+          ..failures = 0
+          ..leftOut = null;
+        _shareIsBack();
         _removeLeftovers();
+      } else if (outcome is Smb2Exception &&
+          !slot.joined &&
+          _isRefusal(outcome) &&
+          !_isShareMissing(outcome)) {
+        _leaveOut(slot, outcome);
       } else if (outcome is Smb2Exception && _isRefusal(outcome)) {
         _refuse(outcome);
       } else {
+        slot.leftOut = null;
         _scheduleRetry(slot);
       }
     });
@@ -755,9 +1014,10 @@ abstract class _PoolCore {
     // for 5 seconds more. With a request in flight the logoff stays: on a
     // line that is only slow, it is what makes sure that a write sent
     // before does not land after those of the new connection.
-    // A call interrupted since the last reply counts as one in flight.
+    // A call interrupted since the last reply counts as one in flight; reads
+    // leave nothing to land.
     await failed.close(
-      logoff: !silent || failed.load != 0 || failed.interrupted,
+      logoff: !silent || !failed.onlyReads || failed.interrupted,
     );
     _ensureStillOpen(null);
     if (failed.session != 0) _lostSessions.add(failed.session);
@@ -767,8 +1027,9 @@ abstract class _PoolCore {
       await worker.close();
       _ensureStillOpen(null);
     }
-    slot.worker = worker;
-    slot.generation++;
+    slot
+      ..worker = worker
+      ..joined = true;
     return worker;
   }
 
@@ -777,8 +1038,10 @@ abstract class _PoolCore {
   /// with its refusal: a password changed meanwhile costs one bad login,
   /// not one for each worker. They wait [_firstLoginWait] at most, as a
   /// server that does not answer refuses nothing. [lost] is the session of
-  /// the worker it takes the place of.
+  /// the worker it takes the place of. A slot that is still to join the pool
+  /// does not wait: the login of the pool's first worker went ahead of it.
   Future<Worker> _login(Slot slot, int lost) async {
+    if (!slot.joined) return _connect(slot, lost);
     final first = _firstLogin;
     if (first != null) {
       await first.future.timeout(_firstLoginWait, onTimeout: () {});
@@ -889,39 +1152,167 @@ abstract class _PoolCore {
   /// refusal: it may be a login, and those are not tried in a row.
   static bool _isRefusal(Smb2Exception e) => !e.isTransient;
 
+  /// Whether [e] is a share that is not there, on a server that took the
+  /// login: one that starts brings its shares up after the network, and an
+  /// attempt costs the account nothing.
+  static bool _isShareMissing(Smb2Exception e) => e.ntStatus == 0xC00000CC;
+
   /// Holds [refusal] for every reconnect of the pool, and tries one slot
-  /// again after [Smb2Pool.debugRefusedRetry]; when it connects, the other dead slots
-  /// follow. One login attempt per interval, however many workers and
-  /// calls, so retries do not lock an account out.
+  /// again after [Smb2Pool.debugRefusedRetry], or for a share that is
+  /// missing after 1, 2, 4, ... up to 32 seconds; when it connects, the
+  /// other dead slots follow. One login attempt per interval, however many
+  /// workers and calls, so retries do not lock an account out.
   void _refuse(Smb2Exception refusal) {
+    final before = _refusal;
     _refusal = refusal;
-    if (_ending || _refusalRetry != null) return;
-    _refusalRetry = Timer(Smb2Pool.debugRefusedRetry, () async {
+    if (_ending) return;
+    final missing = _isShareMissing(refusal);
+    if (_refusalRetry != null) {
+      // The login itself is refused now: the short interval is not for it.
+      if (missing || before == null || !_isShareMissing(before)) return;
+      _refusalRetry!.cancel();
       _refusalRetry = null;
-      if (_closed) return;
-      final dead = [
-        for (final s in _slots)
-          if (!s.worker.isUsable && s.reconnecting == null) s,
-      ];
-      if (dead.isEmpty) {
-        _refusal = null;
-        return;
-      }
-      try {
-        // The refusal stands for every other call until this login ends.
-        await _reconnect(dead.first, dead.first.worker, afterRefusal: true);
-      } on Smb2Exception catch (e) {
-        if (_isRefusal(e)) return; // Refused again: a new timer is set.
-        // Nothing says that the server still refuses: back to the retries.
-        _refusal = null;
-        dead.skip(1).forEach(_scheduleRetry);
-        return;
-      }
+    }
+    if (missing && _paused) return;
+    final after = missing
+        ? Duration(seconds: 1 << min(_shareMissed++, 5))
+        : Smb2Pool.debugRefusedRetry;
+    _refusalRetry = Timer(after, () => _tryRefused().ignore());
+  }
+
+  /// Tries one of the slots that a refusal holds back, now. Completes, never
+  /// with an error, once it has connected or not; one under way is shared.
+  Future<void> _tryRefused() =>
+      _tryingRefused ??= _tryOneRefused().whenComplete(() {
+        _tryingRefused = null;
+      });
+
+  Future<void> _tryOneRefused() async {
+    _refusalRetry?.cancel();
+    _refusalRetry = null;
+    if (_closed) return;
+    final dead = [
+      for (final s in _slots)
+        if (!s.worker.isUsable && s.reconnecting == null && s.leftOut == null)
+          s,
+    ];
+    if (dead.isEmpty) {
       _refusal = null;
-      for (final s in dead.skip(1)) {
-        _reconnect(s, s.worker).ignore();
+      return;
+    }
+    try {
+      // The refusal stands for every other call until this login ends.
+      await _reconnect(dead.first, dead.first.worker, afterRefusal: true);
+    } on Smb2Exception catch (e) {
+      if (_isRefusal(e)) return; // Refused again: a new timer is set.
+      // Nothing says that the server still refuses: back to the retries.
+      _refusal = null;
+      dead.skip(1).forEach(_scheduleRetry);
+      return;
+    }
+    _refusal = null;
+    _reconnectDead();
+  }
+
+  /// Reconnects every slot that has no worker and is not at it already.
+  void _reconnectDead() {
+    if (_closed) return;
+    for (final s in _slots) {
+      if (s.worker.isUsable || s.reconnecting != null) continue;
+      _reconnect(s, s.worker).ignore();
+    }
+  }
+
+  /// A worker connected: the share is there, for the other slots too.
+  void _shareIsBack() {
+    _shareMissed = 0;
+    final refusal = _refusal;
+    if (refusal == null || !_isShareMissing(refusal)) return;
+    _refusal = null;
+    _refusalRetry?.cancel();
+    _refusalRetry = null;
+    _reconnectDead();
+  }
+
+  /// Goes on without [slot], whose first login the server refused with
+  /// [why] after it took another with the same credentials: a limit on the
+  /// connections, most likely. One of the slots left out is tried again every
+  /// [Smb2Pool.debugRefusedRetry], and the others follow when it connects.
+  void _leaveOut(Slot slot, Smb2Exception why) {
+    slot.leftOut = why;
+    if (_ending || _leftOutRetry != null) return;
+    _leftOutRetry = Timer(Smb2Pool.debugRefusedRetry, () async {
+      _leftOutRetry = null;
+      if (_closed) return;
+      final out = [
+        for (final s in _slots)
+          if (s.leftOut != null) s,
+      ];
+      if (out.isEmpty) return;
+      final first = out.first;
+      final why = first.leftOut!;
+      if (_refusal != null) return _leaveOut(first, why);
+      try {
+        await _reconnect(first, first.worker, afterRefusal: true);
+      } on Smb2Exception catch (_) {
+        // Refused again; or after a network failure the slot has the
+        // retries of any other, and the rest wait here.
+        for (final s in out) {
+          if (s.leftOut case final why?) return _leaveOut(s, why);
+        }
+        return;
+      }
+      for (final s in out.skip(1)) {
+        _reconnect(s, s.worker, afterRefusal: true).ignore();
       }
     });
+  }
+
+  /// Connects the pool's first worker, alone: a wrong password costs one bad
+  /// login. The others join behind it: see [_joinOthers].
+  Future<void> _connectFirst(Slot slot, Smb2CancelToken? cancelToken) async {
+    final Worker worker;
+    try {
+      worker = await Worker.spawn(
+        _params,
+        abort: cancelToken,
+        board: _board,
+        line: _slots.indexOf(slot),
+      );
+    } catch (e) {
+      cancelToken?.throwIfCancelled();
+      if (e is Smb2Exception) rethrow;
+      throw Smb2Exception('Cannot start a worker: $e', cause: e);
+    }
+    if (cancelToken != null && cancelToken.isCancelled) {
+      await worker.close();
+      throw cancelToken.cancelledException();
+    }
+    slot
+      ..worker = worker
+      ..joined = true;
+    _watch(slot, worker);
+  }
+
+  /// Connects the slots that have no worker yet, all together, and does not
+  /// wait for them.
+  void _joinOthers() {
+    for (final slot in _slots) {
+      if (!slot.joined) _reconnect(slot, slot.worker).ignore();
+    }
+  }
+
+  /// Completes once every worker has joined the pool, or could not. For
+  /// tests and measurements.
+  @internal
+  Future<void> get joinedForTest async {
+    while (_slots.any((s) => s.joining)) {
+      await Future.wait([
+        for (final s in _slots)
+          if (s.joining) ?s.reconnecting,
+      ]);
+      await Future<void>.delayed(Duration.zero);
+    }
   }
 }
 
@@ -975,6 +1366,14 @@ const Duration _settleLimit = Duration(seconds: 5);
 /// How long a disconnect waits for the uploads and copies it cuts short to
 /// remove their temporary files.
 const Duration _undoLimit = Duration(seconds: 3);
+
+/// How long an open waits for a worker that is about to join the pool.
+const Duration _joinWait = Duration(seconds: 2);
+
+/// How long a read waits before it tries again after a network failure: the
+/// first time, and at most.
+const Duration _firstPause = Duration(milliseconds: 250);
+const Duration _longestPause = Duration(seconds: 1);
 
 /// How long a login waits for the one ahead of it.
 const Duration _firstLoginWait = Duration(seconds: 3);
