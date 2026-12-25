@@ -644,6 +644,29 @@ void main() {
       expect(served, everyElement(greaterThan(3)));
     });
 
+    test('do not wait behind a long write', () async {
+      final front = await _front(
+        after: (n) => Duration(milliseconds: n == 1 ? 0 : 100),
+      );
+      addTearDown(front.close);
+      final p = await connectPool(
+        workers: 4,
+        host: '127.0.0.1:${front.port}',
+        joined: false,
+      );
+      addTearDown(p.disconnect);
+      final order = <String>[];
+      // Long enough on any machine: the stat is not to wait for its end.
+      final write = p
+          .writeFile(scratch.path('long'), Uint8List(256 * _mib))
+          .then((_) => order.add('write'));
+      await p.stat(seedFile);
+      order.add('stat');
+      await write;
+      expect(order, ['stat', 'write']);
+      expect(poolWorkers(p).where((w) => w.isUsable).length, greaterThan(1));
+    });
+
     test('do not wait for them when they are few', () async {
       final front = await _front(
         after: (n) => Duration(milliseconds: n == 1 ? 0 : 1500),

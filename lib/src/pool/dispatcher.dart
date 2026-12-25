@@ -408,13 +408,16 @@ abstract class _PoolCore {
   /// when none is.
   ///
   /// An open is worth it whenever [live] has something to do, as the file
-  /// stays on its worker. Any other call is only behind [_worthJoining]
-  /// more than the joiner has, and not when the pool is pipelined, where a
-  /// worker serves many calls at once.
+  /// stays on its worker, and so is a short call behind a transfer. Any
+  /// other call is only behind [_worthJoining] more than the joiner has,
+  /// and not when the pool is pipelined, where a worker serves many calls
+  /// at once.
   Slot? _joinerFor(Request<Object?> request, Slot live) {
-    final opens = request is OpensHandle;
-    if (_params.pipelined && !opens) return null;
-    final worth = opens ? 0 : _worthJoining;
+    final now =
+        request is OpensHandle ||
+        request.isInteractive && live.worker.inTransfer;
+    if (_params.pipelined && !now) return null;
+    final worth = now ? 0 : _worthJoining;
     Slot? best;
     for (final s in _slots) {
       if (!s.joining || s.reconnecting == null) continue;
