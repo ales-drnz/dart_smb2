@@ -191,7 +191,7 @@ void main() {
         ),
         throwsType(Smb2ErrorType.accessDenied),
       );
-    });
+    }, skip: noGuest);
 
     test('a user the server maps to guest fails with accessDenied', () {
       // Samba's default maps an unknown user to guest. Nothing signs the
@@ -213,7 +213,7 @@ void main() {
           ),
         );
       }
-    });
+    }, skip: noGuest);
 
     test('a user with a null password logs on anonymously', () {
       // The share refuses anonymous sessions at the tree connect.
@@ -240,13 +240,15 @@ void main() {
 
     test('no user with an empty password stays anonymous', () {
       expect(() => connectAs('', ''), throwsType(Smb2ErrorType.accessDenied));
-      // IPC$ takes anonymous sessions: a logon as user "" would be refused.
-      final shares = Smb2Client.listShares(
-        host: server.host,
-        user: '',
-        password: '',
-      );
-      expect(shares.map((s) => s.name), contains(server.share));
+      List<Smb2ShareInfo> list() =>
+          Smb2Client.listShares(host: server.host, user: '', password: '');
+      if (server.kind == ServerKind.samba) {
+        // IPC$ takes anonymous sessions: a logon as user "" would be refused.
+        expect(list().map((s) => s.name), contains(server.share));
+      } else {
+        // Not there; a logon as user "" would fail with auth.
+        expect(list, throwsType(Smb2ErrorType.accessDenied));
+      }
     });
   });
 
@@ -297,6 +299,7 @@ void main() {
         c.disconnect();
         await eventually(() async => await openCountOn(path) == 0);
       },
+      tags: 'samba-only',
     );
 
     test('a range past the end returns the bytes there are', () {
@@ -755,7 +758,7 @@ void main() {
           ..rmdir(moved)
           ..disconnect();
       }
-    });
+    }, skip: noWatch);
 
     test('a watched directory deleted ends the watch with notFound', () {
       final dir = scratch.path('cw_gone');
@@ -775,7 +778,7 @@ void main() {
         w.close();
         other.disconnect();
       }
-    });
+    }, skip: noWatch);
 
     test('reports creates, renames and deletes in order', () {
       final dir = scratch.path('cw');
@@ -814,7 +817,7 @@ void main() {
       expect(w.next, throwsType(Smb2ErrorType.state));
       // The directory is free again.
       client.rmdir(dir);
-    });
+    }, skip: noWatch);
 
     test('keeps changes made while other calls run', () {
       final dir = scratch.path('cw_busy');
@@ -839,7 +842,7 @@ void main() {
       } finally {
         w.close();
       }
-    });
+    }, skip: noWatch);
 
     test('recursive watches report paths below the directory', () {
       final dir = scratch.path('cw_tree');
@@ -859,7 +862,7 @@ void main() {
       } finally {
         w.close();
       }
-    });
+    }, skip: noWatch);
 
     test('a file or a missing path cannot be watched', () {
       client.writeFile(scratch.path('cw_file'), pattern(1));
@@ -899,7 +902,7 @@ void main() {
       } finally {
         w.close();
       }
-    });
+    }, skip: noWatch);
 
     test('an isolate that ends without disconnect() does not crash', () async {
       // The context of a client that watched holds a request whose

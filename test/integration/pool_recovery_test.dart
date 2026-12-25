@@ -57,37 +57,42 @@ void main() {
     }
   });
 
-  test('a server that restarts under a pool is found again', () async {
-    final pool = await connectPool();
-    addTearDown(pool.disconnect);
-    final path = scratch.path('across_a_restart');
-    await pool.writeFile(path, pattern(5000, 2));
-    final h = await pool.openFile(path);
-    expect(
-      await pool.readFromHandle(h, length: 10),
-      pattern(5000, 2).sublist(0, 10),
-    );
-    await _restartServer();
-    // Samba needs a moment to serve its shares again: it may refuse the
-    // share before that.
-    await eventually(() async {
-      try {
-        return (await pool.stat(path)).size == 5000;
-      } on Smb2Exception {
-        return false;
-      }
-    }, limit: const Duration(seconds: 30));
-    // The file open across it is opened again.
-    expect(
-      await pool.readFromHandle(h, offset: 10, length: 10),
-      pattern(5000, 2).sublist(10, 20),
-    );
-    await pool.closeHandle(h);
-    expect(
-      await Future.wait([for (var i = 0; i < 8; i++) pool.readFile(path)]),
-      everyElement(pattern(5000, 2)),
-    );
-  }, timeout: const Timeout(Duration(minutes: 2)));
+  test(
+    'a server that restarts under a pool is found again',
+    () async {
+      final pool = await connectPool();
+      addTearDown(pool.disconnect);
+      final path = scratch.path('across_a_restart');
+      await pool.writeFile(path, pattern(5000, 2));
+      final h = await pool.openFile(path);
+      expect(
+        await pool.readFromHandle(h, length: 10),
+        pattern(5000, 2).sublist(0, 10),
+      );
+      await _restartServer();
+      // Samba needs a moment to serve its shares again: it may refuse the
+      // share before that.
+      await eventually(() async {
+        try {
+          return (await pool.stat(path)).size == 5000;
+        } on Smb2Exception {
+          return false;
+        }
+      }, limit: const Duration(seconds: 30));
+      // The file open across it is opened again.
+      expect(
+        await pool.readFromHandle(h, offset: 10, length: 10),
+        pattern(5000, 2).sublist(10, 20),
+      );
+      await pool.closeHandle(h);
+      expect(
+        await Future.wait([for (var i = 0; i < 8; i++) pool.readFile(path)]),
+        everyElement(pattern(5000, 2)),
+      );
+    },
+    tags: 'samba-only',
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 
   test('a client whose line dropped connects again', () async {
     final client = connectClient();
@@ -125,7 +130,7 @@ void main() {
       () => client.readFromHandle(h, length: 10),
       throwsType(Smb2ErrorType.state),
     );
-  });
+  }, tags: 'samba-only');
 
   test('an echo answered late leaves an encrypted connection up', () async {
     final proxy = await TcpProxy.start();

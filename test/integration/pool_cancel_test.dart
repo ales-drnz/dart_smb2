@@ -98,7 +98,7 @@ void main() {
       // A killed isolate would leave its session open from here on.
       await Future<void>.delayed(const Duration(seconds: 2));
       expect(await sessionsOf(emptyPasswordUser), isEmpty);
-    });
+    }, tags: 'samba-only');
 
     test('a cancelled connect still logs its workers off', () async {
       // As the share listing above: the workers are in their connect when
@@ -123,7 +123,7 @@ void main() {
       // A killed isolate would leave its session open from here on.
       await Future<void>.delayed(const Duration(seconds: 3));
       expect(await sessionsOf(emptyPasswordUser), isEmpty);
-    });
+    }, tags: 'samba-only');
 
     test('ends a call waiting for a reconnect at once', () async {
       final pool = await connectPool(
@@ -573,7 +573,7 @@ void main() {
       await freesTheWorker((token) => pool.openFile(file, cancelToken: token));
       // The open completed without a caller: closed, the file can go.
       await eventually(() async => await openCountOn(file) == 0);
-    });
+    }, tags: 'samba-only');
 
     test('but not from a rename, which runs to its end', () async {
       final renamed = '$file.renamed';

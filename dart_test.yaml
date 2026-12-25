@@ -3,7 +3,7 @@
 #   test/unit         pure Dart, and the FFI to the C library alone
 #   test/packaging    the build hook, the libsmb2 it bundles for this host,
 #                     the generated bindings and the pinned release
-#   test/integration  a real Samba (tag integration, below)
+#   test/integration  a real SMB server (tag integration, below)
 #   test/hostile      a fake server that misbehaves (tag hostile, below)
 #   test/ci           the shell scripts of .github/scripts, against a fake
 #                     gh: `for t in test/ci/*_test.sh; do bash "$t"; done`
@@ -25,6 +25,17 @@
 # This preset leaves out the tag any-mode, on the tests that choose the
 # mode themselves or use no pool, and so would do the same again.
 #
+# The same suites run against a server that is not the container: ksmbd or
+# Windows, set up by .github/scripts/smb_server_ksmbd.sh and
+# smb_server_windows.ps1, and named by the variables of
+# test/integration/README.md. The preset other-server leaves out the tag
+# samba-only, on the tests that look into the container or restart it
+# (docker exec, smbstatus). It adds to the preset pipelined:
+#
+#     dart test -P other-server test/integration
+#     SMB2_TEST_PIPELINED=1 dart test -P pipelined,other-server \
+#         test/integration
+#
 # The hostile suite (test/hostile) needs the fake SMB2 server of
 # libsmb2-scripts (verify/hostile/hostile_server.py), found through
 # DART_SMB2_HOSTILE_DIR, so a plain `dart test` skips it too. Run it with:
@@ -35,6 +46,7 @@ tags:
   integration:
     skip: 'needs the Samba container: run with -P integration'
   any-mode:
+  samba-only:
   hostile:
     skip: 'needs the fake server: run with -P hostile (see dart_test.yaml)'
 
@@ -47,6 +59,12 @@ presets:
   pipelined:
     concurrency: 1
     exclude_tags: any-mode
+    tags:
+      integration:
+        skip: false
+  other-server:
+    concurrency: 1
+    exclude_tags: samba-only
     tags:
       integration:
         skip: false

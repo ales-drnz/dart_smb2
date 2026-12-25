@@ -432,6 +432,7 @@ void main() {
       expect(open, 0);
     },
     timeout: const Timeout(Duration(minutes: 60)),
+    tags: 'samba-only',
     skip: _seconds == null ? 'set CHAOS_SECONDS to run it' : false,
   );
 }

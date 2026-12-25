@@ -110,7 +110,7 @@ void main() {
       } finally {
         await p.disconnect();
       }
-    });
+    }, skip: noGuest);
 
     test('a user with no password connects as a guest', () async {
       final p = await Smb2Pool.connect(
@@ -136,7 +136,7 @@ void main() {
         ),
         throwsType(Smb2ErrorType.accessDenied),
       );
-    });
+    }, skip: noGuest);
 
     // As Samba sees the sessions; the user is not that of the other tests.
     for (final (version, signing, line) in const [
@@ -167,7 +167,7 @@ void main() {
         await eventually(
           () async => (await sessionsOf(emptyPasswordUser)).isEmpty,
         );
-      });
+      }, tags: 'samba-only');
     }
 
     test('the domain reaches the server', () async {
@@ -280,7 +280,7 @@ void main() {
       } finally {
         await p.disconnect();
       }
-    });
+    }, tags: 'samba-only');
   });
 
   group('reads and metadata', () {
@@ -698,7 +698,7 @@ void main() {
       } finally {
         client.disconnect();
       }
-    });
+    }, skip: noSymlink);
 
     test('a symbolic link over an existing name fails', () async {
       final l = scratch.path('sl_taken');
@@ -744,7 +744,7 @@ void main() {
       await events.cancel();
       // The watch's handle is closed: the directory can go.
       await pool.rmdir(dir, recursive: true);
-    });
+    }, skip: noWatch);
 
     test('a recursive watch reports what changes below', () async {
       final dir = scratch.path('pw_deep');
@@ -777,7 +777,7 @@ void main() {
       await deep.cancel();
       await flatWatch.cancel();
       await pool.rmdir(dir, recursive: true);
-    });
+    }, skip: noWatch);
 
     test('an idle watch stops at once, without waiting for a poll', () async {
       final dir = scratch.path('pw_idle');
@@ -800,7 +800,7 @@ void main() {
       // A close and a logoff, not the rest of a wait.
       expect(clock.elapsed, lessThan(const Duration(seconds: 2)));
       await pool.rmdir(dir, recursive: true);
-    });
+    }, skip: noWatch);
 
     test('a missing directory ends the stream with notFound', () async {
       await expectLater(
@@ -815,7 +815,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 500));
       token.cancel();
       await expectLater(done, throwsType(Smb2ErrorType.cancelled));
-    });
+    }, skip: noWatch);
 
     test('disconnect ends the stream', () async {
       final p = await connectPool(workers: 1);
@@ -823,7 +823,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 500));
       await p.disconnect();
       expect(await done, isEmpty);
-    });
+    }, skip: noWatch);
 
     test('cancelling at once leaves no session behind', () async {
       // Its own user, so the sessions of the other tests do not count.
@@ -842,7 +842,7 @@ void main() {
       // Still none once a leaked isolate would have connected.
       await Future<void>.delayed(const Duration(seconds: 3));
       expect(await sessionsOf(emptyPasswordUser), isEmpty);
-    });
+    }, tags: 'samba-only');
   });
 
   group('trees', () {
@@ -917,7 +917,12 @@ void main() {
         await pool.writeFile(scratch.path('mk/file'), pattern(1));
         await expectLater(
           pool.mkdir(scratch.path('mk/file/below'), recursive: true),
-          throwsType(Smb2ErrorType.notADirectory),
+          // ksmbd answers STATUS_UNEXPECTED_IO_ERROR.
+          throwsType(
+            server.kind == ServerKind.ksmbd
+                ? Smb2ErrorType.io
+                : Smb2ErrorType.notADirectory,
+          ),
         );
       },
     );
@@ -929,7 +934,7 @@ void main() {
         await pool.writeFile('$root/x/f$i', pattern(i + 1));
       }
       await pool.writeFile('$root/x/y/z', pattern(3));
-      await pool.symlink('f0', '$root/x/link');
+      if (noSymlink == null) await pool.symlink('f0', '$root/x/link');
       await pool.rmdir(root, recursive: true);
       expect(await pool.exists(root), isFalse);
       await expectLater(
@@ -956,7 +961,7 @@ void main() {
       await pool.rmdir(link, recursive: true);
       expect(await pool.exists(link), isFalse);
       expect(await pool.readFile('$target/keep'), pattern(1));
-    });
+    }, skip: noSymlink);
 
     test('rmdir -r does not go through a link Samba follows', () async {
       final out = scratch.path('rmf_out');
@@ -981,7 +986,30 @@ void main() {
       Link(hostPath(scratch.path('rmf_link'))).deleteSync();
       await pool.rmdir(tree, recursive: true);
       expect(await pool.exists(tree), isFalse);
-    });
+    }, tags: 'samba-only');
+
+    test('rmdir -r leaves the target of a link the server does not '
+        'follow', () async {
+      final out = scratch.path('rmn_out');
+      await pool.mkdir(out);
+      await pool.writeFile('$out/keep', pattern(1));
+      final tree = scratch.path('rmn_tree');
+      await pool.mkdir(tree);
+      await pool.writeFile('$tree/file', pattern(1));
+      final link = Link(hostPath('$tree/out'))
+        ..createSync(Directory(hostPath(out)).absolute.path);
+      if (server.kind == ServerKind.ksmbd) {
+        // It lists the link and opens nothing through it: the tree stays.
+        await expectLater(
+          pool.rmdir(tree, recursive: true),
+          throwsA(isA<Smb2Exception>()),
+        );
+        link.deleteSync();
+      }
+      await pool.rmdir(tree, recursive: true);
+      expect(await pool.exists(tree), isFalse);
+      expect(await pool.readFile('$out/keep'), pattern(1));
+    }, skip: server.kind == ServerKind.samba ? 'Samba follows it' : null);
 
     test('rmdir -r stops at the first failure', () async {
       final root = scratch.path('rm_stop');
