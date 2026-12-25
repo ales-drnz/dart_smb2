@@ -540,17 +540,17 @@ void main() {
     }
 
     test('keeps a line that is only slow', () async {
-      // 13 s for the file: the check hears nothing for its 5 s, and the
+      // 15 s for one request: the check hears nothing for its 5 s, and the
       // answer to its echo comes behind the rest, more than 5 s later.
-      proxy.replyRate = 320 * 1024;
+      proxy.replyRate = 64 * 1024;
       final p = await connectPool(workers: 1, host: proxy.host);
       addTearDown(p.disconnect);
       final before = poolWorkers(p).single;
-      replace('slow', filled(4 * _mib, 0x41));
+      replace('slow', filled(960 * 1024, 0x41));
       final read = p.readFile(scratch.path('slow'));
       await Future<void>.delayed(const Duration(seconds: 1));
       expect(await p.checkConnections(), isTrue);
-      expect(await read, hasLength(4 * _mib));
+      expect(await read, hasLength(960 * 1024));
       expect(poolWorkers(p).single, same(before));
     }, timeout: const Timeout(Duration(seconds: 90)));
   });
