@@ -15,7 +15,8 @@ flutter pub get
 # Offline: libsmb2 loads, in worker isolates too, and failures classify.
 flutter test integration_test -d <device>
 
-# Against a server: start the Samba container from the package root first
+# Against a server, with a plain pool and with a pipelined one: start the
+# Samba container from the package root first
 # (dart run test/integration/bootstrap.dart).
 flutter test integration_test -d linux --dart-define=SMB2_TEST_HOST=127.0.0.1
 flutter test integration_test -d emulator-5554 --dart-define=SMB2_TEST_HOST=10.0.2.2
@@ -31,4 +32,5 @@ this app's `pubspec.yaml` (`hooks.user_defines.dart_smb2.libsmb2`).
 
 CI runs the suite on every platform (`device` job of
 `.github/workflows/ci.yml`): Android and Linux against the Samba container,
-iOS, macOS and Windows offline.
+iOS and macOS against Samba from Homebrew, Windows against its own SMB
+server.
