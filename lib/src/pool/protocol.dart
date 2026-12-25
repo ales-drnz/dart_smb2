@@ -26,7 +26,10 @@ sealed class Request<T> {
 
   /// Whether the pool's interactive workers serve it: see [Interactive].
   bool get isInteractive => this is Interactive;
+}
 
+/// What the pool may do with a request that is on its way.
+extension RequestKind on Request<Object?> {
   /// Whether it only reads: it may be cut short and sent again, whatever the
   /// server did with it.
   bool get onlyReads => switch (this) {
