@@ -527,8 +527,8 @@ bool _lastStoppedOnLink = false;
 /// [offset] with one request (CREATE, WRITE and CLOSE in a compound),
 /// creating the file and, with [truncate], emptying it first, as
 /// [Smb2Client.openFileWrite] does. Returns whether it did: false, having
-/// sent nothing or only a CREATE that stopped on a link, when the call has
-/// to go through a handle. The buffer stays the caller's.
+/// sent nothing or only a CREATE that stopped on a link, or the server not
+/// taking the write so, when the call has to go through a handle. The buffer stays the caller's.
 @internal
 bool writeFileOnce(
   Smb2Client client,
@@ -554,6 +554,8 @@ bool writeFileOnce(
 @internal
 bool createFileOnce(Smb2Client client, String path, int address, int length) =>
     _writeOnce(client, path, address, length, flags: _createWhole);
+
+const int _statusInternalError = 0xC00000E5;
 
 const int _createWhole = SMB2_WRITE_FILE_EXCLUSIVE | SMB2_WRITE_FILE_WHOLE;
 
@@ -584,7 +586,13 @@ bool _writeOnce(
   if (n == -_e2big || _stoppedOn(ctx, n)) {
     return false;
   }
-  if (n < 0) throw _error(ctx, 'Write failed', rc: n, path: path);
+  if (n < 0) {
+    final e = _error(ctx, 'Write failed', rc: n, path: path);
+    // Windows fills the gap before a write far past the end of the file, and
+    // does not do that in the middle of a compound: a handle can.
+    if (offset > 0 && e.ntStatus == _statusInternalError) return false;
+    throw e;
+  }
   if (n > length) throw _overrun('Write', n, length, path);
   debugFileCompounds++;
   // A short write is written again through a handle, which repeats the same

@@ -453,6 +453,7 @@ mixin _PoolCalls on _PoolCore {
         : Future.wait(started).then((_) => _sendClose(handle));
     _holdPath(handle.path, done);
     await done;
+    _noteClosed(handle.path);
   }
 
   /// Sends the close of [handle]'s file, if its worker still has it.

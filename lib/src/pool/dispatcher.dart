@@ -33,6 +33,10 @@ abstract class _PoolCore {
   /// would conflict with one waits for it (see [Mutation]).
   final Map<String, Future<void>> _heldPaths = {};
 
+  /// When the pool closed a file last, by path, oldest first, for those of
+  /// the last second or so: see [_noteClosed].
+  final Map<String, DateTime> _closedAt = {};
+
   /// The server's refusal of the last reconnect (credentials, the share),
   /// while it stands: reconnects fail with it at once, without asking the
   /// server, until [_refusalRetry] tries again.
@@ -448,7 +452,75 @@ abstract class _PoolCore {
   /// A cancelled [cancelToken] ends the call at once, also while it waits
   /// for a slot or a reconnect. One that is [undoing] a change is still sent
   /// while [Smb2Pool.disconnect] waits for it.
+  ///
+  /// A change refused because the file is in use is sent again for a moment
+  /// when the pool has just closed it: ksmbd answers the close before a read
+  /// that was cut short has let go of the file.
   Future<R> _dispatch<T, R>(
+    Request<T> request,
+    R Function(Slot slot, T value) result, {
+    NativeChunk Function()? buffer,
+    String? path,
+    bool idempotent = true,
+    bool undoing = false,
+    Smb2CancelToken? cancelToken,
+  }) async {
+    for (var pause = const Duration(milliseconds: 5); ; pause *= 2) {
+      try {
+        return await _dispatchOnce(
+          request,
+          result,
+          buffer: buffer,
+          path: path,
+          idempotent: idempotent,
+          undoing: undoing,
+          cancelToken: cancelToken,
+        );
+      } on Smb2Exception catch (e) {
+        if (e.ntStatus != 0xC0000043 ||
+            pause > _longestLetGo ||
+            _closed ||
+            request is! Mutation ||
+            !_justClosed(request as Mutation)) {
+          rethrow;
+        }
+      }
+      await _orCancel(_pause(pause), cancelToken, path);
+    }
+  }
+
+  /// Whether the pool closed one of the files [change] conflicts with a
+  /// moment ago.
+  bool _justClosed(Mutation change) {
+    final since = DateTime.now().subtract(_letGo);
+    return _closedAt.entries.any(
+      (closed) =>
+          closed.value.isAfter(since) &&
+          change.conflicts
+              .map(pathKey)
+              .any(
+                (key) =>
+                    closed.key == key ||
+                    (change.coversTree && closed.key.startsWith('$key/')),
+              ),
+    );
+  }
+
+  /// Notes that the file at [path] has just been closed.
+  void _noteClosed(String path) {
+    final now = DateTime.now();
+    final key = pathKey(path);
+    // The oldest are the first.
+    _closedAt
+      ..remove(key)
+      ..[key] = now;
+    while (now.difference(_closedAt.values.first) > _letGo) {
+      _closedAt.remove(_closedAt.keys.first);
+    }
+  }
+
+  /// [_dispatch], once.
+  Future<R> _dispatchOnce<T, R>(
     Request<T> request,
     R Function(Slot slot, T value) result, {
     NativeChunk Function()? buffer,
@@ -1398,6 +1470,11 @@ const Duration _joinWait = Duration(seconds: 2);
 /// first time, and at most.
 const Duration _firstPause = Duration(milliseconds: 250);
 const Duration _longestPause = Duration(seconds: 1);
+
+/// How long after the close of a file a change to it may find it still in
+/// use for the pool's sake, and the longest pause before it is sent again.
+const Duration _letGo = Duration(seconds: 1);
+const Duration _longestLetGo = Duration(milliseconds: 160);
 
 /// How long a login waits for the one ahead of it.
 const Duration _firstLoginWait = Duration(seconds: 3);

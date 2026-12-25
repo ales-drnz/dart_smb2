@@ -17,6 +17,9 @@
 - A share that is missing while the server starts is found again within seconds, no longer after five minutes.
 - `checkConnections` frees the reads that were waiting on a dead connection.
 - On Windows, a large upload no longer loses its connection when the server is slow to take the data.
+- `writeFileRange` far past the end of a file no longer fails on Windows Server.
+- With `pipelined`, a call no longer waits for the reads in flight when the server sends faster than the app takes the data.
+- On ksmbd, renaming or deleting a file right after leaving its stream no longer fails with `inUse`.
 
 ## [0.7.6] - 24-12-2026
 

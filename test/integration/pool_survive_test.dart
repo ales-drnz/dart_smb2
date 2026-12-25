@@ -180,7 +180,7 @@ void main() {
       if (await _inodeOf(path) != id) return markTestSkipped('another inode');
       await expectLater(handle.read(length: 16), throwsType(Smb2ErrorType.io));
       await handle.close();
-    });
+    }, skip: noReplace);
 
     test('is not one that is written over as it is read', () async {
       // Made here, not by Samba, which makes up when it was created.
@@ -578,6 +578,31 @@ void main() {
     final spawns = Worker.debugSpawns;
     await Future<void>.delayed(const Duration(seconds: 6));
     expect(Worker.debugSpawns - spawns, 1);
+  });
+
+  test('a rename waits a moment for a file the pool has just closed', () async {
+    final p = await connectPool();
+    addTearDown(p.disconnect);
+    final other = connectClient();
+    addTearDown(other.disconnect);
+    final path = scratch.path('let_go');
+    await p.writeFile(path, filled(4096, 1));
+    // As a server that is not done with the last read when it answers the
+    // close: this handle keeps the file a little longer than the pool's.
+    final kept = other.openFile(path);
+    await p.closeHandle(await p.openFile(path));
+    Timer(const Duration(milliseconds: 60), () => other.closeHandle(kept));
+    await p.rename(path, '$path.moved');
+    // Not when the pool had nothing to do with it.
+    final held = other.openFile('$path.moved');
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    final watch = Stopwatch()..start();
+    await expectLater(
+      p.rename('$path.moved', path),
+      throwsType(Smb2ErrorType.inUse),
+    );
+    expect(watch.elapsed, lessThan(const Duration(milliseconds: 200)));
+    other.closeHandle(held);
   });
 
   group('an app in the background', () {
