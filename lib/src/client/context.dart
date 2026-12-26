@@ -20,6 +20,7 @@ Smb2Exception? _checkLibsmb2() {
   String? release;
   ArgumentError? cause;
   try {
+    loadWebosLibsmb2();
     final p = smb2_scripts_release();
     if (p != nullptr) release = p.cast<Utf8>().toDartString();
     // @Native throws an ArgumentError when the symbol does not resolve: a

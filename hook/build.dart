@@ -5,8 +5,8 @@
 // Build hook: fetches the libsmb2 binary for the target from the
 // libsmb2-<release> GitHub release, checks its SHA-256 and bundles it as the
 // code asset `package:dart_smb2/libsmb2`, which lib/src/ffi/libsmb2.g.dart
-// binds with @Native. One script for every platform and for plain Dart as
-// well as Flutter.
+// binds with @Native. One script for every platform but webOS, whose
+// flutter-webos runs no hook: webos/CMakeLists.txt does it there.
 //
 // Offline builds and custom binaries: point the app at a local copy with
 //

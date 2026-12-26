@@ -1,6 +1,6 @@
 name: dart_smb2
-description: SMB2/3 client on libsmb2 with listings, streaming reads, atomic downloads, uploads, copies and watches, for Android, iOS, macOS, Windows, Linux, tvOS, Tizen and HarmonyOS.
-version: 0.7.8
+description: SMB2/3 client on libsmb2 with listings, streams, uploads, copies and watches, for Android, iOS, macOS, Windows, Linux, Android TV, tvOS, Wear OS, Tizen, webOS and HarmonyOS.
+version: 0.8.0
 homepage: https://github.com/ales-drnz/dart_smb2
 repository: https://github.com/ales-drnz/dart_smb2
 issue_tracker: https://github.com/ales-drnz/dart_smb2/issues
@@ -25,6 +25,9 @@ screenshots:
 
 environment:
   sdk: ^3.10.0
+  # The webos section below asks for a Flutter constraint. This is the
+  # Flutter of Dart 3.10: Flutter-OH, for HarmonyOS, is at 3.41.
+  flutter: '>=3.38.0'
 
 dependencies:
   code_assets: '>=1.2.1 <3.0.0'
@@ -38,3 +41,12 @@ dev_dependencies:
   ffigen: ^23.0.0
   lints: ^6.1.0
   test: ^1.26.0
+
+flutter:
+  plugin:
+    platforms:
+      # flutter-webos (https://github.com/lg-flutter-webos/flutter-webos)
+      # runs no build hook: webos/CMakeLists.txt bundles libsmb2. Every other
+      # platform takes it from hook/build.dart.
+      webos:
+        ffiPlugin: true

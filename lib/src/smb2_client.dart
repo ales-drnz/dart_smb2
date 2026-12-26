@@ -24,6 +24,7 @@ import 'ffi/libsmb2.g.dart';
 import 'ffi/poll.dart';
 import 'ffi/socket_fd.dart';
 import 'ffi/wake.dart';
+import 'ffi/webos.dart';
 import 'libsmb2_release.dart';
 import 'pool/file_identity.dart';
 import 'smb2_error_type.dart';
