@@ -25,6 +25,19 @@ int _streamChunk(int at, int chunkSize) =>
 /// one before, so the worker does not wait for this isolate between two.
 const int _writeAhead = 2;
 
+/// Where a stream waits while its listener is paused.
+final class _Pause {
+  Completer<void>? _over;
+
+  /// Completes at the next [end].
+  Future<void> get over => (_over ??= Completer<void>()).future;
+
+  void end() {
+    _over?.complete();
+    _over = null;
+  }
+}
+
 /// The streaming and whole-file transfers of [Smb2Pool].
 mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   /// Streams the file at [path] in chunks of [chunkSize] bytes, keeping
@@ -65,7 +78,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     var unlink = _noop;
     var unwatch = _noop;
     var stopped = false;
-    Completer<void>? resumed;
+    final pause = _Pause();
     Future<void>? pumping;
 
     Future<void> pump() async {
@@ -85,15 +98,13 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           reads,
         );
         handle = opened;
-        int sizeAt(int offset) =>
-            min(_streamChunk(offset - start, chunkSize), stop - offset);
         var received = 0;
         var head = first.isEmpty ? null : first;
         var sent = start + first.length;
         final depth = _streamDepth;
         void refill() {
           while (ahead.length < depth && sent < stop && !stopped) {
-            final n = sizeAt(sent);
+            final n = min(_streamChunk(sent - start, chunkSize), stop - sent);
             ahead.add(_fetchChunk(opened, path, sent, n, reads));
             sent += n;
           }
@@ -111,16 +122,12 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           }
           if (stopped) return;
           final size = head?.length ?? filled!.length;
-          if (size == 0) {
-            throw _shrank(received, total, path);
-          }
+          if (size == 0) throw _shrank(received, total, path);
           // A chunk waits here while the listener holds the one before, and
           // no read is sent meanwhile: depth + 1 in memory at most.
-          while (controller.isPaused &&
-              !stopped &&
-              !reads.isCancelled &&
-              !_closed) {
-            await (resumed ??= Completer<void>()).future;
+          bool waits() => controller.isPaused && !reads.isCancelled && !_closed;
+          while (waits() && !stopped) {
+            await pause.over;
           }
           if (stopped) return;
           // Nobody may ever resume it: a closed pool keeps no chunk for it.
@@ -137,9 +144,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           held = null;
           controller.add(chunk);
         }
-        if (received < total) {
-          throw _shrank(received, total, path);
-        }
+        if (received < total) throw _shrank(received, total, path);
         // Read to the end: the stream is done once the file is closed, so
         // the listener can delete or rename it next.
         handle = null;
@@ -158,24 +163,19 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
       }
     }
 
-    void wake() {
-      resumed?.complete();
-      resumed = null;
-    }
-
     // A cancel wakes a paused stream too: one registration for the whole
     // stream, not a listener per pause.
-    reads.register(wake);
+    reads.register(pause.end);
     controller.onListen = () {
-      unwatch = _closing.register(wake);
+      unwatch = _closing.register(pause.end);
       pumping = pump();
     };
-    controller.onResume = wake;
+    controller.onResume = pause.end;
     controller.onCancel = () {
       stopped = true;
       // Ends the requests in flight at once: their results are not wanted.
       reads.cancel();
-      wake();
+      pause.end();
       return pumping;
     };
     return controller.stream;
