@@ -75,14 +75,18 @@ runs:
             grep -q "$sha" "$hook" ||
               echo "::warning::$asset of this run is not the one pinned in hook/build.dart; run tool/update_libsmb2.sh before the release."
           done
-        # A path pub reads on Windows too (D:/a/..., not D:\a\...).
-        libs="$(cygpath -m "$RUNNER_TEMP/libsmb2" 2>/dev/null || echo "$RUNNER_TEMP/libsmb2")"
         IFS=' ' read -r -a pubspecs <<< "$PUBSPECS"
         for pubspec in "${pubspecs[@]}"; do
           pubspec="$(cygpath -u "$pubspec" 2>/dev/null || echo "$pubspec")"
           if grep -q '^hooks:' "$pubspec"; then
             echo "::error::$pubspec already has a hooks section."
             exit 1
+          fi
+          # Relative on Windows: the hooks package that Flutter 3.38 resolves
+          # takes the drive of D:/a/... for the scheme of a URI.
+          libs="$RUNNER_TEMP/libsmb2"
+          if command -v cygpath > /dev/null; then
+            libs="$(realpath --relative-to="$(dirname "$pubspec")" "$(cygpath -u "$libs")")"
           fi
           printf '\nhooks:\n  user_defines:\n    dart_smb2:\n      libsmb2: %s\n' \
             "$libs" >> "$pubspec"

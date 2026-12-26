@@ -734,6 +734,12 @@ jobs:
               flutter build windows --debug
               test -f build/windows/x64/runner/Debug/dart_smb2.dll ;;
           esac
+      # Flutter 3.38 says only that building the native assets failed.
+      - name: The hook's own output
+        if: failure()
+        working-directory: ${{ runner.temp }}/app
+        shell: bash
+        run: find .dart_tool/hooks_runner -name 'std*.txt' -size +0 -exec tail -n 60 {} + || true
 
   # The forks of Flutter that run the hook with a target of their own: an
   # app built with each must carry libsmb2 of the right platform and arch.
