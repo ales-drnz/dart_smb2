@@ -2,10 +2,12 @@
 // All rights reserved.
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
-// The app of .github/scripts/webos_headless.sh: the checks of
-// test_app/integration_test/smoke_test.dart, which has no flutter test to run
-// it on webOS, against the Samba of SMB2_TEST_HOST. It ends with a line that
-// says how it went, on which headless_embedder leaves.
+// An app that makes the checks of test_app/integration_test/smoke_test.dart by
+// itself, for the forks of Flutter that have no flutter test to run it: webOS,
+// Tizen and tvOS. It talks to the server of SMB2_TEST_HOST, prints a line per
+// check and ends with SMB2_APP_RESULT, on which headless_embedder leaves. The
+// same lines go to smb2_app.txt in the temporary directory, for a system that
+// keeps what an app prints.
 import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
@@ -16,12 +18,24 @@ import 'package:flutter/widgets.dart';
 
 const _host = String.fromEnvironment('SMB2_TEST_HOST');
 const _share = 'public';
-const _user = 'testuser';
-const _pass = 'testpass';
+const _user = String.fromEnvironment(
+  'SMB2_TEST_USER',
+  defaultValue: 'testuser',
+);
+const _pass = String.fromEnvironment(
+  'SMB2_TEST_PASS',
+  defaultValue: 'testpass',
+);
 const _seed = 'dart_smb2_seed.bin';
 const _seedSize = 1024 * 1024;
 
 int _passed = 0;
+final File _log = File('${Directory.systemTemp.path}/smb2_app.txt');
+
+void _say(String line) {
+  print(line);
+  _log.writeAsStringSync('$line\n', mode: FileMode.append, flush: true);
+}
 
 /// Runs [body] as the check [name]: an error or 60 seconds end the app's run.
 Future<void> _check(String name, Future<void> Function() body) async {
@@ -31,7 +45,7 @@ Future<void> _check(String name, Future<void> Function() body) async {
     throw StateError('$name: $e');
   }
   _passed++;
-  print('SMB2_WEBOS ok $name');
+  _say('SMB2_APP ok $name');
 }
 
 void _expect(Object? actual, Object? expected) {
@@ -88,7 +102,7 @@ Future<void> _offline() async {
 Future<void> _server({required bool pipelined}) async {
   final kind = 'pipelined: $pipelined,';
   final pool = await _connect(pipelined: pipelined);
-  final dir = 'zz_webos_${DateTime.now().microsecondsSinceEpoch}';
+  final dir = 'zz_app_${DateTime.now().microsecondsSinceEpoch}';
   await pool.mkdir(dir);
 
   await _check('$kind lists the shares and the share', () async {
@@ -176,12 +190,13 @@ Future<void> _server({required bool pipelined}) async {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const ColoredBox(color: Color(0xFF000000)));
+  if (_log.existsSync()) _log.deleteSync();
   try {
     await _offline();
     await _server(pipelined: false);
     await _server(pipelined: true);
-    print('SMB2_WEBOS_RESULT PASS ${Abi.current()} $_passed checks');
+    _say('SMB2_APP_RESULT PASS ${Abi.current()} $_passed checks');
   } catch (e, s) {
-    print('SMB2_WEBOS_RESULT FAIL $e\n$s');
+    _say('SMB2_APP_RESULT FAIL $e\n$s');
   }
 }
