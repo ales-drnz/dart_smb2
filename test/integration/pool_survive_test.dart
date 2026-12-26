@@ -409,8 +409,15 @@ void main() {
       }
       await h.close();
       await eventually(() async {
-        final counts = [for (final w in poolWorkers(p)) await w.handleCount()];
-        return counts.every((n) => n == 0);
+        try {
+          final counts = [
+            for (final w in poolWorkers(p)) await w.handleCount(),
+          ];
+          return counts.every((n) => n == 0);
+        } on Smb2Exception {
+          // A worker whose line was cut has yet to come back.
+          return false;
+        }
       });
     });
   });
