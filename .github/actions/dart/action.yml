@@ -1,0 +1,26 @@
+name: Dart
+description: >-
+  Installs Dart alone for the jobs that test the package without an app. The
+  package asks for Flutter, for its webOS plugin section only, and pub refuses
+  it without one: the constraint leaves the job's pubspec.yaml. This keeps the
+  arm runners, which Flutter has no SDK for. The Analyze, Device and build
+  jobs run the package as it is, on Flutter.
+inputs:
+  sdk:
+    description: The Dart version, or stable.
+    required: false
+    default: stable
+runs:
+  using: composite
+  steps:
+    - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+      with:
+        sdk: ${{ inputs.sdk }}
+    - shell: bash
+      run: |
+        sed '/^  flutter: .*[0-9]/d' pubspec.yaml > "$RUNNER_TEMP/pubspec.yaml"
+        if cmp -s pubspec.yaml "$RUNNER_TEMP/pubspec.yaml"; then
+          echo "::error::pubspec.yaml has no Flutter constraint to leave out."
+          exit 1
+        fi
+        cp "$RUNNER_TEMP/pubspec.yaml" pubspec.yaml

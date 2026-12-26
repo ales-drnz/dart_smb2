@@ -130,19 +130,22 @@ jobs:
         run: .github/scripts/preflight.sh
 
   analyze:
-    name: Analyze (Dart ${{ matrix.sdk }})
+    name: Analyze (Flutter ${{ matrix.flutter }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # The declared floor and the current stable.
-        sdk: ['3.10.0', stable]
+        # The declared floor, which has Dart 3.10.0, and the stable of the
+        # Device jobs.
+        flutter: ['3.38.0', stable]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
-          sdk: ${{ matrix.sdk }}
+          channel: stable
+          flutter-version: ${{ matrix.flutter == 'stable' && env.FLUTTER_VERSION || matrix.flutter }}
+          cache: true
       - run: dart pub get
       - run: dart analyze --fatal-infos
       - name: Function lengths
@@ -150,21 +153,21 @@ jobs:
       # What an app on Flutter-OH 3.41 resolves: hooks 2.0.2, code_assets
       # 1.2.1, meta 1.17.0.
       - name: Oldest hooks and code_assets
-        if: matrix.sdk == 'stable'
+        if: matrix.flutter == 'stable'
         run: bash tool/check_dependency_floor.sh
       - name: Format
-        if: matrix.sdk == 'stable'
+        if: matrix.flutter == 'stable'
         run: dart format --output=none --set-exit-if-changed lib test example hook tool test_app/lib test_app/integration_test test_app/test_driver
       - name: Publish dry run
-        if: matrix.sdk == 'stable'
+        if: matrix.flutter == 'stable'
         run: dart pub publish --dry-run
       - name: Doc dry run
-        if: matrix.sdk == 'stable'
+        if: matrix.flutter == 'stable'
         run: dart doc --dry-run
       # A break of the API against the latest version on pub.dev needs a
       # **Breaking** part in the CHANGELOG entry of this version.
       - name: API against pub.dev
-        if: matrix.sdk == 'stable'
+        if: matrix.flutter == 'stable'
         run: .github/scripts/api_diff.sh
 
   # The generated bindings match libsmb2's patched headers at the commit
@@ -177,7 +180,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+      - uses: ./.github/actions/dart
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.24'
@@ -221,7 +224,7 @@ jobs:
             sdk: '3.10.0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+      - uses: ./.github/actions/dart
         with:
           sdk: ${{ matrix.sdk }}
       - uses: ./.github/actions/libsmb2-from-run
@@ -290,7 +293,7 @@ jobs:
         shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+      - uses: ./.github/actions/dart
       - uses: ./.github/actions/libsmb2-from-run
         with:
           run-id: ${{ needs.changes.outputs.run }}
@@ -348,7 +351,7 @@ jobs:
             os: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+      - uses: ./.github/actions/dart
       - uses: ./.github/actions/libsmb2-from-run
         with:
           run-id: ${{ needs.changes.outputs.run }}
@@ -387,7 +390,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+      - uses: ./.github/actions/dart
       - uses: ./.github/actions/libsmb2-from-run
         with:
           run-id: ${{ needs.changes.outputs.run }}
@@ -472,6 +475,23 @@ jobs:
           - name: Android
             os: ubuntu-24.04
             server: '10.0.2.2'
+            android: true
+            api: 34
+            target: google_apis
+            profile: pixel_6
+          # Both run the Android build, on their own system and screen.
+          - name: Android TV
+            os: ubuntu-24.04
+            server: '10.0.2.2'
+            android: true
+            api: 36
+          - name: Wear OS
+            os: ubuntu-24.04
+            server: '10.0.2.2'
+            android: true
+            api: 34
+            target: android-wear
+            profile: wearos_small_round
           - name: Linux
             os: ubuntu-24.04
             server: '127.0.0.1'
@@ -484,7 +504,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        if: matrix.name == 'Android'
+        if: matrix.android
         with:
           distribution: temurin
           java-version: '17'
@@ -521,7 +541,7 @@ jobs:
         if: matrix.name == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ninja-build libgtk-3-dev xvfb
       - name: Enable KVM
-        if: matrix.name == 'Android'
+        if: matrix.android
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -535,24 +555,35 @@ jobs:
       # (see the script): a failed build inside the emulator step is not
       # retried, and the test's own build then finds them in Gradle's cache.
       - name: Build the debug APK (Gradle downloads, retried)
-        if: matrix.name == 'Android'
+        if: matrix.android
         working-directory: test_app
         run: ../.github/scripts/retry_downloads.sh flutter build apk --debug
       - name: The APK has the library of every architecture
-        if: matrix.name == 'Android'
+        if: matrix.android
         working-directory: test_app
         run: |
           unzip -l build/app/outputs/flutter-apk/app-debug.apk | grep -o 'lib/.*/libdart_smb2.so' | sort | tee libs.txt
           diff libs.txt <(printf 'lib/%s/libdart_smb2.so\n' arm64-v8a armeabi-v7a x86_64)
-      - name: Integration tests (Android emulator)
-        if: matrix.name == 'Android'
+      - name: Integration tests (${{ matrix.name }} emulator)
+        if: matrix.android && matrix.name != 'Android TV'
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           arch: x86_64
-          target: google_apis
+          target: ${{ matrix.target }}
+          profile: ${{ matrix.profile }}
           working-directory: test_app
           script: bash ../.github/scripts/android_integration_tests.sh emulator-5554 --dart-define=SMB2_TEST_HOST=${{ matrix.server }}
+      # The TV image without the emulator runner: its adbd goes away for a
+      # moment right after the boot, and the runner's own adb calls then
+      # fail the step before any test.
+      - name: Integration tests (Android TV emulator)
+        if: matrix.name == 'Android TV'
+        working-directory: test_app
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          bash ../.github/scripts/android_tv_boot.sh ${{ matrix.api }}
+          bash ../.github/scripts/android_integration_tests.sh emulator-5554 --dart-define=SMB2_TEST_HOST=${{ matrix.server }}
       - name: Integration tests (Linux)
         if: matrix.name == 'Linux'
         working-directory: test_app
@@ -873,3 +904,81 @@ jobs:
           got="$(sha256sum "$lib" | cut -d' ' -f1)"
           echo "${{ matrix.asset }}: want $want, got $got"
           test -n "$want" && test "$got" = "$want"
+
+  # The package in an app of LG's webOS TVs, which flutter-webos builds
+  # without the hook: webos/CMakeLists.txt bundles libsmb2. LG has no emulator
+  # for native apps, so .github/scripts/webos_headless.sh runs the app under
+  # qemu-arm on the C library of webOS 26, against Samba.
+  #
+  # The licence of LG's NDK allows it on the machine that uses it only: it is
+  # installed at its checksum and never stored.
+  webos:
+    name: webOS app
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # flutter-webos 3.47.9 and the NDK its README gives for webOS 26.
+      FLUTTER_WEBOS_REF: d24ac2386a7b9676cd2e07b26b2062f8a576037c
+      WEBOS_NDK_VERSION: '11.4.0'
+      WEBOS_NDK_SHA256: d64cf51ddea6f2e1ef1d56b163d7bfc03850b2516600555a90e05e1352176ca2
+      DEBIAN_IMAGE: debian@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # ares, which packs the IPK, asks for Node 20.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '20'
+      - name: Packages of LG's getting-started guide, and qemu
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl unzip cmake pkg-config file libgtk-3-dev \
+            git ninja-build clang git-lfs make xz-utils qemu-user-static
+          npm install -g @webos-tools/cli@3.2.6
+      - name: webOS NDK
+        run: |
+          ndk="webos-ndk-flutter-starfish-x86_64-ca9v1-$WEBOS_NDK_VERSION.sh"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$ndk" \
+            "https://github.com/lg-flutter-webos/ndk/releases/download/$WEBOS_NDK_VERSION/$ndk"
+          echo "$WEBOS_NDK_SHA256  $RUNNER_TEMP/$ndk" | sha256sum -c -
+          sh "$RUNNER_TEMP/$ndk" -y -d "$RUNNER_TEMP/webos-ndk"
+          echo "WEBOS_FLUTTER_NDK_ENV=$RUNNER_TEMP/webos-ndk/environment-setup-ca9v1-webosmllib32-linux-gnueabi" >> "$GITHUB_ENV"
+      - name: flutter-webos
+        run: |
+          git clone -q https://github.com/lg-flutter-webos/flutter-webos "$RUNNER_TEMP/flutter-webos"
+          git -C "$RUNNER_TEMP/flutter-webos" checkout -q "$FLUTTER_WEBOS_REF"
+          echo "$RUNNER_TEMP/flutter-webos/bin" >> "$GITHUB_PATH"
+          # What was downloaded stays between the tries.
+          for i in 1 2 3; do
+            "$RUNNER_TEMP/flutter-webos/bin/flutter-webos" precache -f && break
+            echo "precache failed, try $i"; sleep 30
+          done
+          "$RUNNER_TEMP/flutter-webos/bin/flutter-webos" --version
+      # fontconfig, which the engine links and the NDK lacks: Debian's armel
+      # packages, of the same calling convention.
+      - name: fontconfig for the engine
+        run: |
+          mkdir -p "$RUNNER_TEMP/overlay"
+          docker run --rm -v "$RUNNER_TEMP/overlay:/out" "$DEBIAN_IMAGE" bash -c '
+            dpkg --add-architecture armel && apt-get update -qq &&
+            mkdir /debs && cd /debs &&
+            apt-get download -qq libfontconfig1:armel libfreetype6:armel libexpat1:armel \
+              libpng16-16:armel zlib1g:armel libbrotli1:armel fontconfig-config fonts-dejavu-core &&
+            for d in *.deb; do dpkg-deb -x "$d" /out; done &&
+            chown -R '"$(id -u):$(id -g)"' /out'
+      # The Build's libsmb2, for the hook in the pubspec and for the CMake
+      # file in the environment. Without a Build both take the release.
+      - uses: ./.github/actions/libsmb2-from-run
+        with:
+          run-id: ${{ needs.changes.outputs.run }}
+          token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
+          pubspecs: pubspec.yaml
+      - name: Start Samba and seed the share
+        run: |
+          "$RUNNER_TEMP/flutter-webos/flutter/bin/dart" run test/integration/bootstrap.dart
+      - name: The app against Samba
+        run: |
+          libs="$RUNNER_TEMP/libsmb2"
+          if [ -d "$libs" ]; then export DART_SMB2_LIBSMB2="$libs"; fi
+          OVERLAY="$RUNNER_TEMP/overlay" .github/scripts/webos_headless.sh "$RUNNER_TEMP/webos-check" 127.0.0.1
