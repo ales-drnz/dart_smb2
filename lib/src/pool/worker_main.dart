@@ -348,8 +348,10 @@ final class _Server {
   /// The calls on a handle the worker keeps.
   Object? _handles(Request<Object?> r, int? buffer) {
     switch (r) {
-      case Open(:final path):
-        return _keep(client.openFile(path));
+      case Open(:final path, :final shareDelete):
+        return _keep(
+          shareDelete ? openShared(client, path) : client.openFile(path),
+        );
       case OpenRead(
         :final path,
         :final offset,

@@ -71,7 +71,7 @@ await pool.uploadFile(
 );
 ```
 
-The file has its date as soon as it is complete. If the connection is lost at the wrong moment, an upload with `overwrite: false` can fail although the file has arrived, because the library cannot tell whether it is yours. And if two devices finish a file of more than 1 MiB under the same name at the same moment, some servers, Samba among them, may keep the last one without an error.
+The file has its date as soon as it is complete. The date must be after 1 January 1970, or the upload fails with `invalidParam`: leave `modified` out for a file without a real one. If the connection is lost at the wrong moment, an upload with `overwrite: false` can fail although the file has arrived, because the library cannot tell whether it is yours. And if two devices finish a file of more than 1 MiB under the same name at the same moment, some servers, Samba among them, may keep the last one without an error.
 
 <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/upload.svg" width="100%" alt="A new file up to 1 MiB takes one round trip. If the path is taken it takes three: the refusal, a temporary file, a rename. A larger one takes CREATE, a WRITE for each chunk of 4 MiB, CLOSE and a rename, with two writes ahead and 8 MiB in memory at most."></picture>
 
@@ -87,6 +87,8 @@ final notes = utf8.decode(await pool.readFile('Notes/todo.txt'));
 ```
 
 `readFile` gives you the whole file in memory. That is fine for images and texts, but not for a film of several gigabytes.
+
+If you connect a pool inside `Isolate.run`, return a copy of what it reads, `Uint8List.fromList(bytes)`. The memory of the original goes away with that isolate.
 
 ### Streaming a large file
 
@@ -119,6 +121,15 @@ await pool.readChunks('Albums/Night Ferry/01.flac', (chunk) {
 ```
 
 The bytes are yours only until your function returns. If it returns a `Future`, until that completes. Copy what you want to keep.
+
+The `add` of a web request keeps the bytes and sends them later, so return the future of `flush`, which completes when they are gone:
+
+```dart
+await pool.readChunks('Albums/Night Ferry/01.flac', (chunk) {
+  request.add(chunk);
+  return request.flush();
+});
+```
 
 ### Reading a part of a file
 

@@ -253,6 +253,19 @@ void main() {
   });
 
   group('reads', () {
+    // The isolate that read them is gone by the time they are looked at.
+    test('the bytes of a read leave their isolate whole', () async {
+      final path = scratch.path('from_isolate');
+      final data = pattern(1000);
+      client.writeFile(path, data);
+      for (var i = 0; i < 20; i++) {
+        final (whole, range, part) = await _readElsewhere(path);
+        expect(whole, data);
+        expect(range, data.sublist(1));
+        expect(part, data);
+      }
+    });
+
     test('readFile returns the whole seed', () {
       final data = client.readFile(seedFile);
       expect(data.length, seedSize);
@@ -824,21 +837,24 @@ void main() {
       client.mkdir(dir);
       final w = client.watch(dir);
       try {
-        client.writeFile('$dir/x', pattern(1));
-        // The reply may arrive during these calls; it is kept.
-        client
-          ..stat('$dir/x')
-          ..listDirectory(dir);
         // Samba may report the write before the create, in a batch of its
         // own: the create is looked for in every batch, not in the first.
+        // It may also start to watch a moment after it was asked to, and
+        // miss a file made at once: another one follows.
         const added = Smb2ChangeAction.added;
         final got = <Smb2ChangeEvent>[];
-        final clock = Stopwatch()..start();
-        while (!got.any((e) => e.action == added) &&
-            clock.elapsed < const Duration(seconds: 10)) {
+        for (var i = 0; i < 10 && !got.any((e) => e.action == added); i++) {
+          client.writeFile('$dir/x$i', pattern(1));
+          // The reply may arrive during these calls; it is kept.
+          client
+            ..stat('$dir/x$i')
+            ..listDirectory(dir);
           got.addAll(w.next(timeout: const Duration(seconds: 1)));
         }
-        expect(got, contains(Smb2ChangeEvent(added, '$dir/x')));
+        expect(
+          got.where((e) => e.action == added).map((e) => e.path),
+          contains(startsWith('$dir/x')),
+        );
       } finally {
         w.close();
       }
@@ -947,3 +963,22 @@ Future<void> _watchAndStay((SendPort, String) init) async {
   await Future<void>.delayed(const Duration(minutes: 1));
   c.disconnect();
 }
+
+/// The 1000 bytes of [path], all but the first, and all again through a
+/// handle, read in an isolate that ends with them.
+Future<(Uint8List, Uint8List, Uint8List)> _readElsewhere(String path) =>
+    Isolate.run(() {
+      final c = connectClient();
+      try {
+        final handle = c.openFile(path);
+        final part = c.readFromHandle(handle, length: 1000);
+        c.closeHandle(handle);
+        return (
+          c.readFile(path),
+          c.readFileRange(path, offset: 1, length: 999),
+          part,
+        );
+      } finally {
+        c.disconnect();
+      }
+    });

@@ -7,6 +7,7 @@
 @Tags(['integration', 'any-mode'])
 library;
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -39,11 +40,13 @@ void main() {
         await pool.writeFile(path, counted(40000));
         final far = await connectPool(host: proxy.host, pipelined: pipelined);
         try {
-          final start = await far.withFile(path, (file) {
-            // Nothing gets through any more: the bytes are here already.
-            proxy.freeze();
-            return file.read(length: 16 * 1024);
-          });
+          final start = await far
+              .withFile(path, (file) {
+                // Nothing gets through any more: the bytes are here already.
+                proxy.freeze();
+                return file.read(length: 16 * 1024);
+              })
+              .timeout(const Duration(seconds: 3));
           expect(start, counted(16 * 1024));
         } finally {
           proxy.thaw();
@@ -82,6 +85,61 @@ void main() {
             );
           }
         });
+      });
+
+      test('still lets others delete the file after a reconnect', () async {
+        await pool.writeFile(path, counted(40000));
+        final far = await connectPool(host: proxy.host, pipelined: pipelined);
+        try {
+          await far.withFile(path, (file) async {
+            proxy.drop();
+            // Past the start: the file is opened again for it.
+            expect(await file.read(offset: 30000, length: 10), hasLength(10));
+            await pool.deleteFile(path);
+          });
+        } finally {
+          await far.disconnect();
+        }
+      });
+
+      test('a length past any file ends where the file does', () async {
+        await pool.writeFile(path, counted(100));
+        await pool.withFile(path, (file) async {
+          expect(
+            await file.read(offset: 1, length: 0x7fffffffffffffff),
+            counted(100).sublist(1),
+          );
+        });
+      });
+
+      test('a cancelled call reads nothing, in the start or past it', () async {
+        await pool.writeFile(path, counted(40000));
+        final far = await connectPool(host: proxy.host, pipelined: pipelined);
+        try {
+          final before = Smb2CancelToken();
+          await expectLater(
+            far.withFile(path, cancelToken: before, (file) {
+              before.cancel();
+              return file.read(length: 10);
+            }),
+            throwsType(Smb2ErrorType.cancelled),
+          );
+          final during = Smb2CancelToken();
+          await expectLater(
+            far
+                .withFile(path, cancelToken: during, (file) {
+                  proxy.freeze();
+                  final read = file.read(offset: 16000, length: 1000);
+                  Timer(const Duration(milliseconds: 100), during.cancel);
+                  return read;
+                })
+                .timeout(const Duration(seconds: 3)),
+            throwsType(Smb2ErrorType.cancelled),
+          );
+        } finally {
+          proxy.thaw();
+          await far.disconnect();
+        }
       });
 
       test('a file shorter than the start, and an empty one', () async {

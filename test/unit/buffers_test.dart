@@ -6,11 +6,30 @@
 /// while a worker may still write it.
 library;
 
+import 'dart:async';
+import 'dart:ffi';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 // ignore: implementation_imports, the buffers are package-internal
 import 'package:dart_smb2/src/pool/buffers.dart';
 import 'package:test/test.dart';
+
+/// Lends a buffer, as `readChunks` does, and takes it again for a worker's
+/// read, then sends its address and waits to be killed.
+Future<void> _killedWhileWritten(SendPort out) async {
+  final pool = ChunkPool();
+  final chunk = pool.acquire(_small);
+  chunk.view(_small).fillRange(0, _small, 0xAB);
+  chunk.lend(_small);
+  chunk.release();
+  out.send(pool.acquire(_small).address);
+  await Completer<void>().future;
+}
+
+/// Small enough for the allocator to write its own notes in the first bytes
+/// once the buffer is freed.
+const int _small = 1000;
 
 void main() {
   late ChunkPool pool;
@@ -34,6 +53,30 @@ void main() {
     expect(second.address, first.address);
     expect(ChunkPool.debugAllocated - allocated, 1);
     second.release();
+  });
+
+  test('a lent list outlives the release and the pool', () {
+    final chunk = pool.acquire(_small);
+    chunk.view(_small).fillRange(0, _small, 0xAB);
+    final kept = chunk.lend(_small);
+    chunk.release();
+    pool.close();
+    expect(kept, everyElement(0xAB));
+  });
+
+  // The worker is another isolate: it goes on writing there.
+  test('a lent buffer in use again outlives its isolate', () async {
+    final address = ReceivePort();
+    final gone = ReceivePort();
+    final isolate = await Isolate.spawn(
+      _killedWhileWritten,
+      address.sendPort,
+      onExit: gone.sendPort,
+    );
+    final buffer = Pointer<Uint8>.fromAddress(await address.first as int);
+    isolate.kill(priority: Isolate.immediate);
+    await gone.first;
+    expect(buffer.asTypedList(_small), everyElement(0xAB));
   });
 
   test('a buffer someone still holds is not lent', () {

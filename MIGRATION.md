@@ -11,8 +11,9 @@ The package is now a Flutter plugin on webOS, so `dart pub get` asks for the Flu
 
 ## What behaves differently
 
-- **The first chunks of `streamFile` are smaller.** The first has 128 KiB at most and the second ends at 960 KiB, whatever `chunkSize` is. Add up the lengths of the chunks to know where you are.
+- **The first chunks of `streamFile` are smaller.** The first has 128 KiB at most, whatever `chunkSize` is, and one more within the first 960 KiB can be shorter than the others. Add up the lengths of the chunks to know where you are.
 - **`withFile` reads the first 16 KiB as it opens the file.** For a file that another program is writing to, pass `head: 0` and each read asks the server. Your code also goes on before the server has closed the file, which matters if you rename or delete it right after. `head: 0` waits for that too, as before.
+- **`withFile` does not hold the file still.** While your code runs, another program can rename or delete the file, and your reads go on. With `head: 0`, or a handle from `openFile`, it cannot, as before.
 - **The dates of `Smb2Stat` are always in UTC.** They are for what the server sends. A date in local time that you give to its constructor now comes back in UTC, the same moment. The constructor is no longer `const`.
 
 # Migrating to 0.7.7

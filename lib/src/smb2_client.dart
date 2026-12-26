@@ -474,11 +474,15 @@ final class Smb2Client implements Finalizable {
 
   /// The [n] bytes at [address], a buffer of the native heap, as a list
   /// that frees it once unreachable.
-  static Uint8List _nativeList(int address, int n) => n == 0
-      ? Uint8List(0)
-      : Pointer<Uint8>.fromAddress(
-          address,
-        ).asTypedList(n, finalizer: malloc.nativeFree);
+  static Uint8List _nativeList(int address, int n) {
+    if (n == 0) return Uint8List(0);
+    final bytes = Pointer<Uint8>.fromAddress(address);
+    try {
+      return Uint8List.fromList(bytes.asTypedList(n));
+    } finally {
+      malloc.free(bytes);
+    }
+  }
 
   /// Writes [data] to [path] with one request (CREATE, WRITE, CLOSE) when
   /// one write carries it, and returns whether it did.
@@ -712,10 +716,7 @@ final class Smb2Client implements Finalizable {
     required int length,
   }) {
     final (address, n) = readNative(handle, offset: offset, length: length);
-    if (n == 0) return Uint8List(0);
-    return Pointer<Uint8>.fromAddress(
-      address,
-    ).asTypedList(n, finalizer: malloc.nativeFree);
+    return _nativeList(address, n);
   }
 
   /// Writes [data] to [handle] at [offset], split into requests the server
@@ -1082,6 +1083,12 @@ Smb2Handle openTemporaryWrite(
   _flags.wronly | _flags.creat | (truncate ? _flags.trunc : 0),
   shareDelete: true,
 );
+
+/// Opens [path] on [client] for reading, and lets others delete or rename
+/// the file while it is open.
+@internal
+Smb2Handle openShared(Smb2Client client, String path) =>
+    client._open(path, _flags.rdonly, shareDelete: true);
 
 /// Opens [path] on [client] for writing after the connection it was open on
 /// was lost: neither emptied nor made again. A file that is gone was removed

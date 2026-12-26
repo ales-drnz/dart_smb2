@@ -190,6 +190,20 @@ void _serverGroup({required bool pipelined}) {
       expect(await pool.exists('$dir/b.bin'), isFalse);
     });
 
+    testWidgets('a time after 19 January 2038 stays', (_) async {
+      final tmp = await getTemporaryDirectory();
+      await tmp.create(recursive: true);
+      final local = File('${tmp.path}/dart_smb2_late.bin')
+        ..writeAsBytesSync([1, 2, 3]);
+      final late = DateTime.utc(2040, 2, 3, 4, 5, 6);
+      await pool.uploadFile(local.path, '$dir/late.bin', modified: late);
+      expect((await pool.stat('$dir/late.bin')).modified, late);
+      final later = DateTime.utc(2050, 6, 7, 8, 9, 10);
+      await pool.setFileTimes('$dir/late.bin', modified: later);
+      expect((await pool.stat('$dir/late.bin')).modified, later);
+      local.deleteSync();
+    });
+
     testWidgets('a cancel token ends a read', (_) async {
       final token = Smb2CancelToken()..cancel();
       await expectLater(

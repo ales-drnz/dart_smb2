@@ -39,6 +39,8 @@ void main() {
       contains('set(DART_SMB2_RELEASE "libsmb2-$libsmb2Release")\n'),
     );
     expect(cmake, contains('set(DART_SMB2_SHA256 "$sha")\n'));
+    // And refuses a download that is another file.
+    expect(cmake, contains(r'EXPECTED_HASH SHA256=${DART_SMB2_SHA256}'));
   });
 
   test('webos ships with the package', () {

@@ -77,7 +77,7 @@ dependencies:
   dart_smb2: ^0.8.0
 ```
 
-Needs Flutter 3.47 or later, or Flutter-OH 3.41.9 or later for HarmonyOS. The first build downloads libsmb2 and checks its SHA-256.
+Needs Flutter 3.38.1 or later, or Flutter-OH 3.41.9 or later for HarmonyOS. The first build downloads libsmb2 and checks its SHA-256.
 
 | Platform&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Minimum | Architectures | Size |
 | :--- | :--- | :--- | :--- |

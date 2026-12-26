@@ -664,27 +664,30 @@ jobs:
         if: failure() && runner.os == 'macOS'
         run: sudo tail -n 200 "$SMB2_LOGS"/* || true
 
-  # A new Flutter app with the latest stable instead of FLUTTER_VERSION. For
-  # a commit it is a Linux app, which warns and never fails the run. The
-  # weekly run, or one started with new_apps, also builds it for Android,
-  # iOS and Windows, and fails when one does not build. No cache: each stable
+  # A new Flutter app with the oldest Flutter the package takes, and one with
+  # the latest stable instead of FLUTTER_VERSION. For a commit they are Linux
+  # apps, and the second warns and never fails the run. The weekly run, or
+  # one started with new_apps, also builds them for Android, iOS and Windows,
+  # and fails when one does not build. No cache: each stable
   # would take 1.6 GB of the 10 the repository has, once per branch.
   canary:
-    name: Flutter latest stable (${{ matrix.platform }})
+    name: Flutter ${{ matrix.flutter == 'any' && 'latest stable' || matrix.flutter }} (${{ matrix.platform }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.platform == 'ios' && 'macos-26' || matrix.platform == 'windows' && 'windows-2025' || 'ubuntu-24.04' }}
     timeout-minutes: 45
-    continue-on-error: ${{ github.event_name != 'schedule' && !inputs.new_apps }}
+    continue-on-error: ${{ matrix.flutter == 'any' && github.event_name != 'schedule' && !inputs.new_apps }}
     strategy:
       fail-fast: false
       matrix:
+        flutter: ['3.38.1', any]
         platform: ${{ fromJSON((github.event_name == 'schedule' || inputs.new_apps) && '["linux", "android", "ios", "windows"]' || '["linux"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
+          flutter-version: ${{ matrix.flutter }}
       - name: Install Linux build dependencies
         if: matrix.platform == 'linux'
         run: sudo apt-get update && sudo apt-get install -y ninja-build libgtk-3-dev

@@ -5,6 +5,7 @@ updates:
   - package-ecosystem: github-actions
     directories:
       - /
+      - /.github/actions/dart
       - /.github/actions/libsmb2-from-run
     schedule:
       interval: weekly

@@ -6,6 +6,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:meta/meta.dart';
@@ -121,6 +122,10 @@ final class Smb2PoolHandle {
   /// can be renamed or removed while a handle is open.
   final bool _temporary;
 
+  /// Whether others may delete or rename the file while a handle that
+  /// reads is open.
+  final bool _shareDelete;
+
   Slot _slot;
 
   /// The worker that has the file open, as [_id].
@@ -156,7 +161,9 @@ final class Smb2PoolHandle {
     this.path, {
     required this.writable,
     bool temporary = false,
+    bool shareDelete = false,
   }) : _temporary = temporary,
+       _shareDelete = shareDelete,
        size = writable ? null : file.size,
        _id = file.id,
        _identity = file.identity,
@@ -215,6 +222,7 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
     String path, {
     required bool writable,
     bool temporary = false,
+    bool shareDelete = false,
   }) => Smb2PoolHandle._(
     pool,
     slot,
@@ -222,10 +230,14 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
     path,
     writable: writable,
     temporary: temporary,
+    shareDelete: shareDelete,
   );
 
   /// Whether the file is a temporary one of the pool's.
   bool get temporary => _temporary;
+
+  /// Whether others may delete or rename the file meanwhile.
+  bool get shareDelete => _shareDelete;
 
   /// The slot whose worker holds the file, or will once it is opened again.
   Slot get slot => _slot;
@@ -410,7 +422,6 @@ final class Smb2File {
   /// the file had then.
   Future<Uint8List> read({int offset = 0, required int length}) async {
     final head = _head;
-    final end = offset + length;
     if (head == null ||
         _handle.isClosed ||
         offset < 0 ||
@@ -424,16 +435,17 @@ final class Smb2File {
       );
     }
     _cancelToken?.throwIfCancelled(path: path);
-    if (end <= head.length || head.length >= (_handle.size ?? size)) {
-      return head.sublist(offset, end < head.length ? end : head.length);
+    // Never offset + length, which may not fit an int.
+    final kept = head.length - offset;
+    if (length <= kept || head.length >= (_handle.size ?? size)) {
+      return head.sublist(offset, offset + min(length, kept));
     }
     final rest = await _pool.readFromHandle(
       _handle,
       offset: head.length,
-      length: end - head.length,
+      length: length - kept,
       cancelToken: _cancelToken,
     );
-    final kept = head.length - offset;
     return Uint8List(kept + rest.length)
       ..setRange(0, kept, head, offset)
       ..setAll(kept, rest);

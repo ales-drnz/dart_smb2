@@ -1036,7 +1036,7 @@ abstract class _PoolCore {
                   temporary: handle.temporary,
                   create: false,
                 )
-              : Open(handle.path),
+              : Open(handle.path, shareDelete: handle.shareDelete),
           path: handle.path,
         ),
       ),

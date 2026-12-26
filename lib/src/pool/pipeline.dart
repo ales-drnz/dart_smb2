@@ -169,8 +169,8 @@ final class _Async {
         );
       case ListDirectoryIds(:final path) when c.id != 0:
         return _admit(c, () => _send(c, (done) => pipeline.list(path, done)));
-      case Open(:final path) when c.id != 0:
-        return _admit(c, () => _open(c, path));
+      case Open(:final path, :final shareDelete) when c.id != 0:
+        return _admit(c, () => _open(c, path, shareDelete));
       case OpenRead(
             :final path,
             :final offset,
@@ -603,9 +603,10 @@ final class _Async {
 
   /// Queues the open [c] of [path], as [Smb2Pipeline.open], and answers
   /// the file it keeps.
-  bool _open(Call c, String path) => _inFlight(c, (ended) {
+  bool _open(Call c, String path, bool shareDelete) => _inFlight(c, (ended) {
     pipeline.open(
       path,
+      shareDelete: shareDelete,
       (h, e) => ended((mine) {
         if (h != null && (!mine || _broken != null)) {
           // Answered already: nobody else will close the file.

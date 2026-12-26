@@ -349,6 +349,7 @@ mixin _PoolCalls on _PoolCore {
           opened.$1,
           path,
           writable: false,
+          shareDelete: shareDelete,
         ),
         opened.$2,
         opened.$1.size,

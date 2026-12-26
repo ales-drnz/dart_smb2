@@ -2,7 +2,7 @@ The same Dart code runs on every platform, but each system wants its own setup. 
 
 ## Before the first build
 
-The package needs Flutter 3.47 or later, or Flutter-OH 3.41.9 or later for HarmonyOS.
+The package needs Flutter 3.38.1 or later, or Flutter-OH 3.41.9 or later for HarmonyOS.
 
 The connection comes from libsmb2, a native library. You do not install it: the first build for each platform downloads the right file and checks it, so that build needs a network connection. There is no version for 32-bit x86 Android emulators, and a build for one stops with an error.
 
@@ -121,7 +121,7 @@ Remove the line before you build the same app for a Linux desktop.
 
 ## What has been tested
 
-Each release is tested against a Samba server: an app lists folders, reads, writes and streams files, and cancels a read.
+Each release is tested against a Samba server: an app lists folders, reads, writes and streams files, and cancels a read. On HarmonyOS the library does it without an app.
 
 | Platform | Where it is tested |
 | :--- | :--- |
@@ -130,6 +130,6 @@ Each release is tested against a Samba server: an app lists folders, reads, writ
 | tvOS | The Apple TV simulator |
 | Tizen | A computer that imitates the TV's processor and uses the system library of Tizen 6.0 |
 | webOS | A computer that imitates the TV's processor and uses LG's system libraries, because LG has no emulator for native apps |
-| HarmonyOS | An emulator with OpenHarmony 7.0, with the library alone |
+| HarmonyOS | An emulator with OpenHarmony 7.0 |
 
 An app built with Flutter-OH has also read and written files on that emulator. None of this covers the permissions of a real TV, so try your app on one before you ship it. The package has not been tested yet on a real LG TV or on a real HarmonyOS device.

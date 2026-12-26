@@ -34,8 +34,9 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   /// The stream covers the bytes from [start] to [end] (exclusive), or to
   /// the end of the file without [end] or when the file ends first. The
   /// open brings the first chunk in the same request: 128 KiB at most, so
-  /// that the first bytes come soon whatever [chunkSize] is. The second
-  /// one ends at 960 KiB at most, and the others have [chunkSize] bytes.
+  /// that the first bytes come soon whatever [chunkSize] is. One more
+  /// within the first 960 KiB can be shorter than the others, which have
+  /// [chunkSize] bytes.
   /// A negative [start], or an [end] before it, throws
   /// [Smb2ErrorType.invalidParam].
   ///
@@ -62,6 +63,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     // and by the listener leaving.
     final reads = Smb2CancelToken();
     var unlink = _noop;
+    var unwatch = _noop;
     var stopped = false;
     Completer<void>? resumed;
     Future<void>? pumping;
@@ -114,10 +116,15 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           }
           // A chunk waits here while the listener holds the one before, and
           // no read is sent meanwhile: depth + 1 in memory at most.
-          while (controller.isPaused && !stopped && !reads.isCancelled) {
+          while (controller.isPaused &&
+              !stopped &&
+              !reads.isCancelled &&
+              !_closed) {
             await (resumed ??= Completer<void>()).future;
           }
           if (stopped) return;
+          // Nobody may ever resume it: a closed pool keeps no chunk for it.
+          if (controller.isPaused) _ensureStillOpen(path);
           reads.throwIfCancelled(path: path);
           received += size;
           // A short chunk means the file ended early: a read queued after
@@ -141,6 +148,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
         if (!stopped) controller.addError(e, st);
       } finally {
         unlink();
+        unwatch();
         // Reads still in flight when the listener left: drop their results.
         // [held] may still be the first of [ahead]: a set has it once.
         <Future<FilledChunk>>{?held, ...ahead}.forEach(_dropChunk);
@@ -158,7 +166,10 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     // A cancel wakes a paused stream too: one registration for the whole
     // stream, not a listener per pause.
     reads.register(wake);
-    controller.onListen = () => pumping = pump();
+    controller.onListen = () {
+      unwatch = _closing.register(wake);
+      pumping = pump();
+    };
     controller.onResume = wake;
     controller.onCancel = () {
       stopped = true;
@@ -414,6 +425,9 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   /// Reads [path] in chunks, as [streamFile], into buffers that are used
   /// again: [onChunk] may read its bytes until its future completes, and
   /// not after: the next chunks overwrite them. Returns the bytes read.
+  ///
+  /// The `add` of an [IOSink] or of an `HttpClientRequest` keeps the bytes
+  /// and sends them later: return the future of its `flush`.
   Future<int> readChunks(
     String path,
     FutureOr<void> Function(Uint8List bytes) onChunk, {
@@ -548,8 +562,9 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   /// throws, may the call fail and the whole file be there.
   ///
   /// Without [overwrite], a file or directory at [path] fails the call with
-  /// [Smb2ErrorType.alreadyExists] and is left as it was. A file of 1 MiB at
-  /// most is created only if nothing is there. For a larger one the path is
+  /// [Smb2ErrorType.alreadyExists] and is left as it was. A file of one
+  /// request, as above, is created only if nothing is there. For an empty
+  /// one, or a larger one, the path is
   /// looked at before any data is sent, and by the server at the final
   /// rename: Samba may let two that end at the same moment both take the
   /// path, and the last one stays.
@@ -755,10 +770,16 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     try {
       final result = await write(part);
       cancelToken?.throwIfCancelled(path: path);
-      await _rename(
-        Rename(part, path, overwrite: overwrite, endsTransfer: true),
-        null,
-      );
+      try {
+        await _rename(
+          Rename(part, path, overwrite: overwrite, endsTransfer: true),
+          null,
+        );
+      } on Smb2Exception catch (e) {
+        // Of the caller's path, not of the temporary one.
+        if (overwrite || e.type != Smb2ErrorType.alreadyExists) rethrow;
+        throw _taken(path);
+      }
       return result;
     } catch (e) {
       if (!_closed) await _cleanedUp(_removePart(part), e);

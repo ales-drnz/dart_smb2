@@ -403,8 +403,13 @@ final class Smb2Pipeline {
   /// Queues the open of [path] for reading. [done] gets the handle, a
   /// client's handle as one [Smb2Client.openFile] returns, or the failure.
   /// libsmb2 follows a link, as smb2_open() does. Throws when it cannot be
-  /// queued, and [done] is never called then.
-  void open(String path, void Function(Smb2Handle?, Smb2Exception?) done) {
+  /// queued, and [done] is never called then. With [shareDelete], other
+  /// clients may delete or rename the file while it is open.
+  void open(
+    String path,
+    void Function(Smb2Handle?, Smb2Exception?) done, {
+    bool shareDelete = false,
+  }) {
     _client._ensureConnected();
     _queue(
       path,
@@ -421,7 +426,7 @@ final class Smb2Pipeline {
         _client._ctx,
         name,
         _flags.rdonly,
-        0,
+        shareDelete ? SMB2_OPEN_SHARE_DELETE : 0,
         _callback.nativeFunction,
         Pointer<Void>.fromAddress(id),
       ),

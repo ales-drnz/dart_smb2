@@ -650,7 +650,64 @@ void main() {
       } finally {
         await pool.disconnect();
       }
+      // Nor one that is not a compound.
+      final proxy = await TcpProxy.start();
+      final far = await connectPool(workers: 1, host: proxy.host);
+      try {
+        final file = File('${local.path}/dated')
+          ..writeAsBytesSync(pattern(5000));
+        final frames = _Frames();
+        proxy.onRequest = frames.add;
+        // What a new connection still sends goes before the count.
+        await far.uploadFile(file.path, scratch.path('first'));
+        final first = frames.count;
+        await far.uploadFile(file.path, scratch.path('undated'));
+        final undated = frames.count - first;
+        await far.uploadFile(
+          file.path,
+          scratch.path('dated2'),
+          modified: DateTime.utc(2010, 1, 2),
+        );
+        expect(frames.count - first - undated, undated);
+      } finally {
+        await far.disconnect();
+        await proxy.close();
+      }
     });
+
+    test(
+      'without overwrite, a file made during a large upload stays',
+      () async {
+        final pool = await connectPool();
+        final other = await connectPool(workers: 1);
+        try {
+          final file = File('${local.path}/late')
+            ..writeAsBytesSync(pattern(5 * _mib));
+          final path = scratch.path('late');
+          Future<void>? made;
+          await expectLater(
+            pool.uploadFile(
+              file.path,
+              path,
+              overwrite: false,
+              chunkSize: _mib,
+              onProgress: (_, _) => made ??= other.writeFile(path, pattern(7)),
+            ),
+            throwsA(
+              isA<Smb2Exception>()
+                  .having((e) => e.type, 'type', Smb2ErrorType.alreadyExists)
+                  .having((e) => e.path, 'path', path),
+            ),
+          );
+          await made;
+          expect(await pool.readFile(path), pattern(7));
+          expect(await parts(pool, scratch.dir), isEmpty);
+        } finally {
+          await other.disconnect();
+          await pool.disconnect();
+        }
+      },
+    );
 
     test('a time before the epoch is refused before anything', () async {
       final pool = await connectPool(workers: 1);
@@ -1042,6 +1099,41 @@ void main() {
         await pool.disconnect();
       }
     });
+
+    test('a listener that pauses with a chunk waiting, then leaves', () async {
+      final pool = await connectPool();
+      final before = NativeChunk.debugSingles;
+      try {
+        late final StreamSubscription<Uint8List> sub;
+        sub = pool.streamFile(path).listen((_) => sub.pause());
+        await eventually(() => NativeChunk.debugSingles - before == 2);
+        // The first one is out of the queue, and waits for the listener.
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        await sub.cancel();
+        await eventually(() => NativeChunk.debugSingles == before);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('a paused stream keeps nothing once the pool is closed', () async {
+      final pool = await connectPool();
+      final before = NativeChunk.debugSingles;
+      final failed = Completer<Object>();
+      late final StreamSubscription<Uint8List> sub;
+      sub = pool
+          .streamFile(path)
+          .listen((_) => sub.pause(), onError: failed.complete);
+      await eventually(() => NativeChunk.debugSingles - before == 2);
+      await pool.disconnect();
+      await eventually(() => NativeChunk.debugSingles == before);
+      addTearDown(sub.cancel);
+      sub.resume();
+      expect(
+        await failed.future,
+        isA<Smb2Exception>().having((e) => e.type, 'type', Smb2ErrorType.state),
+      );
+    });
   });
 
   group('readChunks', () {
@@ -1098,6 +1190,52 @@ void main() {
         ChunkPool.debugFreed - freed,
         ChunkPool.debugAllocated - allocated,
       );
+    });
+
+    test('an error of the callback frees the reads that are done', () async {
+      final pool = await connectPool();
+      final allocated = ChunkPool.debugAllocated;
+      final freed = ChunkPool.debugFreed;
+      var calls = 0;
+      await expectLater(
+        pool.readChunks(path, chunkSize: _mib, (_) async {
+          // Long enough for the two reads ahead to be done.
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          if (++calls == 3) throw StateError('boom');
+        }),
+        throwsStateError,
+      );
+      await pool.disconnect();
+      await eventually(
+        () =>
+            ChunkPool.debugFreed - freed ==
+            ChunkPool.debugAllocated - allocated,
+      );
+    });
+
+    test('an empty file, a missing one and a cancel in the callback', () async {
+      final pool = await connectPool();
+      try {
+        final empty = scratch.path('no_chunks');
+        await pool.writeFile(empty, Uint8List(0));
+        expect(await pool.readChunks(empty, (_) => fail('called')), 0);
+        await expectLater(
+          pool.readChunks(scratch.path('missing'), (_) => fail('called')),
+          throwsType(Smb2ErrorType.notFound),
+        );
+        final token = Smb2CancelToken();
+        var calls = 0;
+        await expectLater(
+          pool.readChunks(path, cancelToken: token, (_) {
+            calls++;
+            token.cancel();
+          }),
+          throwsType(Smb2ErrorType.cancelled),
+        );
+        expect(calls, 1);
+      } finally {
+        await pool.disconnect();
+      }
     });
 
     // Freed memory there would end the whole app, not fail the test.
@@ -1242,3 +1380,23 @@ void main() {
 }
 
 bool _isCancelled(Object e) => e is Smb2Exception && e.isCancelled;
+
+/// Counts the requests a proxy passes on: each has its length in front, and
+/// may come in more than one piece.
+final class _Frames {
+  final BytesBuilder _pending = BytesBuilder();
+  int count = 0;
+
+  void add(List<int> data) {
+    _pending.add(data);
+    final all = _pending.takeBytes();
+    var at = 0;
+    while (all.length - at >= 4) {
+      final length = all[at + 1] << 16 | all[at + 2] << 8 | all[at + 3];
+      if (all.length - at < 4 + length) break;
+      at += 4 + length;
+      count++;
+    }
+    _pending.add(Uint8List.sublistView(all, at));
+  }
+}

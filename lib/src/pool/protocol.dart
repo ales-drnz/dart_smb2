@@ -470,8 +470,11 @@ final class Open extends Request<Opened> implements OpensHandle {
   /// The file.
   final String path;
 
+  /// Whether other clients may delete or rename the file while it is open.
+  final bool shareDelete;
+
   /// Opens [path].
-  const Open(this.path);
+  const Open(this.path, {this.shareDelete = false});
 }
 
 /// Opens a file for reading with a range of it, read in the same request

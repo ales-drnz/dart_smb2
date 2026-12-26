@@ -146,6 +146,19 @@ Future<void> _server({required bool pipelined}) async {
     await pool.deleteFile('$dir/c.bin');
   });
 
+  await _check('$kind a time after 19 January 2038 stays', () async {
+    final local = File('${Directory.systemTemp.path}/$dir.late')
+      ..writeAsBytesSync([1, 2, 3]);
+    final late = DateTime.utc(2040, 2, 3, 4, 5, 6);
+    await pool.uploadFile(local.path, '$dir/late.bin', modified: late);
+    _expect((await pool.stat('$dir/late.bin')).modified, late);
+    final later = DateTime.utc(2050, 6, 7, 8, 9, 10);
+    await pool.setFileTimes('$dir/late.bin', modified: later);
+    _expect((await pool.stat('$dir/late.bin')).modified, later);
+    local.deleteSync();
+    await pool.deleteFile('$dir/late.bin');
+  });
+
   await _check('$kind a cancel token ends a read', () async {
     final token = Smb2CancelToken()..cancel();
     await _failsWith(

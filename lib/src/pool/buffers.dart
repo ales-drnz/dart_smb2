@@ -37,9 +37,35 @@ final class NativeChunk {
   /// first time the bytes go to a caller of the package ([lend]).
   Uint8List? _lent;
 
-  /// The lent buffers somebody holds: a worker knows a buffer only by its
-  /// address, so the list must not be collected while it may write there.
-  static final Set<NativeChunk> _lentAndHeld = {};
+  /// Frees a lent buffer with the last list on it, or with this isolate:
+  /// attached only while no worker may touch the buffer, as a worker
+  /// outlives this isolate.
+  static final _finalizer = NativeFinalizer(malloc.nativeFree);
+
+  /// Lives as long as the list it belongs to: a list is not [Finalizable].
+  static final Expando<_Lent> _lents = Expando();
+  bool _guarded = false;
+
+  /// From here on the last list on the buffer frees it, unless a worker may
+  /// still use it.
+  void _guard() {
+    if (_guarded || _holds > 1) return;
+    _guarded = true;
+    _finalizer.attach(
+      _lents[_lent!] ??= _Lent(),
+      Pointer.fromAddress(address),
+      detach: this,
+      externalSize: capacity,
+    );
+  }
+
+  /// Nothing frees the buffer while a worker may use it: an isolate that
+  /// ends meanwhile leaves it allocated.
+  void _unguard() {
+    if (!_guarded) return;
+    _guarded = false;
+    _finalizer.detach(this);
+  }
 
   NativeChunk._(this.address, this.capacity, this._pool, this._free);
 
@@ -81,8 +107,8 @@ final class NativeChunk {
     assert(_holds > 0, 'only a held buffer');
     final all = _lent ??= Pointer<Uint8>.fromAddress(
       address,
-    ).asTypedList(capacity, finalizer: malloc.nativeFree);
-    _lentAndHeld.add(this);
+    ).asTypedList(capacity);
+    _guard();
     return Uint8List.sublistView(all, 0, length);
   }
 
@@ -93,13 +119,14 @@ final class NativeChunk {
   void hold() {
     assert(_holds > 0, 'a released buffer is not held again');
     _holds++;
+    _unguard();
   }
 
   /// Gives back one hold; the last frees the buffer or returns it.
   void release() {
     assert(_holds > 0, 'released more often than held');
     if (--_holds > 0) return;
-    _lentAndHeld.remove(this);
+    if (_lent != null) _guard();
     final pool = _pool;
     if (pool == null) {
       debugSingles--;
@@ -169,7 +196,7 @@ final class ChunkPool {
       if (c.capacity >= capacity && c.capacity <= capacity * 2) {
         _idle.removeAt(i);
         c._holds = 1;
-        if (c._lent != null) NativeChunk._lentAndHeld.add(c);
+        c._unguard();
         debugReused++;
         return c;
       }
@@ -209,3 +236,7 @@ final class ChunkPool {
     debugFreed++;
   }
 }
+
+/// Stands for a lent list, which cannot have a native finalizer that is
+/// detached again.
+final class _Lent implements Finalizable {}
