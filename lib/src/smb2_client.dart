@@ -21,6 +21,7 @@ import 'ffi/allocate.dart';
 import 'ffi/async_calls.dart';
 import 'ffi/libc_family.dart';
 import 'ffi/libsmb2.g.dart';
+import 'ffi/owned_list.dart';
 import 'ffi/poll.dart';
 import 'ffi/socket_fd.dart';
 import 'ffi/wake.dart';
@@ -64,7 +65,7 @@ final class Smb2Handle {
 /// SMB2/3 client on libsmb2's synchronous API.
 ///
 /// Every call blocks until the server answers, so run the client inside an
-/// isolate of your own — or use [Smb2Pool], which runs clients in worker
+/// isolate of your own, or use [Smb2Pool], which runs clients in worker
 /// isolates and is the recommended entry point.
 ///
 /// ```dart
@@ -474,15 +475,8 @@ final class Smb2Client implements Finalizable {
 
   /// The [n] bytes at [address], a buffer of the native heap, as a list
   /// that frees it once unreachable.
-  static Uint8List _nativeList(int address, int n) {
-    if (n == 0) return Uint8List(0);
-    final bytes = Pointer<Uint8>.fromAddress(address);
-    try {
-      return Uint8List.fromList(bytes.asTypedList(n));
-    } finally {
-      malloc.free(bytes);
-    }
-  }
+  static Uint8List _nativeList(int address, int n) =>
+      n == 0 ? Uint8List(0) : ownedList(Pointer.fromAddress(address), n);
 
   /// Writes [data] to [path] with one request (CREATE, WRITE, CLOSE) when
   /// one write carries it, and returns whether it did.

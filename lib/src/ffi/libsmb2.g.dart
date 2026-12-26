@@ -817,6 +817,17 @@ external int smb2_readlink(
   int bufsiz,
 );
 
+/// Frees the buffer of release, a struct smb2_release, and then release.
+/// unused is there for callbacks that pass their peer second, such as
+/// Dart_HandleFinalizer. Any thread may call it.
+@ffi.Native<ffi.Void Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Void>)>(
+  isLeaf: true,
+)
+external void smb2_release_buffer(
+  ffi.Pointer<ffi.Void> unused,
+  ffi.Pointer<ffi.Void> release,
+);
+
 /// Sync rename2()
 @ffi.Native<
   ffi.Int Function(
@@ -1554,6 +1565,27 @@ final class smb2_read_file_cb_data extends ffi.Struct {
 
   /// Which file it was (the same reply), as smb2_fh_identity().
   external smb2_file_identity identity;
+}
+
+/// A buffer and the function that frees it, and this struct after it.
+final class smb2_release extends ffi.Struct {
+  external ffi.Pointer<
+    ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>
+  >
+  free;
+
+  external ffi.Pointer<ffi.Void> buffer;
+
+  static ffi.Pointer<smb2_release> $allocate(
+    ffi.Allocator $allocator, {
+    required ffi.Pointer<
+      ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>
+    >
+    free,
+    required ffi.Pointer<ffi.Void> buffer,
+  }) => $allocator<smb2_release>()
+    ..ref.free = free
+    ..ref.buffer = buffer;
 }
 
 /// Result of a share enumeration. share_info holds entries_read entries of the

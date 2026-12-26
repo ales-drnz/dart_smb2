@@ -50,6 +50,7 @@ const _leaf = {
   'smb2_which_events',
   'free_smb2_file_notify_change_information',
   'smb2_scripts_release',
+  'smb2_release_buffer',
 };
 
 /// The builtin headers (stddef.h, ...) of the clang on PATH, for a
@@ -85,6 +86,7 @@ const _structs = {
   'smb2_read_file_cb_data',
   'smb2_open_read_cb_data',
   'smb2_batch_cb_data',
+  'smb2_release',
 };
 
 Future<void> main() async {

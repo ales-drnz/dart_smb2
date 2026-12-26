@@ -205,9 +205,12 @@ void _serverGroup({required bool pipelined}) {
     });
 
     testWidgets('a cancel token ends a read', (_) async {
-      final token = Smb2CancelToken()..cancel();
+      // With the first of 16 chunks, so while the next ones are on their way.
+      final token = Smb2CancelToken();
       await expectLater(
-        pool.readFile(_seed, cancelToken: token),
+        pool
+            .streamFile(_seed, chunkSize: 64 << 10, cancelToken: token)
+            .forEach((_) => token.cancel()),
         _failsWith((e) => e.isCancelled, 'isCancelled'),
       );
       expect((await pool.stat(_seed)).size, _seedSize);

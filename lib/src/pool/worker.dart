@@ -14,6 +14,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
 
+import '../ffi/owned_list.dart';
 import '../ffi/wake.dart';
 import '../smb2_cancel_token.dart';
 import '../smb2_error_type.dart';
@@ -769,9 +770,10 @@ const Object _timedOut = #timedOut;
 /// it is collected.
 Object? _unwrap(Object? value) => switch (value) {
   NativeBytes(:final length) when length == 0 => Uint8List(0),
-  NativeBytes(:final address, :final length) => Pointer<Uint8>.fromAddress(
-    address,
-  ).asTypedList(length, finalizer: malloc.nativeFree),
+  NativeBytes(:final address, :final length) => ownedList(
+    Pointer.fromAddress(address),
+    length,
+  ),
   // An [OpenRead]'s answer.
   (final Opened opened, final NativeBytes bytes) => (
     opened,

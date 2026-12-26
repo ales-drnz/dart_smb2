@@ -9,6 +9,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -626,6 +627,19 @@ void main() {
           );
         }
         expect(await parts(pool, scratch.dir), isEmpty);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('what a pool read outlives the isolate it was read in', () async {
+      final pool = await connectPool(workers: 1);
+      try {
+        final path = scratch.path('elsewhere');
+        await pool.writeFile(path, pattern(1000));
+        for (var i = 0; i < 10; i++) {
+          expect(await _readElsewhere(path), everyElement(pattern(1000)));
+        }
       } finally {
         await pool.disconnect();
       }
@@ -1380,6 +1394,23 @@ void main() {
 }
 
 bool _isCancelled(Object e) => e is Smb2Exception && e.isCancelled;
+
+/// The 1000 bytes of [path] as each read of a pool gives them, from an
+/// isolate that ends with them.
+Future<List<Uint8List>> _readElsewhere(String path) => Isolate.run(() async {
+  final pool = await connectPool(workers: 1);
+  try {
+    return [
+      await pool.readFile(path),
+      await pool.readFileRange(path, length: 1000),
+      await pool.streamFile(path).single,
+      await pool.withFile(path, head: 0, (file) => file.read(length: 1000)),
+      await pool.withFile(path, (file) => file.read(length: 1000)),
+    ];
+  } finally {
+    await pool.disconnect();
+  }
+});
 
 /// Counts the requests a proxy passes on: each has its length in front, and
 /// may come in more than one piece.

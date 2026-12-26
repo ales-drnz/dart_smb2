@@ -160,9 +160,12 @@ Future<void> _server({required bool pipelined}) async {
   });
 
   await _check('$kind a cancel token ends a read', () async {
-    final token = Smb2CancelToken()..cancel();
+    // With the first of 16 chunks, so while the next ones are on their way.
+    final token = Smb2CancelToken();
     await _failsWith(
-      () => pool.readFile(_seed, cancelToken: token),
+      () => pool
+          .streamFile(_seed, chunkSize: 64 << 10, cancelToken: token)
+          .forEach((_) => token.cancel()),
       (e) => e.isCancelled,
     );
     _expect((await pool.stat(_seed)).size, _seedSize);

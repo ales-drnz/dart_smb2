@@ -88,8 +88,6 @@ final notes = utf8.decode(await pool.readFile('Notes/todo.txt'));
 
 `readFile` gives you the whole file in memory. That is fine for images and texts, but not for a film of several gigabytes.
 
-If you connect a pool inside `Isolate.run`, return a copy of what it reads, `Uint8List.fromList(bytes)`. The memory of the original goes away with that isolate.
-
 ### Streaming a large file
 
 ```dart
@@ -112,7 +110,7 @@ final part = pool.streamFile(path, start: 8000000, end: 9000000);
 
 ### Reading a file without keeping it
 
-`readChunks` reads a whole file and shows you each part once. It is the lightest way to compute a hash or to send a file somewhere else, because no copy of the bytes is made for you:
+`readChunks` reads a whole file and shows you each part once. It is the lightest way to compute a hash or to send a file somewhere else, because it reads into the same few buffers again and again:
 
 ```dart
 await pool.readChunks('Albums/Night Ferry/01.flac', (chunk) {

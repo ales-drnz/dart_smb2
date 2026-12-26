@@ -20,6 +20,5 @@ String? libsmb2Mismatch(String? release) {
   if (release == libsmb2Release) return null;
   return 'libsmb2 reports "${release ?? 'no release'}", and this '
       'dart_smb2 runs on libsmb2-$libsmb2Release only: bundle the '
-      'libsmb2 of the libsmb2-$libsmb2Release release, or a build of '
-      'libsmb2-scripts at libsmb2-$libsmb2Release';
+      'libsmb2 of the libsmb2-$libsmb2Release release';
 }

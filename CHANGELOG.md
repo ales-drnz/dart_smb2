@@ -9,7 +9,7 @@
 - Android TV, Google TV, Fire TV and Wear OS are supported.
 - `uploadFile` takes `overwrite`: with `false` it fails with `alreadyExists` when something is at the path, and leaves it as it was.
 - `uploadFile` takes `modified`, the last-modified time the file gets, in the same request for a file of up to 1 MiB.
-- `readChunks` goes through a whole file without copying it, to compute a hash or to send it elsewhere.
+- `readChunks` goes through a whole file in buffers that it uses again, to compute a hash or to send it elsewhere.
 
 **Changed**
 - The first chunk of `streamFile` is 128 KiB at most and the second ends by 960 KiB, so playback starts sooner on a slow connection.
@@ -17,11 +17,11 @@
 - `streamFile` and downloads use less CPU, and a read encrypted with AES-GCM makes one copy less.
 - A large directory listing takes much less time on the isolate that asks for it.
 - `listSharesOn` returns as soon as it has the list, without waiting for the logoff.
-- The library is about a third smaller on Android, and a quarter on Linux, Windows, HarmonyOS and Tizen.
+- The library is a quarter to a third smaller on Android, and a fifth to a quarter on Linux, Windows, HarmonyOS and Tizen.
 - libsmb2 is now [libsmb2-r27](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r27).
 
 **Fixed**
-- The bytes that `Smb2Client` reads are no longer freed when `Isolate.run` returns them.
+- The bytes of a read can leave their isolate, as `Isolate.run` does, and are no longer freed with it.
 - The last-modified time of a file can be after 19 January 2038 on 32-bit ARM too.
 - A call times out even when the server keeps saying that it is still working, or sends replies to nothing it was asked.
 - Listing the shares and copying on the server no longer leak memory when the server answers with an unexpected status.

@@ -304,7 +304,7 @@ mixin _PoolCalls on _PoolCore {
   );
 
   /// Opens [path] for reading on one worker. Read it with
-  /// [Smb2PoolHandle.read], then [Smb2PoolHandle.close] — or use
+  /// [Smb2PoolHandle.read], then [Smb2PoolHandle.close], or use
   /// [Smb2Pool.withFile]. The handle knows the size of the file
   /// ([Smb2PoolHandle.size]) from the reply to the open.
   Future<Smb2PoolHandle> openFile(

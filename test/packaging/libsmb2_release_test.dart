@@ -54,8 +54,7 @@ void main() {
     expect(
       libsmb2Mismatch(other),
       'libsmb2 reports "$other", and this dart_smb2 runs on libsmb2-$pin '
-      'only: bundle the libsmb2 of the libsmb2-$pin release, or a build of '
-      'libsmb2-scripts at libsmb2-$pin',
+      'only: bundle the libsmb2 of the libsmb2-$pin release',
     );
     expect(libsmb2Mismatch(older), startsWith('libsmb2 reports "$older"'));
     expect(libsmb2Mismatch(''), startsWith('libsmb2 reports ""'));
@@ -67,8 +66,7 @@ void main() {
     expect(
       libsmb2Mismatch(null),
       'libsmb2 reports "no release", and this dart_smb2 runs on '
-      'libsmb2-$pin only: bundle the libsmb2 of the libsmb2-$pin release, '
-      'or a build of libsmb2-scripts at libsmb2-$pin',
+      'libsmb2-$pin only: bundle the libsmb2 of the libsmb2-$pin release',
     );
   });
 }

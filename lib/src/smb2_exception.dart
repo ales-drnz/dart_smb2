@@ -70,7 +70,7 @@ final class Smb2Exception implements Exception {
 
   /// The connection, the session or a handle was lost, or the server did
   /// not answer in time. The server may be down or unreachable, and a
-  /// reconnect may recover — not the same as an answer that says no.
+  /// reconnect may recover, not the same as an answer that says no.
   bool get isNetworkFailure => type.isNetworkFailure;
 
   /// A failure that may pass if the same call is made again later: a

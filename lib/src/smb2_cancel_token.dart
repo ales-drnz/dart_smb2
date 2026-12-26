@@ -15,7 +15,7 @@ import 'smb2_exception.dart';
 /// Cancels pool operations that are still running.
 ///
 /// Pass one to any [Smb2Pool] call that takes a `cancelToken`. A cancelled
-/// call throws a [Smb2Exception] of type [Smb2ErrorType.cancelled] — not a
+/// call throws a [Smb2Exception] of type [Smb2ErrorType.cancelled], not a
 /// failure, so it is safe to ignore. The call returns at once. A sync
 /// worker stops the read, write, listing, stat or open for reading in
 /// progress, so a cancelled write may leave part of its data written; a
@@ -95,7 +95,7 @@ final class Smb2CancelToken {
   ///
   /// A call registers here while it runs and unregisters when it ends, so a
   /// long-lived token does not keep a closure per finished call. Does
-  /// nothing — and returns a no-op — when the token is already cancelled;
+  /// nothing, and returns a no-op, when the token is already cancelled;
   /// check [isCancelled] first.
   @internal
   void Function() register(void Function() callback) {

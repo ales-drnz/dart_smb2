@@ -102,7 +102,7 @@ void main() {
         }
       });
 
-      test('a length past any file ends where the file does', () async {
+      test('a length past any file does not overflow in the start', () async {
         await pool.writeFile(path, counted(100));
         await pool.withFile(path, (file) async {
           expect(

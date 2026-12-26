@@ -12,7 +12,7 @@ import 'package:meta/meta.dart';
 ///
 /// {@category Connection}
 abstract final class Smb2ShareType {
-  /// Disk / folder share — the usual file-serving case.
+  /// Disk / folder share, the usual file-serving case.
   static const int diskTree = 0;
 
   /// Print-queue share.

@@ -14,6 +14,7 @@ import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
 
 import '../ffi/allocate.dart';
+import '../ffi/owned_list.dart';
 
 /// A `malloc` buffer shared by whoever may still touch it: the caller, and
 /// each request sent with it until the worker can no longer use it.
@@ -37,34 +38,22 @@ final class NativeChunk {
   /// first time the bytes go to a caller of the package ([lend]).
   Uint8List? _lent;
 
-  /// Frees a lent buffer with the last list on it, or with this isolate:
-  /// attached only while no worker may touch the buffer, as a worker
-  /// outlives this isolate.
-  static final _finalizer = NativeFinalizer(malloc.nativeFree);
-
-  /// Lives as long as the list it belongs to: a list is not [Finalizable].
-  static final Expando<_Lent> _lents = Expando();
-  bool _guarded = false;
+  /// Frees a lent buffer with the last list on it: there only while no
+  /// worker may touch the buffer, as a worker outlives this isolate.
+  ListOwner? _owner;
 
   /// From here on the last list on the buffer frees it, unless a worker may
   /// still use it.
   void _guard() {
-    if (_guarded || _holds > 1) return;
-    _guarded = true;
-    _finalizer.attach(
-      _lents[_lent!] ??= _Lent(),
-      Pointer.fromAddress(address),
-      detach: this,
-      externalSize: capacity,
-    );
+    if (_owner != null || _holds > 1) return;
+    _owner = ListOwner(_lent!, Pointer.fromAddress(address), capacity);
   }
 
   /// Nothing frees the buffer while a worker may use it: an isolate that
   /// ends meanwhile leaves it allocated.
   void _unguard() {
-    if (!_guarded) return;
-    _guarded = false;
-    _finalizer.detach(this);
+    _owner?.detach();
+    _owner = null;
   }
 
   NativeChunk._(this.address, this.capacity, this._pool, this._free);
@@ -94,9 +83,7 @@ final class NativeChunk {
     assert(_holds == 1 && _pool == null, 'only a buffer of one holder');
     _holds = 0;
     debugSingles--;
-    return Pointer<Uint8>.fromAddress(
-      address,
-    ).asTypedList(length, finalizer: malloc.nativeFree);
+    return ownedList(Pointer.fromAddress(address), length);
   }
 
   /// The first [length] bytes for a caller of the package, who may keep the
@@ -226,7 +213,9 @@ final class ChunkPool {
     if (chunk._lent == null) {
       _freeAddress(chunk.address);
     } else {
-      chunk._lent = null;
+      chunk
+        .._lent = null
+        .._owner = null;
       debugFreed++;
     }
   }
@@ -236,7 +225,3 @@ final class ChunkPool {
     debugFreed++;
   }
 }
-
-/// Stands for a lent list, which cannot have a native finalizer that is
-/// detached again.
-final class _Lent implements Finalizable {}
