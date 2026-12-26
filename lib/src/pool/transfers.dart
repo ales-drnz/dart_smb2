@@ -85,30 +85,15 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
         handle = opened;
         int sizeAt(int offset) =>
             min(_streamChunk(offset - start, chunkSize), stop - offset);
-        // The read ahead may fail while the chunk before it waits for the
-        // listener; mark it observed so the failure is not reported as
-        // unhandled. The `await` below still receives it.
-        // Native buffers while they wait: a chunk becomes a list the GC knows
-        // only as the listener gets it (see [NativeChunk.handOver]).
-        Future<FilledChunk> fetch(int offset) {
-          final n = sizeAt(offset);
-          return _onHandle(
-            opened,
-            (id) => ReadHandleInto(id, offset, n),
-            buffer: () =>
-                singleChunk(allocateBytes(n, 'the read', path).address, n),
-            cancelToken: reads,
-          )..ignore();
-        }
-
         var received = 0;
         var head = first.isEmpty ? null : first;
         var sent = start + first.length;
         final depth = _streamDepth;
         void refill() {
           while (ahead.length < depth && sent < stop && !stopped) {
-            ahead.add(fetch(sent));
-            sent += sizeAt(sent);
+            final n = sizeAt(sent);
+            ahead.add(_fetchChunk(opened, path, sent, n, reads));
+            sent += n;
           }
         }
 
@@ -157,15 +142,8 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
       } finally {
         unlink();
         // Reads still in flight when the listener left: drop their results.
-        if (held != null &&
-            !(ahead.isNotEmpty && identical(ahead.first, held))) {
-          ahead.addFirst(held);
-        }
-        for (final read in ahead) {
-          unawaited(
-            read.then<void>((f) => f.chunk.release(), onError: (Object _) {}),
-          );
-        }
+        // [held] may still be the first of [ahead]: a set has it once.
+        <Future<FilledChunk>>{?held, ...ahead}.forEach(_dropChunk);
         // Left early: the close may queue behind a read stuck on the network.
         if (handle != null) _closeLater(handle);
         if (!stopped) unawaited(controller.close());
@@ -191,6 +169,32 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     };
     return controller.stream;
   }
+
+  /// Reads the [length] bytes at [offset] of [handle] for a stream, in a
+  /// native buffer: the chunk becomes a list the GC knows only as the
+  /// listener gets it (see [NativeChunk.handOver]).
+  ///
+  /// The read may fail while the chunk before it waits for the listener;
+  /// the future is marked observed so the failure is not reported as
+  /// unhandled. An `await` on it still receives it.
+  Future<FilledChunk> _fetchChunk(
+    Smb2PoolHandle handle,
+    String path,
+    int offset,
+    int length,
+    Smb2CancelToken reads,
+  ) => _onHandle(
+    handle,
+    (id) => ReadHandleInto(id, offset, length),
+    buffer: () =>
+        singleChunk(allocateBytes(length, 'the read', path).address, length),
+    cancelToken: reads,
+  )..ignore();
+
+  /// Frees the chunk of a [read] nobody will take, once it is there.
+  void _dropChunk(Future<FilledChunk> read) => unawaited(
+    read.then<void>((f) => f.chunk.release(), onError: (Object _) {}),
+  );
 
   /// How many reads a stream keeps queued on its worker: [_readAhead], so
   /// the worker starts the next one as soon as it hands one back instead
@@ -513,11 +517,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
         reads.cancel();
         // A read that still completes hands its buffer back here; one cut
         // short gives it back when the worker answers.
-        for (final read in ahead) {
-          unawaited(
-            read.then<void>((f) => f.chunk.release(), onError: (Object _) {}),
-          );
-        }
+        ahead.forEach(_dropChunk);
       }
       if (handle != null) _closeLater(handle);
     }

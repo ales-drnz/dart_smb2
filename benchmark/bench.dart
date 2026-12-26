@@ -79,16 +79,6 @@ String _small(int i) => 'bench/small/s_${i.toString().padLeft(4, '0')}.bin';
 const _big = 'bench/big.bin';
 const _probeDir = 'bench/tree/dir_000';
 
-/// The CPU time this process has used, every thread of it, or null where
-/// /proc does not tell. Its ticks are of 10 ms.
-double? _cpuMs() {
-  final stat = File('/proc/self/stat');
-  if (!stat.existsSync()) return null;
-  // The name of the program, in brackets, may have spaces.
-  final fields = stat.readAsStringSync().split(') ').last.split(' ');
-  return (int.parse(fields[11]) + int.parse(fields[12])) * 10;
-}
-
 final _usage =
     '''
 dart run benchmark/bench.dart [options]
@@ -668,23 +658,13 @@ Future<void> _run(
       }
     case 'seq_read':
       await _stream(pool, min(bigMib, 8));
-      final speeds = <double>[];
-      final cpu = <double>[];
-      for (var r = 0; r < reps; r++) {
-        final before = _cpuMs();
-        speeds.add(await _stream(pool, bigMib));
-        if (before != null) cpu.add((_cpuMs()! - before) / bigMib);
-      }
       _emit(
         test,
-        speeds,
+        [for (var r = 0; r < reps; r++) await _stream(pool, bigMib)],
         'MiB/s',
         higherIsBetter: true,
         extra: {'mib': bigMib},
       );
-      if (cpu.isNotEmpty) {
-        _emit('$test:cpu', cpu, 'ms/MiB', extra: {'mib': bigMib});
-      }
     case 'stream_vs_stat':
       // A stream at full speed while the app stats and lists every 20 ms.
       final rates = <double>[];
