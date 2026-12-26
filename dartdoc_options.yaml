@@ -10,9 +10,12 @@ dartdoc:
       markdown: doc/errors.md
     "Synchronous client":
       markdown: doc/sync_client.md
+    "Platforms":
+      markdown: doc/platforms.md
   categoryOrder:
     - "Connection"
     - "Files and directories"
     - "Reading and writing"
     - "Errors and cancellation"
     - "Synchronous client"
+    - "Platforms"
