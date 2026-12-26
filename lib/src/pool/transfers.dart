@@ -15,6 +15,11 @@ const int _readAhead = 2;
 /// then whole chunks.
 const int _firstChunk = 128 * 1024;
 
+/// How long the chunk [at] bytes after the start of a [Smb2Pool.streamFile]
+/// is, unless the stream ends before.
+int _streamChunk(int at, int chunkSize) =>
+    at < firstRead ? min(chunkSize, firstRead - at) : chunkSize;
+
 /// The writes [_Sequential] keeps sent on a handle when the pool has other
 /// workers, or is pipelined: the next one waits on the worker while the server takes the
 /// one before, so the worker does not wait for this isolate between two.
@@ -76,12 +81,8 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           reads,
         );
         handle = opened;
-        int sizeAt(int offset) {
-          final early = start + firstRead - offset;
-          final size = early > 0 ? min(chunkSize, early) : chunkSize;
-          return min(size, stop - offset);
-        }
-
+        int sizeAt(int offset) =>
+            min(_streamChunk(offset - start, chunkSize), stop - offset);
         // The read ahead may fail while the chunk before it waits for the
         // listener; mark it observed so the failure is not reported as
         // unhandled. The `await` below still receives it.
