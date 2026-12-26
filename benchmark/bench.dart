@@ -39,6 +39,7 @@ const _defaultTests = [
   'tree',
   'small_read',
   'open_read',
+  'with_file',
   'range_read',
   'seq_read',
   'stream_vs_stat',
@@ -77,6 +78,16 @@ String _track(int i) => 'track_${i.toString().padLeft(3, '0')}.flac';
 String _small(int i) => 'bench/small/s_${i.toString().padLeft(4, '0')}.bin';
 const _big = 'bench/big.bin';
 const _probeDir = 'bench/tree/dir_000';
+
+/// The CPU time this process has used, every thread of it, or null where
+/// /proc does not tell. Its ticks are of 10 ms.
+double? _cpuMs() {
+  final stat = File('/proc/self/stat');
+  if (!stat.existsSync()) return null;
+  // The name of the program, in brackets, may have spaces.
+  final fields = stat.readAsStringSync().split(') ').last.split(' ');
+  return (int.parse(fields[11]) + int.parse(fields[12])) * 10;
+}
 
 final _usage =
     '''
@@ -610,6 +621,20 @@ Future<void> _run(
         'ms',
         extra: {'bytes': _smallSize},
       );
+    case 'with_file':
+      // A header and the last 128 bytes, as a reader of tags does.
+      _emit(
+        test,
+        await _timeCalls(
+          perCall,
+          (i) => pool.withFile(_small(i % _smallCount), (file) async {
+            await file.read(length: 1024);
+            await file.read(offset: file.size - 128, length: 128);
+          }),
+        ),
+        'ms',
+        extra: {'bytes': _smallSize},
+      );
     case 'stream_start':
       // The first chunk alone: leaving the stream is not in the time.
       final times = <double>[];
@@ -643,13 +668,23 @@ Future<void> _run(
       }
     case 'seq_read':
       await _stream(pool, min(bigMib, 8));
+      final speeds = <double>[];
+      final cpu = <double>[];
+      for (var r = 0; r < reps; r++) {
+        final before = _cpuMs();
+        speeds.add(await _stream(pool, bigMib));
+        if (before != null) cpu.add((_cpuMs()! - before) / bigMib);
+      }
       _emit(
         test,
-        [for (var r = 0; r < reps; r++) await _stream(pool, bigMib)],
+        speeds,
         'MiB/s',
         higherIsBetter: true,
         extra: {'mib': bigMib},
       );
+      if (cpu.isNotEmpty) {
+        _emit('$test:cpu', cpu, 'ms/MiB', extra: {'mib': bigMib});
+      }
     case 'stream_vs_stat':
       // A stream at full speed while the app stats and lists every 20 ms.
       final rates = <double>[];

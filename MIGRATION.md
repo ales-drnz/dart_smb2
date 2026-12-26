@@ -1,6 +1,6 @@
 # Migrating to 0.8.0
 
-Your Flutter app keeps building. Read on if you use the package without Flutter, or if your code works out positions from `chunkSize`.
+Your Flutter app keeps building, unless it makes an `Smb2Stat` with `const`. Read on if you use the package without Flutter, if your code works out positions from `chunkSize`, or if it calls `withFile` on files that are being written.
 
 ## If you use Dart without Flutter
 
@@ -12,6 +12,8 @@ The package is now a Flutter plugin on webOS, so `dart pub get` asks for the Flu
 ## What behaves differently
 
 - **The first chunks of `streamFile` are smaller.** The first has 128 KiB at most and the second ends at 960 KiB, whatever `chunkSize` is. Add up the lengths of the chunks to know where you are.
+- **`withFile` reads the first 16 KiB as it opens the file.** For a file that another program is writing to, pass `head: 0` and each read asks the server. Your code also goes on before the server has closed the file, which matters if you rename or delete it right after. `head: 0` waits for that too, as before.
+- **The dates of `Smb2Stat` are always in UTC.** They are for what the server sends. A date in local time that you give to its constructor now comes back in UTC, the same moment. The constructor is no longer `const`.
 
 # Migrating to 0.7.7
 

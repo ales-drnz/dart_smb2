@@ -2,15 +2,22 @@
 
 **Breaking**
 - The package needs the Flutter SDK, so a program that uses Dart alone stays on 0.7.7. See [MIGRATION.md](MIGRATION.md).
+- The constructor of `Smb2Stat` is no longer `const`, and the dates it gets come back in UTC.
 
 **Added**
 - LG TVs with webOS 26 or later, through [flutter-webos](https://github.com/lg-flutter-webos/flutter-webos).
 - Android TV, Google TV, Fire TV and Wear OS are supported.
 - `uploadFile` takes `overwrite`: with `false` it fails with `alreadyExists` when something is at the path, and leaves it as it was.
 - `uploadFile` takes `modified`, the last-modified time the file gets, in the same request for a file of up to 1 MiB.
+- `readChunks` goes through a whole file without copying it, to compute a hash or to send it elsewhere.
 
 **Changed**
 - The first chunk of `streamFile` is 128 KiB at most and the second ends at 960 KiB, so playback starts sooner on a slow connection.
+- `withFile` opens a file and reads its first 16 KiB in one round trip, and returns without waiting for the close. `head` changes how much it reads.
+- `streamFile` and downloads use less CPU, and an encrypted read makes one copy less.
+- A large directory listing takes much less time on the isolate that asks for it.
+- `listSharesOn` returns as soon as it has the list, without waiting for the logoff.
+- The library is about a third smaller on Android, and a quarter on Linux, Windows, HarmonyOS, Tizen and webOS.
 - libsmb2 is now [libsmb2-r27](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r27).
 
 **Fixed**

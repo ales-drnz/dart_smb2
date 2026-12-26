@@ -111,6 +111,7 @@ it.
 | `tree` | `streamDirectory`, recursive, 10 100 entries | ms |
 | `small_read` | `readFile` of 4 KiB | ms per call |
 | `open_read` | `openFileWithSize`, one read, `closeHandle` | ms per call |
+| `with_file` | `withFile` with two reads, the first 1024 bytes and the last 128 | ms per call |
 | `range_read` | `readFileRange` past the end of 4 KiB | ms per call |
 | `seq_read` | `streamFile` of `--big-mib` | MiB/s |
 | `stream_vs_stat` | a stat and a listing every 20 ms during a stream | ms, MiB/s |

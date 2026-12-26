@@ -9,6 +9,7 @@ To read:
 | Save a file on the device | `downloadToFile` |
 | Load a small file, such as a cover or a text | `readFile` |
 | Use a large file while it arrives, as a player does | `streamFile` |
+| Go through a whole file once, to compute its hash | `readChunks` |
 | Read one part of a file, such as its header | `readFileRange` |
 | Read several parts of the same file | `withFile` |
 
@@ -107,6 +108,18 @@ final part = pool.streamFile(path, start: 8000000, end: 9000000);
 
 `end` is not included, so this example gives one million bytes. An HTTP `Range` header includes its last byte, so pass that number plus one. Leaving the loop or cancelling the subscription closes the file.
 
+### Reading a file without keeping it
+
+`readChunks` reads a whole file and shows you each part once. It is the lightest way to compute a hash or to send a file somewhere else, because no copy of the bytes is made for you:
+
+```dart
+await pool.readChunks('Albums/Night Ferry/01.flac', (chunk) {
+  hash.add(chunk);
+});
+```
+
+The bytes are yours only until your function returns. If it returns a `Future`, until that completes. Copy what you want to keep.
+
 ### Reading a part of a file
 
 ```dart
@@ -130,7 +143,9 @@ final (header, tag) = await pool.withFile('Albums/Night Ferry/01.mp3', (
 });
 ```
 
-Opening the file also gives its size, so `file.size` costs nothing.
+Opening the file also gives its size, so `file.size` costs nothing. The first 16 KiB come with it, so reading them costs nothing either: the header of a file takes one round trip. Pass `head` to get more or less of the beginning, or `head: 0` for a file that another program is still writing.
+
+`withFile` returns as soon as your code is done, and the server closes the file a moment later.
 
 <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/trip.svg" width="100%" alt="Messages between your app and the share. readFileRange, and readFile up to 960 KiB, open, read and close in one round trip. readFile takes two up to 1920 KiB and four or more for a larger file. A handle takes one each for CREATE, READ and CLOSE."></picture>
 

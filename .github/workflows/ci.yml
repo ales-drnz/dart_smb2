@@ -479,6 +479,15 @@ jobs:
             api: 34
             target: google_apis
             profile: pixel_6
+          # The oldest Android the package supports: its loader is the one
+          # that must read the packed relocations of the library.
+          - name: Android 7
+            os: ubuntu-24.04
+            server: '10.0.2.2'
+            android: true
+            api: 24
+            target: google_apis
+            profile: pixel_6
           # Both run the Android build, on their own system and screen.
           - name: Android TV
             os: ubuntu-24.04
