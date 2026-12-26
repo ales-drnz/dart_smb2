@@ -15,11 +15,15 @@ import 'package:dart_smb2/src/libsmb2_release.dart';
 import 'package:test/test.dart';
 
 void main() {
-  final cmake = File('webos/CMakeLists.txt').readAsStringSync();
+  // A checkout on Windows can have CRLF.
+  String read(String path) =>
+      File(path).readAsStringSync().replaceAll('\r\n', '\n');
+
+  final cmake = read('webos/CMakeLists.txt');
 
   test('webOS is an FFI plugin of the package', () {
     expect(
-      File('pubspec.yaml').readAsStringSync(),
+      read('pubspec.yaml'),
       contains('      webos:\n        ffiPlugin: true\n'),
     );
   });

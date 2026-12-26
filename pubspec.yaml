@@ -26,8 +26,8 @@ screenshots:
 environment:
   sdk: ^3.10.0
   # The webos section below asks for a Flutter constraint. This is the
-  # Flutter of Dart 3.10: Flutter-OH, for HarmonyOS, is at 3.41.
-  flutter: '>=3.38.0'
+  # first Flutter with Dart 3.10.0: Flutter-OH, for HarmonyOS, is at 3.41.
+  flutter: '>=3.38.1'
 
 dependencies:
   code_assets: '>=1.2.1 <3.0.0'
