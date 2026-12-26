@@ -1,4 +1,4 @@
-`Smb2Client` does the same work as `Smb2Pool`, but without futures: each call blocks until the server has answered. Most apps should use the pool and can skip this page. The client is for command-line tools and scripts, and for code that already runs in an isolate of its own.
+`Smb2Client` does the same work as `Smb2Pool`, but without futures: each call blocks until the server has answered. Most apps should use the pool and can skip this page. The client is for scripts, and for code that already runs in an isolate of its own.
 
 ## In a script
 

@@ -1,7 +1,7 @@
 <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/banner.svg" width="100%" alt="dart_smb2. SMB2 and SMB3 file shares for Dart and Flutter."></picture>
 
 <p>
-<a href="https://pub.dev/packages/dart_smb2"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_pub.svg" width="93" alt="pub 0.7.8"></picture></a>
+<a href="https://pub.dev/packages/dart_smb2"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_pub.svg" width="93" alt="pub 0.8.0"></picture></a>
 <a href="https://github.com/ales-drnz/libsmb2-scripts"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_engine.svg" width="106" alt="libsmb2 r27"></picture></a>
 <a href="LICENSE"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_license.svg" width="120" alt="BSD-3-Clause"></picture></a>
 <a href="https://github.com/ales-drnz/dart_smb2"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_stars.svg" width="64" alt="Star"></picture></a>
@@ -10,12 +10,12 @@
 <a href="https://www.buymeacoffee.com/ales.drnz"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_coffee.svg" width="136" alt="Buy Me a Coffee"></picture></a>
 </p>
 
-An SMB2 and SMB3 client for Dart and Flutter, built on libsmb2. It lists, reads, streams and writes files on Samba, Windows and NAS shares without mounting them. Command-line tools and servers can use it too, since it does not depend on Flutter.
+An SMB2 and SMB3 client for Flutter apps, built on libsmb2. It lists, reads, streams and writes files on Samba, Windows and NAS shares without mounting them.
 
 <p><a href="#documentation"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/link_guides.svg" width="114" alt="Guides"></picture></a><a href="https://pub.dev/documentation/dart_smb2/latest/"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/link_api.svg" width="160" alt="API reference"></picture></a><a href="https://pub.dev/packages/dart_smb2/changelog"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/link_changelog.svg" width="140" alt="Changelog"></picture></a></p>
 
 ```sh
-dart pub add dart_smb2
+flutter pub add dart_smb2
 ```
 
 ```dart
@@ -74,19 +74,20 @@ final entries = await pool.listDirectory('Night Ferry');
 
 ```yaml
 dependencies:
-  dart_smb2: ^0.7.8
+  dart_smb2: ^0.8.0
 ```
 
-Needs Dart 3.10 or later, and Flutter 3.47 or later in a Flutter app. The first build downloads libsmb2 and checks its SHA-256.
+Needs Flutter 3.47 or later, or Flutter-OH 3.41.9 or later for HarmonyOS. The first build downloads libsmb2 and checks its SHA-256.
 
 | Platform&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Minimum | Architectures | Size |
 | :--- | :--- | :--- | :--- |
-| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_android.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Android | 7.0 (SDK 24) | `arm64-v8a` `armeabi-v7a` `x86_64` | 2.4,&nbsp;1.8,&nbsp;3.3&nbsp;MB |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_android.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Android<br><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_androidtv.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Android&nbsp;TV<br><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_wearos.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Wear&nbsp;OS | 7.0 (SDK 24) | `arm64-v8a` `armeabi-v7a` `x86_64` | 2.4,&nbsp;1.8,&nbsp;3.3&nbsp;MB |
 | <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_apple.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;iOS, tvOS | 13.0 | `arm64` `x86_64` | 1.4,&nbsp;2.3&nbsp;MB |
 | <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_apple.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;macOS | 10.15 | `arm64` `x86_64` | 1.4,&nbsp;2.3&nbsp;MB |
 | <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_windows.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Windows | 10 | `arm64` `x86_64` | 1.8,&nbsp;2.9&nbsp;MB |
 | <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_linux.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Linux | glibc 2.31 | `aarch64` `x86_64` | 2.6,&nbsp;3.6&nbsp;MB |
 | <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_tizen.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Tizen | 6.0 | `armv7l`<br>Emulator: `x86_64` | 1.3,&nbsp;3.3&nbsp;MB |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_webos.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;webOS | 26 | `armv7l` | 1.3&nbsp;MB |
 | <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_harmonyos.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;HarmonyOS | 5.0 (API 12) | `arm64-v8a` `x86_64` | 2.1,&nbsp;3.0&nbsp;MB |
 
 ---
@@ -195,9 +196,14 @@ Every failure has the same `type` on every platform. When a connection drops, th
 | <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_apple.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;macOS | `com.apple.security.network.client` in both entitlements files |
 | <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_harmonyos.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;HarmonyOS | `ohos.permission.INTERNET` in `module.json5`. Builds with [Flutter-OH](https://gitcode.com/CPF-Flutter/flutter_flutter) 3.41.9 or later |
 | <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_tizen.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;Tizen | `http://tizen.org/privilege/internet` in `tizen-manifest.xml`. Builds with [flutter-tizen](https://github.com/flutter-tizen/flutter-tizen), and the x64 emulator needs the user define `tizen: true` |
+| <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_webos.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;webOS | Nothing. Builds with [flutter-webos](https://github.com/lg-flutter-webos/flutter-webos) 3.47.9 or later, for its default `arm` target |
 | <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/os_apple.svg" width="20" align="absmiddle" alt=""></picture>&nbsp;tvOS | Builds with [flutter-tvos](https://fluttertv.dev) on Flutter 3.50 or later, after `flutter config --enable-dart-data-assets`. The simulator needs `tvos_simulator: true` |
 
-Windows and Linux need nothing. User defines go under `hooks: user_defines: dart_smb2:` in the app's `pubspec.yaml`.
+Windows and Linux need nothing. Android TV and Wear OS run your Android build, so they need the same permission.
+
+Each release is tested on the emulators of Android, Android TV and Wear OS. LG has no emulator for native apps, so the webOS app is tested on a computer that imitates the TV's processor, with LG's system libraries. It has not been tested on a real LG TV yet.
+
+User defines go under `hooks: user_defines: dart_smb2:` in the app's `pubspec.yaml`.
 
 ---
 

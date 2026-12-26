@@ -1,6 +1,13 @@
-# Migrating to 0.7.8
+# Migrating to 0.8.0
 
-Your code keeps building. Read on if it works out positions from `chunkSize`.
+Your Flutter app keeps building. Read on if you use the package without Flutter, or if your code works out positions from `chunkSize`.
+
+## If you use Dart without Flutter
+
+The package is now a Flutter plugin on webOS, so `dart pub get` asks for the Flutter SDK. There are two ways on:
+
+- **Install Flutter.** The `dart` that comes with it gets the package and runs your program as before. Nothing in your code changes.
+- **Stay on 0.7.7.** It is the last version for the Dart SDK alone. Ask for that version, `dart_smb2: 0.7.7`, in your `pubspec.yaml`.
 
 ## What behaves differently
 

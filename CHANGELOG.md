@@ -1,6 +1,11 @@
-## [0.7.8] - 26-12-2026
+## [0.8.0] - 26-12-2026
+
+**Breaking**
+- The package needs the Flutter SDK, so a program that uses Dart alone stays on 0.7.7. See [MIGRATION.md](MIGRATION.md).
 
 **Added**
+- LG TVs with webOS 26 or later are supported.
+- Android TV and Wear OS are supported, and tested before each release.
 - `uploadFile` takes `overwrite`: with `false` it fails with `alreadyExists` when something is at the path, and leaves it as it was.
 - `uploadFile` takes `modified`, the last-modified time the file gets, in the same request for a file of up to 1 MiB.
 
