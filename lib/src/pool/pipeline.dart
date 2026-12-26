@@ -189,9 +189,8 @@ final class _Async {
                 pipeline.readRange(path, offset, length, done, _ready.add),
           ),
         );
-      case CreateFile(:final path, :final length)
-          when c.id != 0 && c.buffer != null:
-        return _admit(c, () => _create(c, path, length));
+      case final CreateFile r when c.id != 0 && c.buffer != null:
+        return _admit(c, () => _create(c, r));
       case final Batch b when c.id != 0 && !server.faults.refuses(b):
         return _admit(
           c,
@@ -574,12 +573,13 @@ final class _Async {
 
   /// Queues the [CreateFile] [c], as [Smb2Pipeline.create]; false when one
   /// request cannot carry it (it goes sync, which answers so).
-  bool _create(Call c, String path, int length) => _inFlight(
+  bool _create(Call c, CreateFile r) => _inFlight(
     c,
     (ended) => pipeline.create(
-      path,
+      r.path,
       Pointer<Uint8>.fromAddress(c.buffer!),
-      length,
+      r.length,
+      r.modifiedUs,
       (e) => ended((mine) {
         if (!mine) return;
         final failure = e ?? _lost(c.request);

@@ -542,6 +542,163 @@ void main() {
       }
     });
 
+    for (final size in [0, 5000, _mib, _mib + 1, 5 * _mib]) {
+      test('$size bytes with a time of their own', () async {
+        final pool = await connectPool();
+        try {
+          final data = pattern(size, 3);
+          final file = File('${local.path}/mt_$size')..writeAsBytesSync(data);
+          final path = scratch.path('mt_$size');
+          for (final (label, time) in [
+            ('new', DateTime.utc(2001, 9, 9, 1, 46, 40, 500)),
+            ('over', DateTime.utc(2019, 3, 4, 5, 6, 7, 0, 250)),
+          ]) {
+            await pool.uploadFile(file.path, path, modified: time);
+            expect((await pool.stat(path)).modified, time, reason: label);
+            expect(sameBytes(await pool.readFile(path), data), isTrue);
+          }
+          expect(await parts(pool, scratch.dir), isEmpty);
+        } finally {
+          await pool.disconnect();
+        }
+      });
+
+      test('$size bytes without overwrite leave what is there', () async {
+        final pool = await connectPool();
+        try {
+          final data = pattern(size, 4);
+          final file = File('${local.path}/no_$size')..writeAsBytesSync(data);
+          final path = scratch.path('no_$size');
+          final n = await pool.uploadFile(file.path, path, overwrite: false);
+          expect(n, size);
+          expect(sameBytes(await pool.readFile(path), data), isTrue);
+          await pool.writeFile(path, pattern(9, 1));
+          final sent = <int>[];
+          await expectLater(
+            pool.uploadFile(
+              file.path,
+              path,
+              overwrite: false,
+              onProgress: (s, _) => sent.add(s),
+            ),
+            throwsType(Smb2ErrorType.alreadyExists),
+          );
+          expect(sent, isEmpty);
+          expect(await pool.readFile(path), pattern(9, 1));
+          final dir = scratch.path('no_dir_$size');
+          await pool.mkdir(dir);
+          await expectLater(
+            pool.uploadFile(file.path, dir, overwrite: false),
+            throwsType(Smb2ErrorType.alreadyExists),
+          );
+          expect(await parts(pool, scratch.dir), isEmpty);
+        } finally {
+          await pool.disconnect();
+        }
+      });
+    }
+
+    // Not for larger files: Samba looks for the target of a rename, then
+    // renames, so of two at the same moment both may succeed.
+    test('of four small uploads without overwrite one wins', () async {
+      final pool = await connectPool(workers: 4);
+      try {
+        for (final size in [3000, _mib]) {
+          final path = scratch.path('race_$size');
+          final results = await Future.wait([
+            for (var i = 0; i < 4; i++)
+              () async {
+                final file = File('${local.path}/race_${size}_$i')
+                  ..writeAsBytesSync(pattern(size, i));
+                try {
+                  await pool.uploadFile(file.path, path, overwrite: false);
+                  return i;
+                } on Smb2Exception catch (e) {
+                  expect(e.type, Smb2ErrorType.alreadyExists);
+                  return null;
+                }
+              }(),
+          ]);
+          final won = results.nonNulls.single;
+          expect(
+            sameBytes(await pool.readFile(path), pattern(size, won)),
+            isTrue,
+          );
+        }
+        expect(await parts(pool, scratch.dir), isEmpty);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('a time costs a small file no request of its own', () async {
+      final pool = await connectPool(workers: 1);
+      try {
+        final file = File('${local.path}/dated')
+          ..writeAsBytesSync(pattern(5000));
+        final before = await compounds(pool);
+        final path = scratch.path('dated');
+        final time = DateTime.utc(2010, 1, 2);
+        await pool.uploadFile(file.path, path, modified: time);
+        expect(await compounds(pool) - before, 1);
+        await expectLater(
+          pool.uploadFile(file.path, path, overwrite: false),
+          throwsType(Smb2ErrorType.alreadyExists),
+        );
+        expect(await compounds(pool) - before, 1);
+        expect((await pool.stat(path)).modified, time);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('a time before the epoch is refused before anything', () async {
+      final pool = await connectPool(workers: 1);
+      try {
+        for (final time in [DateTime.utc(1960), DateTime.utc(1970)]) {
+          await expectLater(
+            pool.uploadFile('no_such_local_file', 'x', modified: time),
+            throwsType(Smb2ErrorType.invalidParam),
+          );
+        }
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('without overwrite, a lost reply never claims the file', () async {
+      final proxy = await TcpProxy.start();
+      final pool = await connectPool(workers: 1, host: proxy.host);
+      final direct = await connectPool(workers: 1);
+      try {
+        final file = File('${local.path}/lost')
+          ..writeAsBytesSync(pattern(5000));
+        final path = scratch.path('lost');
+        proxy.holdReplies();
+        final upload = pool.uploadFile(file.path, path, overwrite: false);
+        final failed = expectLater(
+          upload,
+          throwsA(
+            isA<Smb2Exception>().having(
+              (e) => e.isNetworkFailure,
+              'isNetworkFailure',
+              isTrue,
+            ),
+          ),
+        );
+        // The server has the file, and its reply is lost.
+        await eventually(() => direct.exists(path));
+        proxy.drop();
+        await failed;
+        expect(await direct.readFile(path), pattern(5000));
+        expect(await parts(direct, scratch.dir), isEmpty);
+      } finally {
+        await pool.disconnect();
+        await direct.disconnect();
+        await proxy.close();
+      }
+    });
+
     test('a directory at the path is left there', () async {
       final pool = await connectPool();
       try {

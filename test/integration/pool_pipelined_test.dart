@@ -771,7 +771,7 @@ void main() {
         );
         await pool.closeHandle(h);
         expect(sameBytes(await whole, smallData), isTrue);
-        expect(sameBytes(await first, bigData.sublist(0, 960 << 10)), isTrue);
+        expect(sameBytes(await first, bigData.sublist(0, 128 << 10)), isTrue);
         await eventually(() async => await w.handleCount() == 0);
       },
     );

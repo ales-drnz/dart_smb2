@@ -175,10 +175,9 @@ if (space.availableSize < await File(localPath).length()) {
 
 ## Changing the date of a file
 
-A file you upload gets the date of the upload. To keep the original one, set it afterwards:
+A file you upload gets the date of the upload, unless you pass `modified` to `uploadFile`. To change the date of a file that is already on the share:
 
 ```dart
-await pool.uploadFile(localPath, 'Backup/01.flac');
 await pool.setFileTimes(
   'Backup/01.flac',
   modified: await File(localPath).lastModified(),

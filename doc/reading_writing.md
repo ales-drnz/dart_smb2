@@ -57,7 +57,20 @@ await pool.uploadFile(
 );
 ```
 
-This is the same thing in the other direction. The folder on the share must exist, and a file with the same name is replaced without asking. Call `pool.exists` first if the user should decide.
+This is the same thing in the other direction. The folder on the share must exist, and a file with the same name is replaced without asking. If the user should decide, pass `overwrite: false`: the upload then fails with `alreadyExists`, and what is on the share stays as it is.
+
+A backup usually keeps the date of the original:
+
+```dart
+await pool.uploadFile(
+  file.path,
+  'Backup/01.flac',
+  overwrite: false,
+  modified: await file.lastModified(),
+);
+```
+
+The file has its date as soon as it is complete. If the connection is lost at the wrong moment, an upload with `overwrite: false` can fail although the file has arrived, because the library cannot tell whether it is yours. And if two devices finish a file of more than 1 MiB under the same name at the same moment, some servers, Samba among them, may keep the last one without an error.
 
 <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/upload.svg" width="100%" alt="A new file up to 1 MiB takes one round trip. If the path is taken it takes three: the refusal, a temporary file, a rename. A larger one takes CREATE, a WRITE for each chunk of 4 MiB, CLOSE and a rename, with two writes ahead and 8 MiB in memory at most."></picture>
 
@@ -82,9 +95,9 @@ await for (final chunk in pool.streamFile('Albums/Night Ferry/01.flac')) {
 }
 ```
 
-You get the file in chunks of 4 MiB, in order. The first one has 960 KiB at most, so that playback starts sooner: if you need the position of a chunk, add up the lengths of those before it. The stream reads a little ahead of you, so the next chunk is usually there when you ask for it. If your code is slower than the network, the stream waits, and memory does not fill up.
+You get the file in chunks of 4 MiB, in order. The first one has 128 KiB at most, so that playback starts sooner, and the second one ends at 960 KiB. If you need the position of a chunk, add up the lengths of those before it. The stream reads a little ahead of you, so the next chunk is usually there when you ask for it. If your code is slower than the network, the stream waits, and memory does not fill up.
 
-<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/stream.svg" width="100%" alt="streamFile gives a first chunk of 960 KiB, then reads two of 4 MiB ahead of your listener: 12 MiB in memory at most, or 8 MiB on a pool of one worker that is not pipelined, which keeps one ahead. In the example the listener takes 150 ms over chunk 3, and no new read is sent until it is done."></picture>
+<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/stream.svg" width="100%" alt="streamFile gives a first chunk of 128 KiB and a second one of 832 KiB, then reads two of 4 MiB ahead of your listener: 12 MiB in memory at most, or 8 MiB on a pool of one worker that is not pipelined, which keeps one ahead. In the example the listener takes 150 ms over chunk 3, and no new read is sent until it is done."></picture>
 
 To begin in the middle, for example when the user seeks, pass `start`. With `end` as well, you get only that range, which is what you need to answer an HTTP range request:
 

@@ -424,8 +424,14 @@ final class _Server {
         return _readRange(path, offset, length);
       case WriteFile(:final path, :final length):
         _write(path, buffer!, length, truncate: true);
-      case CreateFile(:final path, :final length):
-        return createFileOnce(client, path, buffer!, length);
+      case CreateFile(:final path, :final length, :final modifiedUs):
+        return createFileOnce(
+          client,
+          path,
+          buffer!,
+          length,
+          modifiedUs: modifiedUs,
+        );
       case WriteRange(:final path, :final length, :final offset):
         _write(path, buffer!, length, offset: offset);
       default:

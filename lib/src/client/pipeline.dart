@@ -262,7 +262,7 @@ final class Smb2Pipeline {
   }
 
   /// Queues the creation of the file [path] with the [length] bytes of [buf],
-  /// as [createFileOnce] makes it; [done] gets the failure or null. Returns
+  /// as [createFileOnce] makes it, dated [modifiedUs]; [done] gets the failure or null. Returns
   /// false, with nothing sent, when one request cannot carry it; throws when
   /// it cannot be queued. [done] is never called then. [buf] must stay as it
   /// is until [done] is called.
@@ -270,6 +270,7 @@ final class Smb2Pipeline {
     String path,
     Pointer<Uint8> buf,
     int length,
+    int? modifiedUs,
     void Function(Smb2Exception?) done,
   ) {
     _client._ensureConnected();
@@ -291,13 +292,14 @@ final class Smb2Pipeline {
               : null,
         );
       },
-      (name, id) => smb2_write_file_async(
+      (name, id) => smb2_write_file2_async(
         _client._ctx,
         name,
         _createWhole,
         0,
         buf,
         length,
+        modifiedUs ?? 0,
         _callback.nativeFunction,
         Pointer<Void>.fromAddress(id),
       ),

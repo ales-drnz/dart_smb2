@@ -59,7 +59,7 @@ import 'package:crypto/crypto.dart';
 import 'package:hooks/hooks.dart';
 import 'package:meta/meta.dart';
 
-const _release = 'libsmb2-r26';
+const _release = 'libsmb2-r27';
 
 /// The Android API level the release's libraries are built for.
 const _androidMinApi = 24;
@@ -71,33 +71,33 @@ const _baseUrl =
 /// not published yet: the hook then needs hooks.user_defines.dart_smb2.libsmb2.
 const _sha256 = <String, String>{
   'libsmb2_android-arm64-v8a.so':
-      'f57f99ba3604be3fc321f63c3e6e6c522c635f4b550ecb3a35290829c638d41e',
+      '43823c61362479c8482526f039e852c99e843af1171defc31e30fb3ae641580e',
   'libsmb2_android-armeabi-v7a.so':
-      '82d298b48a57eb07dd4960f528e31fc6c50361ac9f5a8d658c45eab4065d1e40',
+      '1d6ea5f121189dfd57e13a39b5bd328b3ae7d5cd581add2b6538ade5156a1f54',
   'libsmb2_android-x86_64.so':
-      'a1ac64135100ca60d1d64d057187e0a64ce836a343e1f0b6d9e8c56435dcd51a',
+      'df58450f8adfc4227095272a00098f72458cebf2479565265002c1d21a3c3ba4',
   'libsmb2_ios.xcframework.zip':
-      '12c11aaeb46da118f1a42be7d2897d7788bd19ee000aef608b6047631d9dfc4c',
+      '2f8e3dbc1d6ab2ed9523b0950ae3903d08357e7345d480091295102c6fbb8f9a',
   'libsmb2_linux-aarch64.so':
-      'e8a286842ae37d96b13e7e47dd8338e1f5250b9cdb813b3cbe66ec59dfbab317',
+      '0bf87bf6ad10863516e02a5dfb71e70af56feacd862d38605cc1d0237c6a0518',
   'libsmb2_linux-x86_64.so':
-      'ca24c1538154b46e4ae7d0765a3ce201d14d6a671aceb355382a2466fbe269e9',
+      '5d2db3a2445714ddaca9318c30b7596268f11e62487195bdf4f1669fb1904c59',
   'libsmb2_macos.xcframework.zip':
-      '1228d8537b4f84b1f92c51fa994e2db33b63f247b64f28759715f81a60210589',
+      'a2b13fac298ce6cf6ba2f78b4a977ab9938c8f367bb5e59c3e9488ef6ba74bda',
   'libsmb2_ohos-arm64-v8a.so':
-      'eb051ed39f9cca308763c761237e36c8ea7b014b8e011d3a02d685c6159c9f31',
+      'f11f8d60ca531119c69b1d2db133c1ced4d825528a16cabc09984ac4def4f20e',
   'libsmb2_ohos-x86_64.so':
-      '54aa067f128d9af5d0cd97453b53c099ea81d6315583e1a3d94cb05e3868bd22',
+      'c045af44649f4b6f727cf4ecf747f5e1ef1cebed6aa28702d0018875d443fd7c',
   'libsmb2_tizen-armv7l.so':
-      'b66e00c7d7628e381c5fb9b3d07435fad9989b83e140c6d1e37c4bee49e847d6',
+      '3fd37e38ae6bfe741f384b202713a523d83eb91e5ae753e8c9349d6e110889a4',
   'libsmb2_tizen-x86_64.so':
-      'd35da703712a949df3d78d9acd7520925ad490002e4e7091bd7fc82e71f392d3',
+      '8ceb412447723d766e828d4830c1aeaa65bbbbf9812573aa2ede373c660429a5',
   'libsmb2_tvos.xcframework.zip':
-      'f19be7ece32e427d011a8ed1f2c4b93e5002888c09a7685cc488c6fab3920c6e',
+      'efd9be92759e1a9eeb1f6f583b0eb78948a2526050dcd9b2ee3ef5adfda25db8',
   'libsmb2_windows-arm64.dll':
-      '6399c922a79d24d35885b93abc51aaa2152a8754890565f000003024db71f9cf',
+      '01a510a726a643523b1da65f14064d9bcc8970c5453cf5f9d3cbbe1aa6502538',
   'libsmb2_windows-x86_64.dll':
-      'a583832ac2cc7cb0ab018b2ed935a1b8efda3a6ed1f8df4aee310c2c139e3cb2',
+      '0b03467e37760894c85308c0683f318ef7cb35bb42c49e6b8a45896709f39a46',
 };
 
 Future<void> main(List<String> args) async {

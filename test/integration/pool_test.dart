@@ -501,10 +501,42 @@ void main() {
       expect(await pool.streamFile(empty).toList(), isEmpty);
     });
 
+    test('the first chunks are 128 KiB, then the rest of 960 KiB', () async {
+      Future<List<int>> sizes(int chunkSize, {int start = 0, int? end}) async =>
+          [
+            await for (final c in pool.streamFile(
+              path,
+              chunkSize: chunkSize,
+              start: start,
+              end: end,
+            ))
+              c.length,
+          ];
+      const kib = 1024;
+      expect((await sizes(1024 * kib)).take(3), [
+        128 * kib,
+        832 * kib,
+        1024 * kib,
+      ]);
+      expect((await sizes(1024 * kib, start: 77)).take(3), [
+        128 * kib,
+        832 * kib,
+        1024 * kib,
+      ]);
+      // A chunk is never larger than chunkSize, nor past the end.
+      expect(await sizes(100 * kib, end: 250 * kib), [
+        100 * kib,
+        100 * kib,
+        50 * kib,
+      ]);
+      expect(await sizes(1024 * kib, end: 128 * kib), [128 * kib]);
+      expect(await sizes(1024 * kib, end: 129 * kib), [128 * kib, kib]);
+    });
+
     test('cancelling the subscription closes the handle', () async {
       final first = await pool.streamFile(path, chunkSize: 1024 * 1024).first;
       // What the open brings.
-      expect(first.length, 960 * 1024);
+      expect(first.length, 128 * 1024);
       // The read-ahead chunk is dropped; the pool stays usable.
       expect((await pool.stat(path)).size, data.length);
     });

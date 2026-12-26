@@ -1,3 +1,11 @@
+# Migrating to 0.7.8
+
+Your code keeps building. Read on if it works out positions from `chunkSize`.
+
+## What behaves differently
+
+- **The first chunks of `streamFile` are smaller.** The first has 128 KiB at most and the second ends at 960 KiB, whatever `chunkSize` is. Add up the lengths of the chunks to know where you are.
+
 # Migrating to 0.7.7
 
 Your code keeps building. Read on if it works out positions from `chunkSize`, or if it relies on a read failing soon after the network goes.

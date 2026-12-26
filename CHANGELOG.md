@@ -1,3 +1,17 @@
+## [0.7.8] - 26-12-2026
+
+**Added**
+- `uploadFile` takes `overwrite`: with `false` it fails with `alreadyExists` when something is at the path, and leaves it as it was.
+- `uploadFile` takes `modified`, the last-modified time the file gets, in the same request for a file of up to 1 MiB.
+
+**Changed**
+- The first chunk of `streamFile` is 128 KiB at most and the second ends at 960 KiB, so playback starts sooner on a slow connection.
+- libsmb2 is now [libsmb2-r27](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r27).
+
+**Fixed**
+- A call times out even when the server keeps saying that it is still working and never answers.
+- Listing the shares and copying on the server no longer leak memory when the server answers with an unexpected status.
+
 ## [0.7.7] - 25-12-2026
 
 **Added**

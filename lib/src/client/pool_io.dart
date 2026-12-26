@@ -571,10 +571,23 @@ bool writeFileOnce(
 /// [address], in one request as [writeFileOnce], and returns whether it did.
 /// Fails with [Smb2ErrorType.alreadyExists] when something is there. The file
 /// is there whole or not at all: nobody opens it before it is written, and
-/// libsmb2 removes one whose write failed.
+/// libsmb2 removes one whose write failed. Its last-modified time is
+/// [modifiedUs], in microseconds after the Unix epoch, when given.
 @internal
-bool createFileOnce(Smb2Client client, String path, int address, int length) =>
-    _writeOnce(client, path, address, length, flags: _createWhole);
+bool createFileOnce(
+  Smb2Client client,
+  String path,
+  int address,
+  int length, {
+  int? modifiedUs,
+}) => _writeOnce(
+  client,
+  path,
+  address,
+  length,
+  flags: _createWhole,
+  modifiedUs: modifiedUs ?? 0,
+);
 
 const int _statusInternalError = 0xC00000E5;
 
@@ -587,6 +600,7 @@ bool _writeOnce(
   int length, {
   int offset = 0,
   required int flags,
+  int modifiedUs = 0,
 }) {
   client._ensureConnected();
   _checkRange(offset, length, path);
@@ -594,13 +608,14 @@ bool _writeOnce(
   final max = smb2_get_max_write_size(ctx);
   if (length == 0 || (max > 0 && length > max)) return false;
   final n = using(
-    (arena) => smb2_write_file(
+    (arena) => smb2_write_file2(
       ctx,
       _path(path, arena),
       flags,
       offset,
       Pointer<Uint8>.fromAddress(address),
       length,
+      modifiedUs,
       arena<Uint64>(),
     ),
   );

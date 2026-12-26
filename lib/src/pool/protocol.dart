@@ -222,8 +222,12 @@ final class CreateFile extends Request<bool>
   @override
   final int length;
 
+  /// The last-modified time it gets, in microseconds after the Unix epoch;
+  /// null leaves it to the server.
+  final int? modifiedUs;
+
   /// Creates [path] with [length] bytes.
-  const CreateFile(this.path, this.length);
+  const CreateFile(this.path, this.length, {this.modifiedUs});
 
   @override
   List<String> get conflicts => [path];

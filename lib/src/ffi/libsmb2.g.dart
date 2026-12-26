@@ -1137,9 +1137,6 @@ external int smb2_utimes(
 @ffi.Native<ffi.Int Function(ffi.Pointer<smb2_context>)>(isLeaf: true)
 external int smb2_which_events(ffi.Pointer<smb2_context> smb2);
 
-/// Sync write_file(). Returns the number of bytes written, or -errno. On
-/// success, *size (when size is not NULL) is the size of the file when it was
-/// closed.
 @ffi.Native<
   ffi.Int Function(
     ffi.Pointer<smb2_context>,
@@ -1148,21 +1145,25 @@ external int smb2_which_events(ffi.Pointer<smb2_context> smb2);
     ffi.Uint64,
     ffi.Pointer<ffi.Uint8>,
     ffi.Uint32,
+    ffi.Uint64,
     ffi.Pointer<ffi.Uint64>,
   )
 >()
-external int smb2_write_file(
+external int smb2_write_file2(
   ffi.Pointer<smb2_context> smb2,
   ffi.Pointer<ffi.Char> path,
   int flags,
   int offset,
   ffi.Pointer<ffi.Uint8> buf,
   int count,
+  int mtime_us,
   ffi.Pointer<ffi.Uint64> size,
 );
 
-/// Async write_file(): write count bytes to path at offset; flags are
-/// SMB2_WRITE_FILE_*.
+/// write_file2(): write_file() that also sets the last-modified time of the
+/// file, in the same compound, to mtime_us microseconds after the Unix epoch;
+/// 0 leaves it to the server. A server that refuses the time fails the call,
+/// and with SMB2_WRITE_FILE_WHOLE the file is removed.
 @ffi.Native<
   ffi.Int Function(
     ffi.Pointer<smb2_context>,
@@ -1171,6 +1172,7 @@ external int smb2_write_file(
     ffi.Uint64,
     ffi.Pointer<ffi.Uint8>,
     ffi.Uint32,
+    ffi.Uint64,
     ffi.Pointer<
       ffi.NativeFunction<
         ffi.Void Function(
@@ -1184,13 +1186,14 @@ external int smb2_write_file(
     ffi.Pointer<ffi.Void>,
   )
 >()
-external int smb2_write_file_async(
+external int smb2_write_file2_async(
   ffi.Pointer<smb2_context> smb2,
   ffi.Pointer<ffi.Char> path,
   int flags,
   int offset,
   ffi.Pointer<ffi.Uint8> buf,
   int count,
+  int mtime_us,
   ffi.Pointer<
     ffi.NativeFunction<
       ffi.Void Function(

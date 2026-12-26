@@ -898,8 +898,7 @@ void main() {
       expect(_isAt(chunk, sizes.fold(0, (a, b) => a + b)), isTrue);
       sizes.add(chunk.length);
     }
-    expect(sizes.first, lessThan(_mib));
-    expect(sizes[1], 4 * _mib);
+    expect(sizes.take(3), [128 * 1024, 832 * 1024, 4 * _mib]);
     expect(sizes.fold(0, (a, b) => a + b), 9 * _mib);
   });
 }

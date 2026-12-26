@@ -10,6 +10,11 @@ part of 'pool.dart';
 /// sync worker would wait for both, so a sync pool of one keeps one.
 const int _readAhead = 2;
 
+/// The most the first chunk of a [Smb2Pool.streamFile] holds: little, so
+/// that it is soon there on a slow link. The rest of [firstRead] follows,
+/// then whole chunks.
+const int _firstChunk = 128 * 1024;
+
 /// The writes [_Sequential] keeps sent on a handle when the pool has other
 /// workers, or is pipelined: the next one waits on the worker while the server takes the
 /// one before, so the worker does not wait for this isolate between two.
@@ -23,8 +28,9 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   ///
   /// The stream covers the bytes from [start] to [end] (exclusive), or to
   /// the end of the file without [end] or when the file ends first. The
-  /// open brings the first chunk in the same request: 960 KiB at most, so
-  /// that the first bytes come soon whatever [chunkSize] is.
+  /// open brings the first chunk in the same request: 128 KiB at most, so
+  /// that the first bytes come soon whatever [chunkSize] is. The second
+  /// one ends at 960 KiB at most, and the others have [chunkSize] bytes.
   /// A negative [start], or an [end] before it, throws
   /// [Smb2ErrorType.invalidParam].
   ///
@@ -70,13 +76,19 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           reads,
         );
         handle = opened;
+        int sizeAt(int offset) {
+          final early = start + firstRead - offset;
+          final size = early > 0 ? min(chunkSize, early) : chunkSize;
+          return min(size, stop - offset);
+        }
+
         // The read ahead may fail while the chunk before it waits for the
         // listener; mark it observed so the failure is not reported as
         // unhandled. The `await` below still receives it.
         Future<Uint8List> fetch(int offset) => readFromHandle(
           opened,
           offset: offset,
-          length: min(chunkSize, stop - offset),
+          length: sizeAt(offset),
           cancelToken: reads,
         )..ignore();
         var received = 0;
@@ -88,7 +100,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
               sent < stop &&
               !stopped) {
             ahead.add(fetch(sent));
-            sent += min(chunkSize, stop - sent);
+            sent += sizeAt(sent);
           }
         }
 
@@ -163,10 +175,9 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   int get _streamDepth => workerCount > 1 || _params.pipelined ? _readAhead : 1;
 
   /// Opens [path] for a [Smb2Pool.streamFile] from [start] to [end], with
-  /// its first chunk of [chunkSize] or [firstRead] at most in the same
-  /// request, and
-  /// returns the handle, that chunk, where the stream stops and the bytes
-  /// it covers.
+  /// its first chunk of [chunkSize] or [_firstChunk] at most in the same
+  /// request, and returns the handle, that chunk, where the stream stops and
+  /// the bytes it covers.
   Future<(Smb2PoolHandle, Uint8List, int, int)> _openStream(
     String path,
     int chunkSize,
@@ -176,7 +187,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   ) async {
     // What one request brings with the open, so the first bytes do not wait
     // for a whole chunk.
-    final piece = min(chunkSize, firstRead);
+    final piece = min(chunkSize, _firstChunk);
     final asked = end == null ? piece : min(piece, end - start);
     final (opened, first, size) = await _openRead(
       path,
@@ -495,14 +506,37 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   /// the upload succeeds when it did. Only when the connection is lost, or
   /// answers nothing or too slowly for those 5 seconds, or [onProgress]
   /// throws, may the call fail and the whole file be there.
+  ///
+  /// Without [overwrite], a file or directory at [path] fails the call with
+  /// [Smb2ErrorType.alreadyExists] and is left as it was. A file of 1 MiB at
+  /// most is created only if nothing is there. For a larger one the path is
+  /// looked at before any data is sent, and by the server at the final
+  /// rename: Samba may let two that end at the same moment both take the
+  /// path, and the last one stays.
+  ///
+  /// [modified] becomes the last-modified time of the file, which it has as
+  /// soon as it is complete at [path]. A file of 1 MiB at most gets it in the
+  /// request that writes it, a larger one in one more. It must be after the
+  /// Unix epoch, as for [setFileTimes]. A server that refuses it fails the
+  /// upload.
   Future<int> uploadFile(
     String source,
     String path, {
+    bool overwrite = true,
+    DateTime? modified,
     int chunkSize = Smb2Pool.defaultChunkSize,
     void Function(int sent, int total)? onProgress,
     Smb2CancelToken? cancelToken,
   }) async {
     _checkChunkSize(chunkSize, path);
+    final modifiedUs = modified?.microsecondsSinceEpoch;
+    if (modifiedUs != null && modifiedUs <= 0) {
+      throw Smb2Exception(
+        'uploadFile needs a time after the Unix epoch',
+        type: Smb2ErrorType.invalidParam,
+        path: path,
+      );
+    }
     final RandomAccessFile input;
     final int size;
     try {
@@ -537,23 +571,45 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
 
     try {
       if (size > 0 && size <= min(chunkSize, _smallFile)) {
-        if (await _uploadSmall(input, size, path, cancelToken)) {
+        if (await _uploadSmall(
+          input,
+          size,
+          path,
+          cancelToken,
+          overwrite: overwrite,
+          modifiedUs: modifiedUs,
+        )) {
           onProgress?.call(size, size);
           return size;
         }
         await input.setPosition(0);
       }
+      if (!overwrite && await exists(path, cancelToken: cancelToken)) {
+        throw _taken(path);
+      }
       return await _viaPart(
         path,
-        (part) => _writeThrough(
-          part,
-          fill,
-          length: size,
-          onProgress: onProgress,
-          cancelToken: cancelToken,
-          temporary: true,
-        ),
+        (part) async {
+          final written = await _writeThrough(
+            part,
+            fill,
+            length: size,
+            onProgress: onProgress,
+            cancelToken: cancelToken,
+            temporary: true,
+          );
+          // Closed by now: a close would change the time again.
+          if (modified != null) {
+            await setFileTimes(
+              part,
+              modified: modified,
+              cancelToken: cancelToken,
+            );
+          }
+          return written;
+        },
         cancelToken,
+        overwrite: overwrite,
       );
     } on FileSystemException catch (e, st) {
       throw Smb2Exception(
@@ -569,26 +625,45 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   }
 
   /// Uploads [input], a file of [size] bytes, to [path] with one request, or
-  /// with one to a temporary file and a rename when [path] exists. Returns
-  /// false, with [path] left as it was, when it has to go through a handle:
-  /// the file has changed size, one request cannot carry it, or it failed in
-  /// a way that a handle may not.
+  /// with one to a temporary file and a rename when [path] exists and may be
+  /// replaced. Returns false, with [path] left as it was, when it has to go
+  /// through a handle: the file has changed size, one request cannot carry
+  /// it, or it failed in a way that a handle may not.
   Future<bool> _uploadSmall(
     RandomAccessFile input,
     int size,
     String path,
-    Smb2CancelToken? cancelToken,
-  ) async {
+    Smb2CancelToken? cancelToken, {
+    required bool overwrite,
+    required int? modifiedUs,
+  }) async {
     // One byte more tells a file that has grown.
     final chunk = _chunks.acquire(size + 1);
     try {
       if (await input.readInto(chunk.view(size + 1)) != size) return false;
-      final created = await _create(path, chunk, size, cancelToken, null);
+      final request = CreateFile(path, size, modifiedUs: modifiedUs);
+      final bool? created;
+      try {
+        created = await _create(request, chunk, cancelToken, null);
+      } on _Unknown catch (e) {
+        // The file at [path] may be this one or another's: when nothing may
+        // be replaced, only its absence allows another try.
+        if (!overwrite && await exists(path, cancelToken: cancelToken)) {
+          throw e.failure;
+        }
+        return false;
+      }
       if (created != null) return created;
+      if (!overwrite) throw _taken(path);
       return await _viaPart(path, (part) async {
         void late() => _removePart(part).ignore();
-        if (await _create(part, chunk, size, cancelToken, late) ?? false) {
-          return true;
+        final request = CreateFile(part, size, modifiedUs: modifiedUs);
+        try {
+          if (await _create(request, chunk, cancelToken, late) ?? false) {
+            return true;
+          }
+        } on _Unknown {
+          // The removal of the temporary file below settles it.
         }
         throw const _NotCreated();
       }, cancelToken);
@@ -599,22 +674,21 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     }
   }
 
-  /// Creates [path] with the first [length] bytes of [chunk], in one request:
-  /// true when it did, null when something is at [path], false when it did
-  /// not for another reason. After a network failure the file may be there,
-  /// whole. [late] as in [_settle].
+  /// Runs [request] with the bytes of [chunk]: true when it created the
+  /// file, null when something is at its path, false when it did not for
+  /// another reason. After a network failure the file may be there, whole:
+  /// throws [_Unknown]. [late] as in [_settle].
   Future<bool?> _create(
-    String path,
+    CreateFile request,
     NativeChunk chunk,
-    int length,
     Smb2CancelToken? cancelToken,
     void Function()? late,
   ) async {
     try {
       return await _settle<bool>(
-        CreateFile(path, length),
+        request,
         buffer: () => chunk..hold(),
-        path: path,
+        path: request.path,
         cancelToken: cancelToken,
         late: late,
       );
@@ -623,6 +697,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
       // Not reconnected, and no other worker is live: another try would
       // only wait as long once more.
       if (e.isNetworkFailure && !_slots.any((s) => s.worker.isUsable)) rethrow;
+      if (e.isNetworkFailure) throw _Unknown(e);
       return e.type == Smb2ErrorType.alreadyExists ? null : false;
     }
   }
@@ -689,13 +764,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
         path: source,
       );
     }
-    if (taken != null && await taken) {
-      throw Smb2Exception(
-        'The destination exists',
-        type: Smb2ErrorType.alreadyExists,
-        path: destination,
-      );
-    }
+    if (taken != null && await taken) throw _taken(destination);
     return _copyFile(
       source,
       destination,
@@ -750,6 +819,22 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
 /// The largest file an upload sends in one request, and a copy of a tree
 /// copies in a [Batch].
 const int _smallFile = 1024 * 1024;
+
+/// Something is at [path], which is not to be replaced.
+Smb2Exception _taken(String path) => Smb2Exception(
+  'The destination exists',
+  type: Smb2ErrorType.alreadyExists,
+  path: path,
+);
+
+/// The connection was lost with the reply to a [CreateFile]: the file may be
+/// there, whole.
+final class _Unknown implements Exception {
+  const _Unknown(this.failure);
+
+  /// The network failure.
+  final Smb2Exception failure;
+}
 
 /// The temporary file of a small upload was not created in one request.
 final class _NotCreated implements Exception {

@@ -47,6 +47,7 @@ const _defaultTests = [
 /// Every test, which `--tests all` runs.
 const _allTests = [
   ..._defaultTests,
+  'stream_start',
   'play_vs_stat',
   'paced_stream',
   'upload_vs_stat',
@@ -609,6 +610,18 @@ Future<void> _run(
         'ms',
         extra: {'bytes': _smallSize},
       );
+    case 'stream_start':
+      // The first chunk alone: leaving the stream is not in the time.
+      final times = <double>[];
+      for (var i = 0; i < perCall; i++) {
+        final it = StreamIterator(pool.streamFile(_big));
+        final sw = Stopwatch()..start();
+        await it.moveNext();
+        times.add(_ms(sw));
+        await it.cancel();
+        await pool.stat(_big);
+      }
+      _emit(test, times, 'ms');
     case 'range_read':
       // A range that runs past the end of a 4 KiB file.
       _emit(
