@@ -157,10 +157,10 @@ void main() {
               ),
             ),
           );
-          // One reconnect, the check's: the echo's second and one connect of
-          // 2 s, not a second connect after them.
+          // One reconnect, the check's. It takes 5 s, and a second connect of
+          // 2 s after it would take 7.
           expect(Worker.debugSpawns - spawns, 1);
-          expect(clock.elapsed, lessThan(const Duration(seconds: 6)));
+          expect(clock.elapsed, lessThan(const Duration(milliseconds: 6800)));
           // A handle's call too.
           proxy.mode = ProxyMode.forward;
           await eventually(() => poolWorkers(pool).single.isUsable);
