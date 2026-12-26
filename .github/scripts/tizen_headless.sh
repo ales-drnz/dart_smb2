@@ -35,7 +35,12 @@ assets="$(find "$work/tpk" -type d -name flutter_assets | head -1)"
 ln -sfn "$lib" app/lib
 ln -sfn "$assets" app/data/flutter_assets
 ln -sfn "$(find "$work/tpk" -name icudtl.dat | head -1)" app/data/icudtl.dat
-ls -la app/lib/
+# flutter-tizen has the app look for its libraries where a TV installs it, and
+# qemu -L looks for that path in the sysroot first.
+id="$(sed -n 's/.* package="\([^"]*\)".*/\1/p' "$(find "$work/tpk" -name tizen-manifest.xml | head -1)" | head -1)"
+mkdir -p "sysroot/opt/usr/globalapps/$id"
+ln -sfn "$lib" "sysroot/opt/usr/globalapps/$id/lib"
+ls -la app/lib/ "sysroot/opt/usr/globalapps/$id/lib/"
 
 clang --target=armv7l-tizen-linux-gnueabi "--sysroot=$work/sysroot" \
   -march=armv7-a -mfpu=neon -mfloat-abi=softfp -mthumb -fuse-ld=lld \
