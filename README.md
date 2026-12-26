@@ -201,7 +201,7 @@ Every failure has the same `type` on every platform. When a connection drops, th
 
 Windows and Linux need nothing. Android TV and Wear OS run your Android build, so they need the same permission.
 
-Each release is tested on the emulators of Android, Android TV and Wear OS. LG has no emulator for native apps, so the webOS app is tested on a computer that imitates the TV's processor, with LG's system libraries. It has not been tested on a real LG TV yet.
+Each release is tested against a real Samba server. Android, Android TV and Wear OS run in their emulators, and iOS and tvOS in their simulators. The Tizen and webOS apps run on a computer that imitates the TV's processor, with the system libraries of the TV. The webOS app has not been tested on a real LG TV yet.
 
 User defines go under `hooks: user_defines: dart_smb2:` in the app's `pubspec.yaml`.
 
