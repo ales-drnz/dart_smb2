@@ -389,18 +389,53 @@ final class Smb2File {
 
   /// Wraps an open pool handle for the callback of [Smb2Pool.withFile].
   @internal
-  Smb2File(this._pool, this._handle, this.size, [this._cancelToken]);
+  Smb2File(
+    this._pool,
+    this._handle,
+    this.size, [
+    this._cancelToken,
+    this._head,
+  ]);
+
+  /// The first bytes of the file, which came with the open.
+  final Uint8List? _head;
 
   /// The share-relative path of the file.
   String get path => _handle.path;
 
   /// Reads [length] bytes at [offset]: fewer only when the file ends first.
   /// Same as [Smb2Pool.readFromHandle], reconnecting when needed.
-  Future<Uint8List> read({int offset = 0, required int length}) =>
-      _pool.readFromHandle(
+  ///
+  /// The start of the file came with the open: a read there gives the bytes
+  /// the file had then.
+  Future<Uint8List> read({int offset = 0, required int length}) async {
+    final head = _head;
+    final end = offset + length;
+    if (head == null ||
+        _handle.isClosed ||
+        offset < 0 ||
+        length <= 0 ||
+        offset >= head.length) {
+      return _pool.readFromHandle(
         _handle,
         offset: offset,
         length: length,
         cancelToken: _cancelToken,
       );
+    }
+    _cancelToken?.throwIfCancelled(path: path);
+    if (end <= head.length || head.length >= (_handle.size ?? size)) {
+      return head.sublist(offset, end < head.length ? end : head.length);
+    }
+    final rest = await _pool.readFromHandle(
+      _handle,
+      offset: head.length,
+      length: end - head.length,
+      cancelToken: _cancelToken,
+    );
+    final kept = head.length - offset;
+    return Uint8List(kept + rest.length)
+      ..setRange(0, kept, head, offset)
+      ..setAll(kept, rest);
+  }
 }

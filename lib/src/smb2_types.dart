@@ -134,24 +134,33 @@ enum Smb2FileType {
 ///
 /// {@category Files and directories}
 @immutable
+// The entries of a listing go from a worker isolate to the caller's as they
+// are, without a copy. That asks for fields of immutable types alone, which
+// DateTime and an enum are not.
+@pragma('vm:deeply-immutable')
 final class Smb2Stat {
+  final int _type, _modified, _created, _accessed, _changed;
+
   /// Whether this is a file, directory, or link.
-  final Smb2FileType type;
+  Smb2FileType get type => Smb2FileType.values[_type];
 
   /// Size in bytes. Zero for directories.
   final int size;
 
   /// Last modification of the content.
-  final DateTime modified;
+  DateTime get modified => _utc(_modified);
 
   /// Creation (birth) time.
-  final DateTime created;
+  DateTime get created => _utc(_created);
 
   /// Last access, as far as the server keeps track of it.
-  final DateTime accessed;
+  DateTime get accessed => _utc(_accessed);
 
   /// Last change of the content or the metadata.
-  final DateTime changed;
+  DateTime get changed => _utc(_changed);
+
+  static DateTime _utc(int us) =>
+      DateTime.fromMicrosecondsSinceEpoch(us, isUtc: true);
 
   /// The FILE_ATTRIBUTE_* flags of the entry (MS-FSCC 2.6).
   final int attributes;
@@ -161,16 +170,33 @@ final class Smb2Stat {
   final int fileId;
 
   /// Builds a [Smb2Stat].
-  const Smb2Stat({
-    required this.type,
+  Smb2Stat({
+    required Smb2FileType type,
     required this.size,
-    required this.modified,
-    required this.created,
-    required this.accessed,
-    required this.changed,
+    required DateTime modified,
+    required DateTime created,
+    required DateTime accessed,
+    required DateTime changed,
     this.attributes = 0,
     this.fileId = 0,
-  });
+  }) : _type = type.index,
+       _modified = modified.microsecondsSinceEpoch,
+       _created = created.microsecondsSinceEpoch,
+       _accessed = accessed.microsecondsSinceEpoch,
+       _changed = changed.microsecondsSinceEpoch;
+
+  /// From microseconds since the epoch, with no [DateTime] made.
+  @internal
+  Smb2Stat.raw(
+    Smb2FileType type,
+    this.size,
+    this._modified,
+    this._created,
+    this._accessed,
+    this._changed,
+    this.attributes,
+    this.fileId,
+  ) : _type = type.index;
 
   /// True if this is a directory.
   bool get isDirectory => type == Smb2FileType.directory;
@@ -216,6 +242,7 @@ final class Smb2Stat {
 ///
 /// {@category Files and directories}
 @immutable
+@pragma('vm:deeply-immutable')
 final class Smb2DirEntry {
   /// File or directory name (not a full path).
   final String name;

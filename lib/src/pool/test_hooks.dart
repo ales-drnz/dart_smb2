@@ -14,7 +14,7 @@ import 'pool.dart';
 import 'protocol.dart';
 import 'worker.dart';
 
-export 'buffers.dart' show ChunkPool;
+export 'buffers.dart' show ChunkPool, NativeChunk;
 export 'protocol.dart'
     show
         CloseHandle,

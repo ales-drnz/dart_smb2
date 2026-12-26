@@ -363,7 +363,8 @@ const int _compoundRoom = 4096;
 /// the bytes read and the size of the file when it was opened. Returns
 /// null, having sent nothing or only a CREATE that stopped on a link, when
 /// the open has to go on its own: more than one read request carries, too
-/// few credits, or a link.
+/// few credits, or a link. With [shareDelete], other clients may delete or
+/// rename the file while it is open.
 @internal
 (Smb2Handle, int, int)? openReadInto(
   Smb2Client client,
@@ -371,6 +372,7 @@ const int _compoundRoom = 4096;
   int address, {
   int offset = 0,
   required int length,
+  bool shareDelete = false,
 }) {
   client._ensureConnected();
   _checkRange(offset, length, path);
@@ -381,7 +383,7 @@ const int _compoundRoom = 4096;
     final n = smb2_open_read(
       ctx,
       _path(path, arena),
-      0,
+      shareDelete ? SMB2_OPEN_SHARE_DELETE : 0,
       offset,
       Pointer<Uint8>.fromAddress(address),
       length,
@@ -412,6 +414,7 @@ const int _compoundRoom = 4096;
 /// in the same request (CREATE and READ in a compound), and the rest is
 /// read through the handle; without it, or when one request cannot carry
 /// that part (or the path is a link), the open goes on its own.
+/// [shareDelete] is that of [openReadInto], for the compound alone.
 @internal
 (Smb2Handle, int, int, int) openReadNative(
   Smb2Client client,
@@ -419,6 +422,7 @@ const int _compoundRoom = 4096;
   int offset = 0,
   required int length,
   bool compound = true,
+  bool shareDelete = false,
 }) {
   if (compound && length > 0) {
     final first = _compoundRead(client, length);
@@ -431,6 +435,7 @@ const int _compoundRoom = 4096;
         head.address,
         offset: offset,
         length: first,
+        shareDelete: shareDelete,
       );
     } catch (_) {
       malloc.free(head);

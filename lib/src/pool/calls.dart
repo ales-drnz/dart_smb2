@@ -331,15 +331,17 @@ mixin _PoolCalls on _PoolCore {
   /// Opens [path] for reading with [length] bytes of it from [offset],
   /// which the open brings when one request carries their first part, and
   /// returns the handle, the bytes (fewer only when the file ends first)
-  /// and the size of the file.
+  /// and the size of the file. With [shareDelete], other clients may delete
+  /// or rename the file while it is open.
   Future<(Smb2PoolHandle, Uint8List, int)> _openRead(
     String path,
     int offset,
     int length, {
+    bool shareDelete = false,
     Smb2CancelToken? cancelToken,
   }) {
     return _dispatch<(Opened, Uint8List), (Smb2PoolHandle, Uint8List, int)>(
-      OpenRead(path, offset, length),
+      OpenRead(path, offset, length, shareDelete: shareDelete),
       (slot, opened) => (
         Smb2PoolHandleInternal.create(
           _self,

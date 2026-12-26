@@ -184,51 +184,19 @@ final class Smb2Client implements Finalizable {
     bool signing = false,
     Smb2Version version = Smb2Version.any,
   }) {
-    final logon = _logonUser(user, password);
-    final ctx = _newContext(
-      user: logon,
+    late List<Smb2ShareInfo> shares;
+    listSharesInto(
+      (found) => shares = found,
+      host: host,
+      user: user,
       password: password,
       domain: domain,
       timeout: timeout,
+      seal: seal,
+      signing: signing,
+      version: version,
     );
-    try {
-      _protect(ctx, seal: seal, signing: signing, version: version);
-      _connectContext(
-        ctx,
-        host: host,
-        share: r'IPC$',
-        user: logon,
-        signing: signing,
-      );
-      try {
-        final reply = smb2_share_enum_sync(
-          ctx,
-          smb2_share_info_level.SMB2_SHARE_INFO_1,
-        );
-        if (reply == nullptr) {
-          throw _error(ctx, 'Share enumeration failed');
-        }
-        try {
-          final count = reply.ref.entries_read;
-          final infos = reply.ref.share_info.info_1;
-          if (count == 0 || infos == nullptr) return const [];
-          return [
-            for (var i = 0; i < count; i++)
-              Smb2ShareInfo(
-                name: _string(infos[i].netname),
-                type: infos[i].type,
-                remark: _string(infos[i].remark),
-              ),
-          ];
-        } finally {
-          smb2_free_data(ctx, reply.cast());
-        }
-      } finally {
-        smb2_disconnect_share(ctx);
-      }
-    } finally {
-      smb2_destroy_context(ctx);
-    }
+    return shares;
   }
 
   // ─── Connection ─────────────────────────────────────────────────────────
@@ -1148,3 +1116,64 @@ const int _seekEnd = 2;
 
 /// Write size when the server reports no MaxWriteSize.
 const int _writeChunkFallback = 1024 * 1024;
+
+/// [Smb2Client.listShares], which gives the shares to [onShares] as soon as
+/// they are here and closes the connection after that.
+@internal
+void listSharesInto(
+  void Function(List<Smb2ShareInfo> shares) onShares, {
+  required String host,
+  required String? user,
+  required String? password,
+  required String? domain,
+  required Duration timeout,
+  required bool seal,
+  required bool signing,
+  required Smb2Version version,
+}) {
+  final logon = _logonUser(user, password);
+  final ctx = _newContext(
+    user: logon,
+    password: password,
+    domain: domain,
+    timeout: timeout,
+  );
+  try {
+    Smb2Client._protect(ctx, seal: seal, signing: signing, version: version);
+    _connectContext(
+      ctx,
+      host: host,
+      share: r'IPC$',
+      user: logon,
+      signing: signing,
+    );
+    try {
+      final reply = smb2_share_enum_sync(
+        ctx,
+        smb2_share_info_level.SMB2_SHARE_INFO_1,
+      );
+      if (reply == nullptr) {
+        throw _error(ctx, 'Share enumeration failed');
+      }
+      try {
+        final count = reply.ref.entries_read;
+        final infos = reply.ref.share_info.info_1;
+        onShares([
+          if (infos != nullptr)
+            for (var i = 0; i < count; i++)
+              Smb2ShareInfo(
+                name: _string(infos[i].netname),
+                type: infos[i].type,
+                remark: _string(infos[i].remark),
+              ),
+        ]);
+      } finally {
+        smb2_free_data(ctx, reply.cast());
+      }
+    } finally {
+      smb2_disconnect_share(ctx);
+    }
+  } finally {
+    smb2_destroy_context(ctx);
+  }
+}

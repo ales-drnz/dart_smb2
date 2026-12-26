@@ -350,12 +350,18 @@ final class _Server {
     switch (r) {
       case Open(:final path):
         return _keep(client.openFile(path));
-      case OpenRead(:final path, :final offset, :final length):
+      case OpenRead(
+        :final path,
+        :final offset,
+        :final length,
+        :final shareDelete,
+      ):
         final (h, address, n, _) = openReadNative(
           client,
           path,
           offset: offset,
           length: length,
+          shareDelete: shareDelete,
         );
         // A short read cuts the bytes the open brought, as it does those of
         // a handle read asked for as far as the file goes.

@@ -13,6 +13,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
 
+import '../ffi/allocate.dart';
 import '../ffi/wake.dart';
 import '../smb2_cancel_token.dart';
 import '../smb2_client.dart';
@@ -347,8 +348,16 @@ final class Smb2Pool extends _PoolCore
   /// Opens [path], runs [body] with the open [Smb2File], and closes it on
   /// every exit path.
   ///
-  /// The size of the file comes with the open. With [knownSize],
-  /// [Smb2File.size] is that one instead; it saves no request.
+  /// The open brings the size of the file and its first [head] bytes, all
+  /// in one round trip, and [Smb2File.read] answers from those bytes. A file
+  /// that another client changes meanwhile keeps showing its old start: with
+  /// a [head] of 0 every read asks the server. The call returns without
+  /// waiting for the server to close the file. Until it has, another client
+  /// can delete or rename the file, but not write over it if it needs the
+  /// file for itself.
+  ///
+  /// With [knownSize], [Smb2File.size] is that one instead; it saves no
+  /// request.
   ///
   /// ```dart
   /// final header = await pool.withFile('Music/song.flac', (file) {
@@ -359,11 +368,35 @@ final class Smb2Pool extends _PoolCore
     String path,
     FutureOr<T> Function(Smb2File file) body, {
     int? knownSize,
+    int head = 16 * 1024,
     Smb2CancelToken? cancelToken,
   }) async {
     final Smb2PoolHandle handle;
     final int size;
-    if (knownSize != null) {
+    Uint8List? first;
+    (Smb2PoolHandle, Uint8List, int)? opened;
+    if (head > 0) {
+      try {
+        // Shared for deletion too: the close is not waited for below, and
+        // until the server has it another client could not delete the file.
+        opened = await _openRead(
+          path,
+          0,
+          head,
+          shareDelete: true,
+          cancelToken: cancelToken,
+        );
+      } on Smb2Exception catch (e) {
+        // Another program has the start of the file locked: it opens all
+        // the same, and the body may want another part of it.
+        if (e.ntStatus != 0xC0000054) rethrow; // FILE_LOCK_CONFLICT
+      }
+    }
+    if (opened != null) {
+      handle = opened.$1;
+      first = opened.$2;
+      size = knownSize ?? opened.$3;
+    } else if (knownSize != null) {
       handle = await openFile(path, cancelToken: cancelToken);
       size = knownSize;
     } else {
@@ -371,12 +404,16 @@ final class Smb2Pool extends _PoolCore
     }
     final T result;
     try {
-      result = await body(Smb2File(this, handle, size, cancelToken));
+      result = await body(Smb2File(this, handle, size, cancelToken, first));
     } catch (_) {
       _closeLater(handle);
       rethrow;
     }
-    await closeHandle(handle);
+    if (first != null) {
+      _closeLater(handle);
+    } else {
+      await closeHandle(handle);
+    }
     return result;
   }
 
@@ -464,17 +501,17 @@ void _listShares(
   final (reply, host, user, password, domain, timeout, seal, signing, version) =
       args;
   try {
-    reply.send(
-      Smb2Client.listShares(
-        host: host,
-        user: user,
-        password: password,
-        domain: domain,
-        timeout: timeout,
-        seal: seal,
-        signing: signing,
-        version: version,
-      ),
+    listSharesInto(
+      // Sent before the logoff, which the caller has no use for.
+      reply.send,
+      host: host,
+      user: user,
+      password: password,
+      domain: domain,
+      timeout: timeout,
+      seal: seal,
+      signing: signing,
+      version: version,
     );
   } on Smb2Exception catch (e) {
     reply.send(e);

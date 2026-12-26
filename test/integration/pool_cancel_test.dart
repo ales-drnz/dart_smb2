@@ -468,7 +468,8 @@ void main() {
         (token, first) => pool.withFile(seedFile, (file) async {
           await file.read(length: 1024);
           first();
-          return file.read(offset: 1024, length: 1024);
+          // Past the start that the open brought.
+          return file.read(offset: 512 * 1024, length: 1024);
         }, cancelToken: token),
       );
     });

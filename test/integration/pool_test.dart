@@ -201,6 +201,29 @@ void main() {
       expect(shares.map((s) => s.name), contains(server.share));
     });
 
+    test('listSharesOn does not wait for the logoff', () async {
+      final proxy = await TcpProxy.start();
+      addTearDown(proxy.close);
+      proxy.onRequest = (data) {
+        // TREE_DISCONNECT, the first request after the listing.
+        if (data.length > 17 && data[16] == 4 && data[17] == 0) {
+          proxy.freeze();
+        }
+      };
+      final clock = Stopwatch()..start();
+      final shares = await Smb2Pool.listSharesOn(
+        host: proxy.host,
+        user: server.user,
+        password: server.password,
+        timeout: const Duration(seconds: 6),
+      );
+      expect(shares.map((s) => s.name), contains(server.share));
+      expect(clock.elapsed, lessThan(const Duration(seconds: 4)));
+      proxy
+        ..onRequest = null
+        ..thaw();
+    });
+
     test('listSharesOn reports the failure of its isolate', () async {
       await expectLater(
         Smb2Pool.listSharesOn(

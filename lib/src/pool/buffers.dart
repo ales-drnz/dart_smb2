@@ -33,6 +33,14 @@ final class NativeChunk {
   final void Function(int address) _free;
   int _holds = 1;
 
+  /// The whole buffer as a list that frees it once collected, made the
+  /// first time the bytes go to a caller of the package ([lend]).
+  Uint8List? _lent;
+
+  /// The lent buffers somebody holds: a worker knows a buffer only by its
+  /// address, so the list must not be collected while it may write there.
+  static final Set<NativeChunk> _lentAndHeld = {};
+
   NativeChunk._(this.address, this.capacity, this._pool, this._free);
 
   /// A buffer of one holder, freed with `free` once released.
@@ -41,11 +49,42 @@ final class NativeChunk {
     this.capacity,
     void Function(int address) free,
   ) : _pool = null,
-      _free = free;
+      _free = free {
+    debugSingles++;
+  }
+
+  /// The buffers of [NativeChunk.single] neither freed nor given to a
+  /// caller yet, in this isolate. For tests.
+  @visibleForTesting
+  static int debugSingles = 0;
 
   /// The first [length] bytes, as a view: valid only while held.
   Uint8List view(int length) =>
       Pointer<Uint8>.fromAddress(address).asTypedList(length);
+
+  /// The first [length] bytes as a list that frees the buffer once it is
+  /// collected: the last holder's way to give the buffer to the caller.
+  Uint8List handOver(int length) {
+    assert(_holds == 1 && _pool == null, 'only a buffer of one holder');
+    _holds = 0;
+    debugSingles--;
+    return Pointer<Uint8>.fromAddress(
+      address,
+    ).asTypedList(length, finalizer: malloc.nativeFree);
+  }
+
+  /// The first [length] bytes for a caller of the package, who may keep the
+  /// list longer than it is told to. It then finds the bytes of a later
+  /// read there, never memory that was freed: from here on the buffer is
+  /// freed with the last list on it.
+  Uint8List lend(int length) {
+    assert(_holds > 0, 'only a held buffer');
+    final all = _lent ??= Pointer<Uint8>.fromAddress(
+      address,
+    ).asTypedList(capacity, finalizer: malloc.nativeFree);
+    _lentAndHeld.add(this);
+    return Uint8List.sublistView(all, 0, length);
+  }
 
   /// Whether some holder has not released it yet.
   bool get isHeld => _holds > 0;
@@ -60,8 +99,10 @@ final class NativeChunk {
   void release() {
     assert(_holds > 0, 'released more often than held');
     if (--_holds > 0) return;
+    _lentAndHeld.remove(this);
     final pool = _pool;
     if (pool == null) {
+      debugSingles--;
       _free(address);
     } else {
       pool._take(this);
@@ -128,6 +169,7 @@ final class ChunkPool {
       if (c.capacity >= capacity && c.capacity <= capacity * 2) {
         _idle.removeAt(i);
         c._holds = 1;
+        if (c._lent != null) NativeChunk._lentAndHeld.add(c);
         debugReused++;
         return c;
       }
@@ -141,17 +183,24 @@ final class ChunkPool {
   /// Frees the idle buffers; those still held are freed when released.
   void close() {
     _closed = true;
-    for (final c in _idle) {
-      _freeAddress(c.address);
-    }
+    _idle.forEach(_drop);
     _idle.clear();
   }
 
   void _take(NativeChunk chunk) {
     if (_closed || _idle.length >= keep) {
-      _freeAddress(chunk.address);
+      _drop(chunk);
     } else {
       _idle.add(chunk);
+    }
+  }
+
+  static void _drop(NativeChunk chunk) {
+    if (chunk._lent == null) {
+      _freeAddress(chunk.address);
+    } else {
+      chunk._lent = null;
+      debugFreed++;
     }
   }
 

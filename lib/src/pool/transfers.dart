@@ -69,7 +69,9 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     Future<void> pump() async {
       Smb2PoolHandle? handle;
       // The reads sent and not yet handed to the listener, in file order.
-      final ahead = Queue<Future<Uint8List>>();
+      final ahead = Queue<Future<FilledChunk>>();
+      // The one taken from there and not handed over yet.
+      Future<FilledChunk>? held;
       try {
         _checkStream(path, chunkSize, start, end);
         unlink = _follow(cancelToken, reads);
@@ -86,30 +88,43 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
         // The read ahead may fail while the chunk before it waits for the
         // listener; mark it observed so the failure is not reported as
         // unhandled. The `await` below still receives it.
-        Future<Uint8List> fetch(int offset) => readFromHandle(
-          opened,
-          offset: offset,
-          length: sizeAt(offset),
-          cancelToken: reads,
-        )..ignore();
+        // Native buffers while they wait: a chunk becomes a list the GC knows
+        // only as the listener gets it (see [NativeChunk.handOver]).
+        Future<FilledChunk> fetch(int offset) {
+          final n = sizeAt(offset);
+          return _onHandle(
+            opened,
+            (id) => ReadHandleInto(id, offset, n),
+            buffer: () =>
+                singleChunk(allocateBytes(n, 'the read', path).address, n),
+            cancelToken: reads,
+          )..ignore();
+        }
+
         var received = 0;
-        if (first.isNotEmpty) ahead.add(Future.value(first));
+        var head = first.isEmpty ? null : first;
         var sent = start + first.length;
         final depth = _streamDepth;
         void refill() {
-          while (ahead.length < depth + (received == 0 ? 1 : 0) &&
-              sent < stop &&
-              !stopped) {
+          while (ahead.length < depth && sent < stop && !stopped) {
             ahead.add(fetch(sent));
             sent += sizeAt(sent);
           }
         }
 
         refill();
-        while (ahead.isNotEmpty) {
-          final chunk = await ahead.removeFirst();
+        while (head != null || ahead.isNotEmpty) {
+          final FilledChunk? filled;
+          if (head == null) {
+            held = ahead.first;
+            filled = await held;
+            unawaited(ahead.removeFirst());
+          } else {
+            filled = null;
+          }
           if (stopped) return;
-          if (chunk.isEmpty) {
+          final size = head?.length ?? filled!.length;
+          if (size == 0) {
             throw _shrank(received, total, path);
           }
           // A chunk waits here while the listener holds the one before, and
@@ -119,12 +134,15 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           }
           if (stopped) return;
           reads.throwIfCancelled(path: path);
-          received += chunk.length;
+          received += size;
           // A short chunk means the file ended early: a read queued after
           // it comes back empty and fails the stream above, and after the
           // last one the check below does.
           refill();
           onProgress?.call(received, total);
+          final chunk = head ?? filled!.chunk.handOver(size);
+          head = null;
+          held = null;
           controller.add(chunk);
         }
         if (received < total) {
@@ -139,8 +157,14 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
       } finally {
         unlink();
         // Reads still in flight when the listener left: drop their results.
+        if (held != null &&
+            !(ahead.isNotEmpty && identical(ahead.first, held))) {
+          ahead.addFirst(held);
+        }
         for (final read in ahead) {
-          read.ignore();
+          unawaited(
+            read.then<void>((f) => f.chunk.release(), onError: (Object _) {}),
+          );
         }
         // Left early: the close may queue behind a read stuck on the network.
         if (handle != null) _closeLater(handle);
@@ -382,6 +406,21 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     await _closeWritten(handle);
     return writer.offset;
   }
+
+  /// Reads [path] in chunks, as [streamFile], into buffers that are used
+  /// again: [onChunk] may read its bytes until its future completes, and
+  /// not after: the next chunks overwrite them. Returns the bytes read.
+  Future<int> readChunks(
+    String path,
+    FutureOr<void> Function(Uint8List bytes) onChunk, {
+    int chunkSize = Smb2Pool.defaultChunkSize,
+    Smb2CancelToken? cancelToken,
+  }) => _readChunks(
+    path,
+    chunkSize: chunkSize,
+    cancelToken: cancelToken,
+    consume: (chunk, _, _) async => onChunk(chunk.chunk.lend(chunk.length)),
+  );
 
   /// Reads [path] as [streamFile] does, with the same reads ahead, into
   /// buffers of the pool's, and hands each chunk in file order to

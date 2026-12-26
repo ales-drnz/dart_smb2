@@ -489,7 +489,15 @@ final class OpenRead extends Request<(Opened, Uint8List)>
   final int length;
 
   /// Opens [path] with [length] bytes of it from [offset].
-  const OpenRead(this.path, this.offset, this.length);
+  const OpenRead(
+    this.path,
+    this.offset,
+    this.length, {
+    this.shareDelete = false,
+  });
+
+  /// Whether other clients may delete or rename the file while it is open.
+  final bool shareDelete;
 }
 
 /// Opens a file for writing.

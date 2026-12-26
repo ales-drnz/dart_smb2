@@ -171,9 +171,14 @@ final class _Async {
         return _admit(c, () => _send(c, (done) => pipeline.list(path, done)));
       case Open(:final path) when c.id != 0:
         return _admit(c, () => _open(c, path));
-      case OpenRead(:final path, :final offset, :final length)
+      case OpenRead(
+            :final path,
+            :final offset,
+            :final length,
+            :final shareDelete,
+          )
           when c.id != 0 && offset >= 0 && length > 0:
-        return _admit(c, () => _openRead(c, path, offset, length));
+        return _admit(c, () => _openRead(c, path, offset, length, shareDelete));
       case ReadFile(:final path) when c.id != 0:
         return _admit(
           c,
@@ -640,7 +645,13 @@ final class _Async {
   /// Queues the [OpenRead] [c], as [Smb2Pipeline.openRead]: answered from
   /// the callback when the compound brought every byte asked for, else
   /// once the rest is read through the handle, as a read of it.
-  bool _openRead(Call c, String path, int offset, int length) => _inFlight(
+  bool _openRead(
+    Call c,
+    String path,
+    int offset,
+    int length,
+    bool shareDelete,
+  ) => _inFlight(
     c,
     (ended) => pipeline.openRead(
       path,
@@ -686,6 +697,7 @@ final class _Async {
         );
       }),
       _ready.add,
+      shareDelete: shareDelete,
     ),
   );
 

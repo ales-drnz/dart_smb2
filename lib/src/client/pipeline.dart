@@ -697,14 +697,16 @@ final class Smb2Pipeline {
   ///
   /// Returns false, with nothing sent, when one request cannot carry the
   /// first part; throws when it cannot be queued. [done] is never called
-  /// then. A link goes on sync, as [readRange].
+  /// then. A link goes on sync, as [readRange]. With [shareDelete], other
+  /// clients may delete or rename the file while it is open.
   bool openRead(
     String path,
     int offset,
     int length,
     void Function(OpenedRead?, Smb2Exception?) done,
-    void Function(void Function() work) later,
-  ) {
+    void Function(void Function() work) later, {
+    bool shareDelete = false,
+  }) {
     _client._ensureConnected();
     _checkRange(offset, length, path);
     if (length == 0) return false;
@@ -778,7 +780,7 @@ final class Smb2Pipeline {
       (name, id) => smb2_open_read_async(
         _client._ctx,
         name,
-        0,
+        shareDelete ? SMB2_OPEN_SHARE_DELETE : 0,
         offset,
         head,
         first,

@@ -12,6 +12,12 @@ import 'package:test/test.dart';
 void main() {
   final epoch = DateTime.fromMicrosecondsSinceEpoch(0, isUtc: true);
 
+  DateTime statTime(int seconds, int nanoseconds) =>
+      DateTime.fromMicrosecondsSinceEpoch(
+        statMicroseconds(seconds, nanoseconds),
+        isUtc: true,
+      );
+
   test('seconds and nanoseconds make a UTC time to the microsecond', () {
     expect(
       statTime(1762560000, 123456789),

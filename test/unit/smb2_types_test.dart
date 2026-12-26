@@ -2,6 +2,8 @@
 // All rights reserved.
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
+import 'dart:isolate';
+
 import 'package:dart_smb2/dart_smb2.dart';
 import 'package:dart_smb2/src/smb2_types.dart' show changePath;
 import 'package:test/test.dart';
@@ -311,6 +313,35 @@ void main() {
       expect(changePath(r'\Music', 'x'), 'Music/x');
       expect(changePath('', 'x'), 'x');
       expect(changePath('Music', ''), 'Music');
+    });
+  });
+
+  group('a listing entry', () {
+    final utc = DateTime.utc(2026, 1, 2, 3, 4, 5, 6, 7);
+    final entry = Smb2DirEntry(
+      name: 'a.flac',
+      stat: Smb2Stat(
+        type: Smb2FileType.link,
+        size: 5,
+        modified: utc,
+        created: DateTime(2026, 1, 2),
+        accessed: utc,
+        changed: utc,
+        attributes: 2,
+        fileId: -1,
+      ),
+    );
+
+    test('goes to another isolate without a copy', () async {
+      final port = ReceivePort();
+      port.sendPort.send(entry);
+      expect(identical(await port.first, entry), isTrue);
+    });
+
+    test('gives back its type and its times, in UTC', () {
+      expect(entry.stat.type, Smb2FileType.link);
+      expect(entry.stat.modified, utc);
+      expect(entry.stat.created, DateTime(2026, 1, 2).toUtc());
     });
   });
 }

@@ -987,6 +987,135 @@ void main() {
     });
   });
 
+  group('the buffers of a stream', () {
+    late String path;
+    late Uint8List data;
+    setUpAll(() {
+      path = scratch.path('native_stream.bin');
+      data = pattern(24 * _mib + 5, 11);
+      final client = connectClient();
+      client
+        ..writeFile(path, data)
+        ..disconnect();
+    });
+
+    test('the chunks read ahead are native until they are delivered', () async {
+      final pool = await connectPool();
+      final before = NativeChunk.debugSingles;
+      try {
+        final got = StreamIterator(pool.streamFile(path));
+        expect(await got.moveNext(), isTrue);
+        // The listener takes its time: two chunks wait, out of the GC's way.
+        await eventually(() => NativeChunk.debugSingles - before == 2);
+        final all = BytesBuilder()..add(got.current);
+        while (await got.moveNext()) {
+          all.add(got.current);
+        }
+        expect(sameBytes(all.takeBytes(), data), isTrue);
+        expect(NativeChunk.debugSingles, before);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('a listener that leaves early leaves no buffer behind', () async {
+      final pool = await connectPool();
+      final before = NativeChunk.debugSingles;
+      try {
+        for (final chunks in [0, 1, 2, 3]) {
+          await pool.streamFile(path).take(chunks).drain<void>();
+          final paused = pool.streamFile(path).listen((_) {});
+          paused.pause();
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          await paused.cancel();
+          final token = Smb2CancelToken();
+          await expectLater(
+            pool.streamFile(path, cancelToken: token).map((c) {
+              token.cancel();
+              return c;
+            }).drain<void>(),
+            throwsType(Smb2ErrorType.cancelled),
+          );
+        }
+        await eventually(() => NativeChunk.debugSingles == before);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+  });
+
+  group('readChunks', () {
+    late String path;
+    late Uint8List data;
+    setUpAll(() {
+      path = scratch.path('chunks.bin');
+      data = pattern(24 * _mib + 5, 13);
+      final client = connectClient();
+      client
+        ..writeFile(path, data)
+        ..disconnect();
+    });
+
+    test('gives every byte in order, from buffers it uses again', () async {
+      final pool = await connectPool();
+      try {
+        final reused = ChunkPool.debugReused;
+        final all = BytesBuilder();
+        var busy = false;
+        final n = await pool.readChunks(path, chunkSize: _mib, (bytes) async {
+          expect(busy, isFalse);
+          busy = true;
+          await Future<void>.delayed(Duration.zero);
+          all.add(bytes);
+          busy = false;
+        });
+        expect(n, data.length);
+        expect(sameBytes(all.takeBytes(), data), isTrue);
+        expect(ChunkPool.debugReused - reused, greaterThan(10));
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
+    test('an error of the callback ends it, and frees the buffers', () async {
+      final pool = await connectPool();
+      final allocated = ChunkPool.debugAllocated;
+      final freed = ChunkPool.debugFreed;
+      try {
+        var calls = 0;
+        await expectLater(
+          pool.readChunks(path, chunkSize: _mib, (_) {
+            if (++calls == 3) throw StateError('boom');
+          }),
+          throwsStateError,
+        );
+        expect(calls, 3);
+        await eventually(() => outstanding(pool, allocated, freed) == 0);
+      } finally {
+        await pool.disconnect();
+      }
+      expect(
+        ChunkPool.debugFreed - freed,
+        ChunkPool.debugAllocated - allocated,
+      );
+    });
+
+    // Freed memory there would end the whole app, not fail the test.
+    test('a list kept after its callback can still be read', () async {
+      final pool = await connectPool();
+      final kept = <Uint8List>[];
+      await pool.readChunks(path, kept.add);
+      await pool.disconnect();
+      var sum = 0;
+      for (final view in kept) {
+        for (var i = 0; i < view.length; i += 4096) {
+          sum += view[i];
+        }
+      }
+      expect(sum, isPositive);
+    });
+  });
+
   group('upload write-ahead', () {
     Future<File> localFile(String name, Uint8List data) async =>
         File('${local.path}/$name')..writeAsBytesSync(data);
