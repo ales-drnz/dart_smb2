@@ -51,4 +51,4 @@ timeout 600 qemu-arm-static -L "$work/sysroot" \
   -E LD_LIBRARY_PATH="$work/app/lib:/lib:/usr/lib:$OVERLAY/usr/lib/arm-linux-gnueabi:$OVERLAY/lib/arm-linux-gnueabi" \
   -E FONTCONFIG_FILE="$OVERLAY/etc/fonts/fonts.conf" -E HOME="$work" \
   "$work/app/headless_embedder" 480 2>&1 | tee run.txt
-grep -q '^SMB2_APP_RESULT PASS linux_arm 17 checks$' run.txt
+grep -q '^SMB2_APP_RESULT PASS linux_arm 19 checks$' run.txt

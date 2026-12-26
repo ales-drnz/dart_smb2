@@ -27,9 +27,9 @@ for _ in $(seq 90); do
   if [ -n "$log" ] && grep -q '^SMB2_APP_RESULT' "$log"; then break; fi
   sleep 2
 done
-if [ -z "$log" ] || ! cat "$log" || ! grep -Eq '^SMB2_APP_RESULT PASS ios_\w+ 17 checks$' "$log"; then
+if [ -z "$log" ] || ! cat "$log" || ! grep -Eq '^SMB2_APP_RESULT PASS ios_\w+ 19 checks$' "$log"; then
   xcrun simctl spawn "$udid" log show --last 5m --style compact \
     --predicate 'process == "Runner"' | tail -100
-  echo "::error::The app did not pass its 17 checks in the Apple TV simulator."
+  echo "::error::The app did not pass its 19 checks in the Apple TV simulator."
   exit 1
 fi

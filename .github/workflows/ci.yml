@@ -668,13 +668,14 @@ jobs:
   # the latest stable instead of FLUTTER_VERSION. For a commit they are Linux
   # apps, and the second warns and never fails the run. The weekly run, or
   # one started with new_apps, also builds them for Android, iOS and Windows,
-  # and fails when one does not build. No cache: each stable
+  # and fails when one does not build. Flutter 3.38.1 does not know the Visual
+  # Studio of windows-2025. No cache: each stable
   # would take 1.6 GB of the 10 the repository has, once per branch.
   canary:
     name: Flutter ${{ matrix.flutter == 'any' && 'latest stable' || matrix.flutter }} (${{ matrix.platform }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ matrix.platform == 'ios' && 'macos-26' || matrix.platform == 'windows' && 'windows-2025' || 'ubuntu-24.04' }}
+    runs-on: ${{ matrix.platform == 'ios' && 'macos-26' || matrix.platform == 'windows' && (matrix.flutter == 'any' && 'windows-2025' || 'windows-2022') || 'ubuntu-24.04' }}
     timeout-minutes: 45
     continue-on-error: ${{ matrix.flutter == 'any' && github.event_name != 'schedule' && !inputs.new_apps }}
     strategy:
