@@ -1420,6 +1420,25 @@ void main() {
       return frames.count - before;
     }
 
+    test('a stream ends without waiting for the close', () async {
+      final path = scratch.path('rt_stream');
+      await pool.writeFile(path, pattern(5000));
+      var got = 0;
+      await far
+          .streamFile(path)
+          .forEach((chunk) {
+            got += chunk.length;
+            // Nothing gets through any more.
+            proxy.freeze();
+          })
+          .timeout(const Duration(seconds: 3));
+      expect(got, 5000);
+      proxy.thaw();
+      // A change of the same pool waits for the close.
+      await far.deleteFile(path);
+      expect(await pool.exists(path), isFalse);
+    });
+
     test('mkdir -p looks no further than the parent that is there', () async {
       final dir = scratch.path('rt_a/b/c');
       await pool.mkdir(dir, recursive: true);

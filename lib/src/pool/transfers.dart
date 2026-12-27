@@ -145,10 +145,10 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           controller.add(chunk);
         }
         if (received < total) throw _shrank(received, total, path);
-        // Read to the end: the stream is done once the file is closed, so
-        // the listener can delete or rename it next.
+        // The stream does not wait for the close: a delete or a rename of the
+        // file by this pool does.
         handle = null;
-        await closeHandle(opened);
+        _closeLater(opened);
       } catch (e, st) {
         if (!stopped) controller.addError(e, st);
       } finally {
