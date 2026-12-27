@@ -1773,8 +1773,12 @@ void main() {
       await pool.mkdir(dir, recursive: true);
       expect(await requests(() => far.mkdir('$dir/new', recursive: true)), 2);
       expect((await pool.stat('$dir/new')).isDirectory, isTrue);
-      // Where more is missing it still finds how much.
-      await far.mkdir('$dir/x/y/z', recursive: true);
+      // Where more is missing it still finds how much, with a look at each
+      // of the four at most, ksmbd's answers included.
+      expect(
+        await requests(() => far.mkdir('$dir/x/y/z', recursive: true)),
+        lessThanOrEqualTo(7),
+      );
       expect((await pool.stat('$dir/x/y/z')).isDirectory, isTrue);
     });
   });

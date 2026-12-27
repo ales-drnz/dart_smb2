@@ -54,8 +54,14 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
         await _run<void>(Mkdir(dir), path: dir, cancelToken: cancelToken);
       } on Smb2Exception catch (e) {
         if (told && i == have + 1 && e.isNotFound) {
-          // The server says that of a missing parent too: look for it.
-          (have, told) = await _existing(parts, have, cancelToken, ask: true);
+          // The server says that of a missing parent too, which the failure
+          // tells is not there: look above it.
+          (have, told) = await _existing(
+            parts,
+            have - 1,
+            cancelToken,
+            ask: true,
+          );
           i = have;
           continue;
         }
