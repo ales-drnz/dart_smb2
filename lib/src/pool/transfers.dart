@@ -326,12 +326,17 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   }
 
   /// Replaces the content of [path] with [chunks], written in order through
-  /// one handle, so only two chunks at most are in memory at a time, and
-  /// returns the bytes written.
+  /// one handle, and returns the bytes written.
   ///
-  /// Each chunk goes to its own offset, so after a network failure the pool
-  /// reconnects, reopens the file (without emptying it again) and writes the
-  /// chunk once more.
+  /// The next chunk is asked for while the server takes the one before.
+  /// Chunks smaller than 1 MiB that come meanwhile go out together, so a
+  /// source of small ones, as a [File] or a web download is, does not wait a
+  /// round trip for each. No more than two writes, and 1 MiB that waits for
+  /// them, are in memory at a time.
+  ///
+  /// Each write goes to its own offset, so after a network failure the pool
+  /// reconnects, reopens the file (without emptying it again) and writes it
+  /// once more.
   ///
   /// [onProgress] gets the bytes the server has taken so far and [length],
   /// the total the caller expects (-1 when not given), after each chunk, as
@@ -1036,7 +1041,11 @@ void _checkChunkSize(int chunkSize, String path) {
 /// Writes through one handle at consecutive offsets, in order, keeping up
 /// to [_ahead] writes sent: with two, the next is queued on the worker
 /// while the server takes the one before. [onProgress] gets the bytes the
-/// server has taken, write by write in file order.
+/// server has taken, piece by piece in file order.
+///
+/// Small pieces do not wait a round trip each: those that come while a write
+/// is on its way go out together once it is back, or once they make
+/// [_joined] bytes.
 ///
 /// Each write is repeated after a network failure as
 /// [_PoolCore._onHandle] repeats it, at its own offset, so the writes
@@ -1060,26 +1069,74 @@ final class _Sequential {
   final void Function(int sent, int total)? onProgress;
   final Smb2CancelToken? cancelToken;
 
-  /// The writes sent and not yet taken, with the offset each ends at.
-  final Queue<(Future<void>, int)> _sent = Queue();
+  /// The writes sent and not yet taken, with the offsets their pieces end
+  /// at.
+  final Queue<(Future<void>, List<int>)> _sent = Queue();
+
+  /// How many of [_sent] the server has not answered.
+  int _inFlight = 0;
+
+  /// The pieces that wait for the write in flight, one after the other in a
+  /// buffer of the pool's, their bytes and the offsets they end at.
+  NativeChunk? _waiting;
+  int _waitingLength = 0;
+  List<int> _waitingEnds = [];
+
+  /// Whether a write failed, which the next piece finds out.
+  bool _failed = false;
+
+  /// Whether the writer was given up: nothing more is sent.
+  bool _dropped = false;
 
   /// Where the next write goes: the bytes sent so far.
   int offset = 0;
 
-  /// Writes a copy of [data], made now, so the caller may reuse it.
+  /// Writes a copy of [data], made now, so the caller may reuse it;
+  /// completes once there is room for more.
   Future<void> addBytes(Uint8List data) {
-    final chunk = _native(data);
-    try {
-      return addChunk(chunk, data.length);
-    } finally {
-      chunk.release();
+    cancelToken?.throwIfCancelled(path: _handle.path);
+    if (_waitingLength + data.length > _joined) _sendWaiting();
+    if (data.length >= _joined || (_inFlight == 0 && _waiting == null)) {
+      final chunk = _native(data);
+      try {
+        _send(chunk, data.length, [offset + data.length]);
+      } finally {
+        chunk.release();
+      }
+      // A small one leaves room for those that wait behind it.
+      return _settle(data.length >= _joined ? _ahead - 1 : 1);
     }
+    final waiting = _waiting ??= _pool._chunks.acquire(_joined);
+    waiting.view(_joined).setAll(_waitingLength, data);
+    _waitingLength += data.length;
+    _waitingEnds.add(offset + _waitingLength);
+    return _settle(_failed ? 0 : 1);
   }
 
   /// Writes the first [length] bytes of [chunk], which it holds until the
   /// write is done; completes once no more than [_ahead] - 1 writes are
   /// left in flight.
   Future<void> addChunk(NativeChunk chunk, int length) {
+    _send(chunk, length, [offset + length]);
+    return _settle(_ahead - 1);
+  }
+
+  /// Sends the pieces that wait, if any.
+  void _sendWaiting() {
+    final chunk = _waiting;
+    if (chunk == null) return;
+    final length = _waitingLength, ends = _waitingEnds;
+    _waiting = null;
+    _waitingLength = 0;
+    _waitingEnds = [];
+    try {
+      _send(chunk, length, ends);
+    } finally {
+      chunk.release();
+    }
+  }
+
+  void _send(NativeChunk chunk, int length, List<int> ends) {
     cancelToken?.throwIfCancelled(path: _handle.path);
     final at = offset;
     chunk.hold();
@@ -1093,27 +1150,53 @@ final class _Sequential {
           cancelToken: cancelToken,
         )
         .whenComplete(chunk.release);
+    _inFlight++;
     offset += length;
-    // Observed now; the `await` in [_settle] still receives its failure.
-    _sent.add((write..ignore(), offset));
-    return _settle(_ahead - 1);
+    // Observed here; the `await` in [_settle] still receives its failure.
+    unawaited(
+      write.then((_) => _answered(true), onError: (_) => _answered(false)),
+    );
+    _sent.add((write, ends));
+  }
+
+  /// A write is over: once the server has [taken] it, what came meanwhile
+  /// goes next.
+  void _answered(bool taken) {
+    _inFlight--;
+    _failed |= !taken;
+    final stopped = _failed || _dropped || (cancelToken?.isCancelled ?? false);
+    if (_inFlight == 0 && !stopped) _sendWaiting();
   }
 
   /// Waits until every write is taken.
-  Future<void> flush() => _settle(0);
+  Future<void> flush() {
+    _sendWaiting();
+    return _settle(0);
+  }
 
-  /// Forgets the writes still in flight, after a failure.
-  void drop() => _sent.clear();
+  /// Forgets the writes still in flight and those that wait, after a
+  /// failure.
+  void drop() {
+    _dropped = true;
+    _sent.clear();
+    _waiting?.release();
+    _waiting = null;
+  }
 
   Future<void> _settle(int left) async {
     while (_sent.length > left) {
-      final (write, end) = _sent.first;
+      final (write, ends) = _sent.first;
       await write;
       _sent.removeFirst();
-      onProgress?.call(end, total);
+      for (final end in ends) {
+        onProgress?.call(end, total);
+      }
     }
   }
 }
+
+/// The most bytes of small pieces that go out in one write.
+const int _joined = 1024 * 1024;
 
 /// A read of [path] that ended at [received] of the [size] bytes its open
 /// gave: the file was cut meanwhile.

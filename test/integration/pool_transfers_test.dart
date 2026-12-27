@@ -1439,6 +1439,69 @@ void main() {
       expect(await pool.exists(path), isFalse);
     });
 
+    test('small pieces go out together while a write is on its way', () async {
+      final path = scratch.path('rt_pieces');
+      final data = pattern(4 * _mib + 7, 3);
+      final slow = await TcpProxy.start();
+      addTearDown(slow.close);
+      slow.requestDelay = const Duration(milliseconds: 50);
+      final late = await connectPool(workers: 1, host: slow.host);
+      addTearDown(late.disconnect);
+      final sent = _Frames();
+      slow.onRequest = sent.add;
+      // A source that uses one list for all its pieces.
+      final piece = Uint8List(32 * 1024);
+      Stream<Uint8List> pieces() async* {
+        for (var at = 0; at < data.length; at += piece.length) {
+          final n = min(piece.length, data.length - at);
+          piece.setRange(0, n, data, at);
+          yield Uint8List.sublistView(piece, 0, n);
+        }
+      }
+
+      final progress = <int>[];
+      final n = await late.streamWrite(
+        path,
+        pieces(),
+        onProgress: (sent, _) => progress.add(sent),
+      );
+      expect(n, data.length);
+      expect(await pool.readFile(path), data);
+      // 129 pieces, and the progress still tells of each.
+      expect(sent.count, lessThan(60));
+      expect(progress, hasLength(129));
+      expect(progress.last, data.length);
+      expect(poolChunks(late).idle, lessThanOrEqualTo(4));
+    });
+
+    test('a write that fails ends a source of small pieces soon', () async {
+      final path = scratch.path('rt_fails');
+      final late = await connectPool(
+        workers: 1,
+        host: proxy.host,
+        resumeWithin: Duration.zero,
+      );
+      addTearDown(late.disconnect);
+      var given = 0;
+      Stream<Uint8List> pieces() async* {
+        for (; given < 200; given++) {
+          if (given == 5) {
+            proxy
+              ..mode = ProxyMode.refuse
+              ..drop();
+          }
+          yield Uint8List(100);
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+      }
+
+      await expectLater(
+        late.streamWrite(path, pieces()),
+        throwsA(isA<Smb2Exception>()),
+      );
+      expect(given, lessThan(50));
+    });
+
     test('a small file is copied in one batch', () async {
       final from = scratch.path('rt_from'), to = scratch.path('rt_to');
       final data = pattern(20000, 5);
