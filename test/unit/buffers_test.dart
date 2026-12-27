@@ -109,6 +109,21 @@ void main() {
     expect(ChunkPool.debugFreed - freed, 2);
   });
 
+  test('the idle buffers go once no transfer used one for a while', () {
+    pool.acquire(64).release();
+    pool.freeUnused();
+    expect(pool.idle, 1);
+    final held = pool.acquire(4096);
+    pool
+      ..freeUnused()
+      ..freeUnused();
+    expect(pool.idle, 0);
+    expect(ChunkPool.debugFreed - freed, 1);
+    // One still held is not touched, and comes back.
+    held.release();
+    expect(pool.idle, 1);
+  });
+
   test('a buffer released after the pool closed is freed', () {
     final chunk = pool.acquire(64);
     pool.close();

@@ -953,6 +953,25 @@ void main() {
       }
     });
 
+    test('those of a transfer long over are freed', () async {
+      final pool = await connectPool(idleCheck: const Duration(seconds: 1));
+      try {
+        final path = scratch.path('nbi');
+        final out = '${local.path}/nbi';
+        await pool.writeFile(path, pattern(6 * _mib));
+        await pool.downloadToFile(path, out, chunkSize: _mib);
+        expect(poolChunks(pool).idle, greaterThan(0));
+        await eventually(() => poolChunks(pool).idle == 0);
+        // An app that goes to the background keeps none.
+        await pool.downloadToFile(path, out, chunkSize: _mib);
+        expect(poolChunks(pool).idle, greaterThan(0));
+        pool.pauseChecks();
+        expect(poolChunks(pool).idle, 0);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
     test('a cancelled download frees nothing a worker still fills', () async {
       final pool = await connectPool();
       try {

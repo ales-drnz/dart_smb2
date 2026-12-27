@@ -155,6 +155,9 @@ final class ChunkPool {
   final List<NativeChunk> _idle = [];
   bool _closed = false;
 
+  /// Whether a buffer was lent or came back since the last [freeUnused].
+  bool _used = false;
+
   /// A pool that keeps up to [keep] idle buffers.
   ChunkPool({this.keep = 4});
 
@@ -177,6 +180,7 @@ final class ChunkPool {
 
   /// A buffer of at least [capacity] bytes, held once by the caller.
   NativeChunk acquire(int capacity) {
+    _used = true;
     for (var i = _idle.length - 1; i >= 0; i--) {
       final c = _idle[i];
       // Not a much larger one: a small transfer would pin it.
@@ -197,11 +201,23 @@ final class ChunkPool {
   /// Frees the idle buffers; those still held are freed when released.
   void close() {
     _closed = true;
+    freeIdle();
+  }
+
+  /// Frees the idle buffers; the next transfer makes its own.
+  void freeIdle() {
     _idle.forEach(_drop);
     _idle.clear();
   }
 
+  /// [freeIdle], unless a transfer used a buffer since the last call.
+  void freeUnused() {
+    if (!_used) freeIdle();
+    _used = false;
+  }
+
   void _take(NativeChunk chunk) {
+    _used = true;
     if (_closed || _idle.length >= keep) {
       _drop(chunk);
     } else {

@@ -103,7 +103,7 @@ abstract class _PoolCore {
   /// Starts the checks of the idle workers' connections: one that has had
   /// nothing to do for [ConnectParams.idleCheck] gets a [Probe], and a
   /// network failure of it reconnects its slot, before a call finds the
-  /// connection dead.
+  /// connection dead. The buffers of transfers long over go too.
   void _startIdleChecks() {
     final every = _params.idleCheck;
     if (every <= Duration.zero || !Smb2Pool.debugIdleTimer) return;
@@ -111,6 +111,7 @@ abstract class _PoolCore {
       for (final slot in _slots) {
         if (slot.worker.idleFor >= every) _probe(slot).ignore();
       }
+      _chunks.freeUnused();
     });
   }
 
