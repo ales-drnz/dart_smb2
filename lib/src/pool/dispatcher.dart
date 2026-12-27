@@ -1107,11 +1107,19 @@ abstract class _PoolCore {
   }
 
   /// Waits for [removal], the clean-up after [error]; after a cancellation
-  /// for [_settleLimit] at most, and it goes on alone.
-  Future<void> _cleanedUp(Future<void> removal, Object error) =>
-      error is Smb2Exception && error.isCancelled
-      ? removal.timeout(_settleLimit, onTimeout: () {})
-      : removal;
+  /// until [_settleLimit] from it at most, and it goes on alone.
+  Future<void> _cleanedUp(
+    Future<void> removal,
+    Object error,
+    Smb2CancelToken? cancelToken,
+  ) {
+    if (error is! Smb2Exception || !error.isCancelled) return removal;
+    final left = _settleLimit - (cancelToken?.cancelledFor ?? Duration.zero);
+    return removal.timeout(
+      left.isNegative ? Duration.zero : left,
+      onTimeout: () {},
+    );
+  }
 
   /// Removes the [_leftovers], now that a worker is connected.
   void _removeLeftovers() {

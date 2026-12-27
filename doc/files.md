@@ -116,7 +116,7 @@ Most servers can copy a file by themselves. The data then does not pass through 
 
 <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/copy.svg" width="100%" alt="The server copies up to 16 chunks of 1 MiB for each request, to a temporary file that is then renamed. If it cannot, your app reads and writes the data in chunks of 4 MiB. Of a 48 MiB file nothing crosses the network in the first case, 96 MiB in the second."></picture>
 
-If the destination exists, `copy` fails with `alreadyExists`. Pass `overwrite: true` to replace it. The old file stays until the new one is complete, so a copy that fails or is cancelled does no harm.
+If the destination exists, `copy` fails with `alreadyExists`. Pass `overwrite: true` to replace it. The old file stays until the new one is complete, so a copy that fails or is cancelled does no harm. One exception: a file of up to 1 MiB may be in place already when `onProgress` throws, or when you cancel and the server has stopped answering.
 
 For a folder, use `copyTree`:
 

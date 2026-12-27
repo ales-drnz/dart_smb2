@@ -42,6 +42,7 @@ import 'smb2_exception.dart';
 final class Smb2CancelToken {
   final Completer<void> _cancelled = Completer<void>();
   final Set<_Listener> _listeners = {};
+  final Stopwatch _since = Stopwatch();
   Object? _reason;
 
   /// Creates a token that has not been cancelled yet.
@@ -53,6 +54,10 @@ final class Smb2CancelToken {
   /// The value passed to [cancel], if any.
   Object? get reason => _reason;
 
+  /// How long ago [cancel] was called; zero before.
+  @internal
+  Duration get cancelledFor => _since.elapsed;
+
   /// Completes when [cancel] is called.
   Future<void> get whenCancelled => _cancelled.future;
 
@@ -60,6 +65,7 @@ final class Smb2CancelToken {
   void cancel([Object? reason]) {
     if (_cancelled.isCompleted) return;
     _reason = reason;
+    _since.start();
     _cancelled.complete();
     final listeners = _listeners.toList();
     _listeners.clear();

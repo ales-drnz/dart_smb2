@@ -1356,7 +1356,6 @@ void main() {
         final data = pattern(8 * _mib + 7, 4);
         final file = await localFile('wan', data);
         final spawns = Worker.debugSpawns;
-        var failed = false;
         var armed = false;
         final progress = <int>[];
         final n = await pool.uploadFile(
@@ -1365,10 +1364,9 @@ void main() {
           chunkSize: _mib,
           onProgress: (sent, _) {
             progress.add(sent);
-            if (failed) return;
-            failed = true;
-            // The worker with the write sent ahead: the write after it
-            // fails as a dropped connection would.
+            if (armed) return;
+            // The worker with the write sent ahead, once there is one: the
+            // write after it fails as a dropped connection would.
             for (final w in poolWorkers(pool)) {
               if (w.load > 0) {
                 armed = true;
@@ -1444,6 +1442,16 @@ void main() {
       final before = frames.count;
       await call();
       return frames.count - before;
+    }
+
+    /// A pool of one worker, whose requests reach the server late.
+    Future<Smb2Pool> slowPool() async {
+      final slow = await TcpProxy.start();
+      addTearDown(slow.close);
+      slow.requestDelay = const Duration(milliseconds: 50);
+      final late = await connectPool(workers: 1, host: slow.host);
+      addTearDown(late.disconnect);
+      return late;
     }
 
     test('a stream ends without waiting for the close', () async {
@@ -1530,26 +1538,113 @@ void main() {
       expect(given, lessThan(50));
     });
 
-    test('a source that fails leaves what it gave before', () async {
-      final path = scratch.path('rt_cut');
-      final slow = await TcpProxy.start();
-      addTearDown(slow.close);
-      slow.requestDelay = const Duration(milliseconds: 50);
-      final late = await connectPool(workers: 1, host: slow.host);
+    for (final cut in [false, true]) {
+      test('a source that fails${cut ? ' as the line drops' : ''} leaves what '
+          'it gave before', () async {
+        final path = scratch.path('rt_cut$cut');
+        final slow = await TcpProxy.start();
+        addTearDown(slow.close);
+        slow.requestDelay = const Duration(milliseconds: 50);
+        final late = await connectPool(workers: 3, host: slow.host);
+        addTearDown(late.disconnect);
+        Stream<Uint8List> pieces() async* {
+          for (var i = 0; i < 10; i++) {
+            yield Uint8List(10000)..fillRange(0, 10000, 0x41 + i);
+          }
+          if (cut) slow.drop();
+          throw const FormatException('cut');
+        }
+
+        final progress = <int>[];
+        await expectLater(
+          late.streamWrite(
+            path,
+            pieces(),
+            onProgress: (sent, _) => progress.add(sent),
+          ),
+          throwsFormatException,
+        );
+        // All of it, as soon as the call has failed.
+        expect(await pool.fileSize(path), 100000);
+        expect((await pool.readFile(path)).last, 0x41 + 9);
+        expect(progress.last, 100000);
+      });
+    }
+
+    test('a source that fails on a silent line does not hold the call '
+        'for long', () async {
+      final late = await connectPool(workers: 1, host: proxy.host);
       addTearDown(late.disconnect);
       Stream<Uint8List> pieces() async* {
-        for (var i = 0; i < 10; i++) {
-          yield Uint8List(10000)..fillRange(0, 10000, 0x41 + i);
-        }
+        yield Uint8List(100);
+        proxy.freeze();
+        yield Uint8List(100);
         throw const FormatException('cut');
       }
 
+      final watch = Stopwatch()..start();
       await expectLater(
-        late.streamWrite(path, pieces()),
+        late.streamWrite(scratch.path('rt_mute'), pieces()),
         throwsFormatException,
       );
-      await eventually(() async => await pool.fileSize(path) == 100000);
-      expect((await pool.readFile(path)).last, 0x41 + 9);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 8)));
+      proxy.thaw();
+    });
+
+    test('a cancel by the progress ends the progress', () async {
+      final late = await slowPool();
+      final token = Smb2CancelToken();
+      final progress = <int>[];
+      await expectLater(
+        late.streamWrite(
+          scratch.path('rt_stop'),
+          Stream.fromIterable([for (var i = 0; i < 6; i++) Uint8List(1000)]),
+          cancelToken: token,
+          onProgress: (sent, _) {
+            progress.add(sent);
+            if (progress.length == 2) token.cancel();
+          },
+        ),
+        throwsType(Smb2ErrorType.cancelled),
+      );
+      expect(progress, [1000, 2000]);
+    });
+
+    test('a piece that waits goes once the write is back', () async {
+      final late = await slowPool();
+      final all = Completer<void>();
+      Stream<Uint8List> pieces() async* {
+        yield Uint8List(100);
+        yield Uint8List(100);
+        // Nothing more comes until the server has both.
+        await all.future;
+      }
+
+      final n = await late
+          .streamWrite(
+            scratch.path('rt_waits'),
+            pieces(),
+            onProgress: (sent, _) {
+              if (sent == 200) all.complete();
+            },
+          )
+          .timeout(const Duration(seconds: 5));
+      expect(n, 200);
+    });
+
+    test('the pieces that wait are let go when the write fails', () async {
+      final late = await slowPool();
+      final allocated = ChunkPool.debugAllocated;
+      final freed = ChunkPool.debugFreed;
+      await expectLater(
+        late.streamWrite(
+          scratch.path('rt_let_go'),
+          Stream.fromIterable([for (var i = 0; i < 6; i++) Uint8List(1000)]),
+          onProgress: (_, _) => throw const FormatException('stop'),
+        ),
+        throwsFormatException,
+      );
+      await eventually(() async => outstanding(late, allocated, freed) == 0);
     });
 
     test('a source may wait for the progress of what it gave', () async {
@@ -1597,35 +1692,80 @@ void main() {
       final from = scratch.path('rt_from'), to = scratch.path('rt_to');
       final data = pattern(20000, 5);
       await pool.writeFile(from, data);
-      final slow = await TcpProxy.start();
-      addTearDown(slow.close);
-      slow.requestDelay = const Duration(milliseconds: 150);
-      final late = await connectPool(workers: 1, host: slow.host);
-      addTearDown(late.disconnect);
-      await late.exists(from);
       final copies = Smb2Pool.debugServerCopies;
       final progress = <(int, int)>[];
-      final watch = Stopwatch()..start();
-      final n = await late.copy(
-        from,
-        to,
-        onProgress: (copied, total) => progress.add((copied, total)),
+      final n = await requests(
+        () => far.copy(
+          from,
+          to,
+          onProgress: (copied, total) => progress.add((copied, total)),
+        ),
       );
-      // Four round trips or five; one step after the other takes 1200 ms.
-      // ksmbd took 1100 ms in the CI: the limit is for the others.
-      if (server.kind != ServerKind.ksmbd) {
-        expect(watch.elapsedMilliseconds, lessThan(1000));
-      }
-      expect(n, data.length);
+      // Seven with Samba, and nine one step after the other.
+      expect(n, lessThan(9));
       expect(progress, [(data.length, data.length)]);
       expect(Smb2Pool.debugServerCopies - copies, 1);
       expect(await pool.readFile(to), data);
       expect(await parts(pool, scratch.dir), isEmpty);
       await expectLater(
-        late.copy(from, to),
+        far.copy(from, to),
         throwsType(Smb2ErrorType.alreadyExists),
       );
     });
+
+    test('a small copy that the server refuses is made all the same', () async {
+      final from = scratch.path('rt_ref'), to = scratch.path('rt_ref_to');
+      final data = pattern(20000, 6);
+      await pool.writeFile(from, data);
+      final late = await connectPool();
+      addTearDown(late.disconnect);
+      for (final w in poolWorkers(late)) {
+        await w.refuseCopy();
+      }
+      expect(await late.copy(from, to), data.length);
+      expect(await pool.readFile(to), data);
+    });
+
+    test('a small copy into a missing directory fails', () async {
+      final from = scratch.path('rt_lost');
+      await pool.writeFile(from, pattern(20000, 6));
+      await expectLater(
+        pool.copy(from, scratch.path('rt_none/to')),
+        throwsType(Smb2ErrorType.notFound),
+      );
+    });
+
+    for (final upload in [false, true]) {
+      test('a small ${upload ? 'upload over a file' : 'copy'} cancelled on a '
+          'silent line ends in 5 seconds', () async {
+        final from = scratch.path('rt_s$upload'), to = '${from}_to';
+        final data = pattern(5000, 7);
+        await pool.writeFile(from, data);
+        if (upload) await pool.writeFile(to, data);
+        final file = File('${local.path}/rt_s')..writeAsBytesSync(data);
+        final late = await connectPool(workers: 1, host: proxy.host);
+        addTearDown(late.disconnect);
+        addTearDown(proxy.releaseReplies);
+        final silent = Completer<void>();
+        proxy.onRequest = (bytes) {
+          // The names are in UTF-16.
+          final text = String.fromCharCodes(bytes.where((b) => b != 0));
+          if (silent.isCompleted || !text.contains('.part-')) return;
+          proxy.holdReplies();
+          silent.complete();
+        };
+        final token = Smb2CancelToken();
+        final call = upload
+            ? late.uploadFile(file.path, to, cancelToken: token)
+            : late.copy(from, to, cancelToken: token);
+        final ends = expectLater(call, throwsType(Smb2ErrorType.cancelled));
+        await silent.future;
+        final watch = Stopwatch()..start();
+        token.cancel();
+        await ends;
+        expect(watch.elapsed, lessThan(const Duration(seconds: 8)));
+      });
+    }
 
     test('mkdir -p looks no further than the parent that is there', () async {
       final dir = scratch.path('rt_a/b/c');

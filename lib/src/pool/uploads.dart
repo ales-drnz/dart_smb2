@@ -22,8 +22,8 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
   /// round trip for each. No more than two writes, and 256 KiB that wait for
   /// them, are in memory at a time.
   ///
-  /// When [chunks] ends with an error the call fails with it, and the server
-  /// gets what came before.
+  /// When [chunks] ends with an error the call fails with it, once the server
+  /// has what came before, for which it waits 5 seconds at most.
   ///
   /// Each write goes to its own offset, so after a network failure the pool
   /// reconnects, reopens the file (without emptying it again) and writes it
@@ -54,7 +54,14 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
       } catch (_) {
         final stalled = writer.stalled;
         final cancelled = cancelToken?.isCancelled ?? false;
-        if (!stalled && !cancelled && !writer.failed) writer.sendWaiting();
+        if (!stalled && !cancelled && !writer.failed) {
+          // The handle stays open meanwhile, so what a network failure lost
+          // is written again. A failure here does not hide the source's.
+          await writer
+              .flush()
+              .timeout(_settleLimit, onTimeout: () {})
+              .catchError((Object _) {});
+        }
         final end = source.cancel();
         // A source that stalls may not end either: the call does not wait
         // for it.
@@ -113,11 +120,11 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
   ///
   /// The file is read in chunks of [chunkSize] and written to a temporary
   /// file next to [path] (`<path>.part-<random>`, a long name cut to fit),
-  /// which replaces [path] only once complete (a rename with `overwrite`), so readers of [path]
-  /// never see half a file. A failure or a cancellation through
-  /// [cancelToken] removes the temporary file and throws; [path] is left as
-  /// it was. [onProgress] gets the bytes the server has taken and the file
-  /// size after each chunk.
+  /// which replaces [path] only once complete (a rename with `overwrite`),
+  /// so readers of [path] never see half a file. A failure or a cancellation
+  /// through [cancelToken] removes the temporary file and throws; [path] is
+  /// left as it was. [onProgress] gets the bytes the server has taken and the
+  /// file size after each chunk.
   ///
   /// A file of one chunk, up to 1 MiB, that is new on the share goes in one
   /// request instead, straight to [path]: nobody can open it before it is
@@ -348,7 +355,7 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
       }
       return result;
     } catch (e) {
-      if (!_closed) await _cleanedUp(_removePart(part), e);
+      if (!_closed) await _cleanedUp(_removePart(part), e, cancelToken);
       rethrow;
     }
   });
@@ -367,12 +374,13 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
   /// data is copied and again at the final rename. [onProgress] gets the
   /// bytes copied so far and the size of [source], after each request. A
   /// failure or a cancellation removes the temporary file and leaves
-  /// [destination] as it was.
+  /// [destination] as it was, but for the small files below.
   ///
   /// A file of up to 1 MiB is copied and put in place by requests sent
-  /// together. A cancellation meanwhile waits for them, 5 seconds at most;
-  /// only when the server answers nothing for those 5 seconds may the call
-  /// fail and the copy be made all the same.
+  /// together. A cancellation meanwhile waits for them, 5 seconds at most.
+  /// Only when the server answers nothing for those 5 seconds, or
+  /// [onProgress] throws, may the call fail and the copy be made all the
+  /// same.
   Future<int> copy(
     String source,
     String destination, {
@@ -444,7 +452,9 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
       );
     } catch (e) {
       // Cancelled, or no connection left: as below.
-      if (!_closed) await _cleanedUp(_removeParts(parts), e);
+      if (!_closed) {
+        await _cleanedUp(_removeParts(parts), e, cancelToken);
+      }
       rethrow;
     }
     if (not != null) {
@@ -726,9 +736,12 @@ final class _Sequential {
     _inFlight--;
     write.taken = true;
     if (_dropped || failed) return;
+    final wasCancelled = _cancelled;
     try {
       while (_sent.isNotEmpty && _sent.first.taken) {
         for (final end in _sent.removeFirst().ends) {
+          // [onProgress] cancelled: it is told no more.
+          if (!wasCancelled) cancelToken?.throwIfCancelled(path: _handle.path);
           onProgress?.call(end, total);
         }
       }
