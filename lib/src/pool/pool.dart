@@ -32,6 +32,7 @@ export 'handle.dart' show Smb2File, Smb2PoolHandle;
 
 part 'calls.dart';
 part 'dispatcher.dart';
+part 'logins.dart';
 part 'paths.dart';
 part 'server_copy.dart';
 part 'transfers.dart';
@@ -64,7 +65,13 @@ part 'watch_stream.dart';
 ///
 /// {@category Connection}
 final class Smb2Pool extends _PoolCore
-    with _PoolCalls, _PoolServerCopy, _PoolTransfers, _PoolTrees, _PoolWatch {
+    with
+        _PoolLogins,
+        _PoolCalls,
+        _PoolServerCopy,
+        _PoolTransfers,
+        _PoolTrees,
+        _PoolWatch {
   Smb2Pool._(super._slots, super._params, super._board);
 
   /// Connects [workers] worker isolates to [share] on [host].
