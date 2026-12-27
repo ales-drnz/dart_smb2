@@ -1786,36 +1786,42 @@ void main() {
       expect(await parts(pool, scratch.dir), isEmpty);
     });
 
-    test('a small copy over a file in use fails, and is not made again '
-        'to tell', () async {
-      final from = scratch.path('rt_busy'), to = scratch.path('rt_busy_to');
-      final data = pattern(20000, 6);
-      await pool.writeFile(from, data);
-      await pool.writeFile(to, pattern(10));
-      // The server copies, as this one shows.
-      await far.copy(from, '${to}2');
-      final held = await pool.openFileWrite(to);
-      expect(
-        await requests(
-          () => expectLater(
-            far.copy(from, to, overwrite: true),
-            throwsA(
-              isA<Smb2Exception>().having(
-                (e) => e.type,
-                'type',
-                anyOf(Smb2ErrorType.inUse, Smb2ErrorType.accessDenied),
+    test(
+      'a small copy over a file in use fails, and is not made again '
+      'to tell',
+      () async {
+        final from = scratch.path('rt_busy'), to = scratch.path('rt_busy_to');
+        final data = pattern(20000, 6);
+        await pool.writeFile(from, data);
+        await pool.writeFile(to, pattern(10));
+        // The server copies, as this one shows.
+        await far.copy(from, '${to}2');
+        final held = await pool.openFileWrite(to);
+        expect(
+          await requests(
+            () => expectLater(
+              far.copy(from, to, overwrite: true),
+              throwsA(
+                isA<Smb2Exception>().having(
+                  (e) => e.type,
+                  'type',
+                  anyOf(Smb2ErrorType.inUse, Smb2ErrorType.accessDenied),
+                ),
               ),
             ),
           ),
-        ),
-        lessThanOrEqualTo(server.kind == ServerKind.ksmbd ? 14 : 11),
-      );
-      await pool.closeHandle(held);
-      expect(await pool.fileSize(to), 10);
-      expect(await parts(pool, scratch.dir), isEmpty);
-      await far.copy(from, to, overwrite: true);
-      expect(await pool.readFile(to), data);
-    });
+          lessThanOrEqualTo(11),
+        );
+        await pool.closeHandle(held);
+        expect(await pool.fileSize(to), 10);
+        expect(await parts(pool, scratch.dir), isEmpty);
+        await far.copy(from, to, overwrite: true);
+        expect(await pool.readFile(to), data);
+      },
+      skip: server.kind == ServerKind.ksmbd
+          ? 'ksmbd replaces a file in use'
+          : null,
+    );
 
     test('calls next to a stream of small pieces do not wait behind larger '
         'writes', () async {
