@@ -531,6 +531,10 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           # On Windows the download takes no longer than the cache.
           cache: ${{ matrix.name != 'Windows' }}
+      # flutter test missed the app on the simulator (flutter/flutter#181771).
+      - name: Flutter's fix for the iOS simulator
+        if: matrix.name == 'iOS'
+        run: .github/scripts/patch_flutter.sh .github/patches/flutter-193142.patch
       - uses: ./.github/actions/libsmb2-from-run
         with:
           run-id: ${{ needs.changes.outputs.run }}

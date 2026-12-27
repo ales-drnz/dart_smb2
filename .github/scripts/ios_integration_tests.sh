@@ -5,10 +5,12 @@
 #
 # flutter test sometimes misses the app's VM service URL on an iOS
 # simulator and then waits forever after the build
-# (https://github.com/flutter/flutter/issues/181771, fix pending in
-# https://github.com/flutter/flutter/pull/193142). When no test has started
-# GRACE seconds after the build, the attempt is stopped and retried, up to
-# 3 attempts. An attempt whose build ends on "No Xcode build settings have
+# (https://github.com/flutter/flutter/issues/181771). The CI applies its fix
+# (https://github.com/flutter/flutter/pull/193142) until a stable release has
+# it; this is the net below. When no test has started GRACE seconds (120)
+# after the build, the attempt is stopped and retried, up to 3 attempts. The
+# reporter is the one that names a test as it starts; that of GitHub Actions
+# names it when it ends. An attempt whose build ends on "No Xcode build settings have
 # been found", where xcodebuild -showBuildSettings did not answer in time on
 # the runner (CI 49410819383 and 49423096260, no compile error), is retried
 # too. A run that starts and fails still fails the job.
@@ -18,13 +20,13 @@ set -uo pipefail
 
 udid=$1
 shift
-grace=${GRACE:-180}
+grace=${GRACE:-120}
 app=com.alesdrnz.dartSmb2TestApp
 
 attempt() {
   local log pid built=""
   log=$(mktemp)
-  (flutter test integration_test -d "$udid" "$@" 2>&1 | tee "$log") &
+  (flutter test --reporter expanded integration_test -d "$udid" "$@" 2>&1 | tee "$log") &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if [ -z "$built" ] && grep -q "Xcode build done" "$log"; then built=$(date +%s); fi
