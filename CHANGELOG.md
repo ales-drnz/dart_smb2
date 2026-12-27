@@ -1,4 +1,4 @@
-## [0.8.0] - 26-12-2026
+## [0.8.0] - 27-12-2026
 
 **Breaking**
 - The package needs the Flutter SDK, so a program that uses Dart alone stays on 0.7.7. See [MIGRATION.md](MIGRATION.md).
