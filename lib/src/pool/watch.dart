@@ -61,6 +61,9 @@ final class WatchInit {
   /// Whether the watch starts paused: see [WatchCommand.pause].
   final bool paused;
 
+  /// How often an idle watch sends an echo: [debugWatchEcho].
+  final Duration echoInterval;
+
   /// The settings of one watch.
   const WatchInit(
     this.replies,
@@ -70,12 +73,13 @@ final class WatchInit {
     required this.filter,
     required this.wakeFd,
     required this.paused,
+    required this.echoInterval,
   });
 }
 
 /// How often an idle watch sends an echo, to notice a connection that died
 /// without closing.
-const Duration _echoInterval = Duration(seconds: 30);
+Duration debugWatchEcho = const Duration(seconds: 30);
 
 /// How long a paused watch waits for a change at a time.
 const Duration _pausedWait = Duration(days: 1);
@@ -166,7 +170,7 @@ Future<void> watchMain(WatchInit init) async {
         // the loop while nothing happens.
         final untilEcho = commands.paused
             ? _pausedWait
-            : _echoInterval - sinceEcho.elapsed;
+            : init.echoInterval - sinceEcho.elapsed;
         final events = watcher!.nextOrWake(
           timeout: untilEcho > Duration.zero ? untilEcho : Duration.zero,
           wakeFd: init.wakeFd,
@@ -175,7 +179,7 @@ Future<void> watchMain(WatchInit init) async {
         await commands.heed();
         if (commands.stop) break;
         if (commands.check ||
-            (!commands.paused && sinceEcho.elapsed >= _echoInterval)) {
+            (!commands.paused && sinceEcho.elapsed >= init.echoInterval)) {
           client!.echo();
           commands.check = false;
           sinceEcho.reset();

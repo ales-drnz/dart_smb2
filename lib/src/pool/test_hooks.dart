@@ -24,6 +24,7 @@ export 'protocol.dart'
         WriteFile,
         debugProbeSeconds,
         pipelineMaxOps;
+export 'watch.dart' show debugWatchEcho;
 export 'worker.dart' show Worker, debugClockAhead, singleChunk;
 
 /// The workers behind [pool], in slot order.

@@ -118,11 +118,12 @@ void main() {
       Uint8List(length)..fillRange(0, length, byte);
 
   /// Refuses every connection for [time] from now.
-  void outage(Duration time) {
-    proxy
+  void outage(Duration time, [TcpProxy? of]) {
+    final cut = of ?? proxy;
+    cut
       ..mode = ProxyMode.refuse
       ..drop();
-    Timer(time, () => proxy.mode = ProxyMode.forward);
+    Timer(time, () => cut.mode = ProxyMode.forward);
   }
 
   group('a file replaced while it is read', () {
@@ -271,50 +272,72 @@ void main() {
     for (final seconds in [3, 12]) {
       final time = Duration(seconds: seconds);
 
-      test('after $seconds s without network: a download', () async {
-        final p = await connectPool(host: proxy.host);
-        addTearDown(p.disconnect);
-        final out = File('${local.path}/long_$seconds');
-        var cut = false;
-        await p.downloadToFile(
-          scratch.path('long'),
-          out.path,
-          onProgress: (received, _) {
-            if (cut || received < 8 * _mib) return;
-            cut = true;
-            outage(time);
-          },
-        );
-        expect(out.lengthSync(), content.length);
-        expect(_isAt(out.readAsBytesSync(), 0), isTrue);
-      });
-
-      test('after $seconds s without network: a stream', () async {
-        final p = await connectPool(host: proxy.host);
-        addTearDown(p.disconnect);
-        var got = 0;
-        await for (final chunk in p.streamFile(scratch.path('long'))) {
-          if (got == 0) outage(time);
-          expect(_isAt(chunk, got), isTrue);
-          got += chunk.length;
+      // Each with a proxy of its own, so that they wait at the same time.
+      test('after $seconds s without network: a download, a stream and a '
+          'handle', () async {
+        Future<void> download(TcpProxy proxy) async {
+          final p = await connectPool(host: proxy.host);
+          addTearDown(p.disconnect);
+          final out = File('${local.path}/long_$seconds');
+          var cut = false;
+          await p.downloadToFile(
+            scratch.path('long'),
+            out.path,
+            onProgress: (received, _) {
+              if (cut || received < 8 * _mib) return;
+              cut = true;
+              outage(time, proxy);
+            },
+          );
+          expect(cut, isTrue);
+          expect(out.lengthSync(), content.length);
+          expect(_isAt(out.readAsBytesSync(), 0), isTrue);
         }
-        expect(got, content.length);
-      });
 
-      test('after $seconds s without network: a handle', () async {
-        final p = await connectPool(host: proxy.host);
-        addTearDown(p.disconnect);
-        final h = await p.openFile(scratch.path('long'));
-        expect(_isAt(await h.read(length: _mib), 0), isTrue);
-        outage(time);
-        final parts = await Future.wait([
-          for (var i = 1; i < 5; i++) h.read(offset: i * _mib, length: _mib),
+        Future<void> stream(TcpProxy proxy) async {
+          final p = await connectPool(host: proxy.host);
+          addTearDown(p.disconnect);
+          var got = 0;
+          await for (final chunk in p.streamFile(scratch.path('long'))) {
+            if (got == 0) outage(time, proxy);
+            expect(_isAt(chunk, got), isTrue);
+            got += chunk.length;
+          }
+          expect(got, content.length);
+        }
+
+        Future<void> handle(TcpProxy proxy) async {
+          final p = await connectPool(host: proxy.host);
+          addTearDown(p.disconnect);
+          final h = await p.openFile(scratch.path('long'));
+          expect(_isAt(await h.read(length: _mib), 0), isTrue);
+          outage(time, proxy);
+          final parts = await Future.wait([
+            for (var i = 1; i < 5; i++) h.read(offset: i * _mib, length: _mib),
+          ]);
+          for (final (i, part) in parts.indexed) {
+            expect(part, hasLength(_mib));
+            expect(_isAt(part, (i + 1) * _mib), isTrue);
+          }
+          await h.close();
+        }
+
+        await Future.wait([
+          for (final (what, run) in [
+            ('a download', download),
+            ('a stream', stream),
+            ('a handle', handle),
+          ])
+            () async {
+              final own = await TcpProxy.start();
+              addTearDown(own.close);
+              try {
+                await run(own);
+              } on Object catch (e, s) {
+                Error.throwWithStackTrace('$what: $e', s);
+              }
+            }(),
         ]);
-        for (final (i, part) in parts.indexed) {
-          expect(part, hasLength(_mib));
-          expect(_isAt(part, (i + 1) * _mib), isTrue);
-        }
-        await h.close();
       });
     }
 
@@ -741,7 +764,15 @@ void main() {
   });
 
   group('an app in the background', () {
+    /// As in pool_checks_test.dart: a silent line is given up after 1 s, not 5.
+    void quickEcho() {
+      debugProbeSeconds = 1;
+      addTearDown(() => debugProbeSeconds = 5);
+    }
+
     test('has its watch send nothing', () async {
+      debugWatchEcho = const Duration(seconds: 1);
+      addTearDown(() => debugWatchEcho = const Duration(seconds: 30));
       final p = await connectPool(workers: 1, host: proxy.host);
       addTearDown(p.disconnect);
       final events = <Smb2ChangeEvent>[];
@@ -750,7 +781,7 @@ void main() {
       p.pauseChecks();
       await Future<void>.delayed(const Duration(milliseconds: 500));
       final sent = proxy.sentBytes;
-      await Future<void>.delayed(const Duration(seconds: 40));
+      await Future<void>.delayed(const Duration(seconds: 3));
       expect(proxy.sentBytes, sent);
       // It is still there, and hears of changes.
       await p.checkConnections();
@@ -782,6 +813,7 @@ void main() {
 
     for (final what in ['stat', 'download']) {
       test('has a $what on a dead line go on', () async {
+        quickEcho();
         final p = await connectPool(workers: 1, host: proxy.host);
         addTearDown(p.disconnect);
         final Future<Object?> call;
@@ -807,13 +839,14 @@ void main() {
         final watch = Stopwatch()..start();
         expect(await p.checkConnections(), isTrue);
         expect(await call, isNotNull);
-        expect(watch.elapsed, lessThan(const Duration(seconds: 13)));
+        expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
         proxy.thaw();
       });
     }
 
     test('has a read go on when the line dies after a first check', () async {
-      proxy.replyRate = 32 * 1024;
+      quickEcho();
+      proxy.replyRate = 160 * 1024;
       final p = await connectPool(workers: 1, host: proxy.host);
       addTearDown(p.disconnect);
       replace('dying', filled(256 * 1024, 0x41));
@@ -826,20 +859,21 @@ void main() {
       final watch = Stopwatch()..start();
       expect(await p.checkConnections(), isTrue);
       expect(await read, hasLength(256 * 1024));
-      expect(watch.elapsed, lessThan(const Duration(seconds: 20)));
+      expect(watch.elapsed, lessThan(const Duration(seconds: 8)));
       proxy.thaw();
     }, timeout: const Timeout(Duration(seconds: 90)));
 
     test('keeps a line that is only slow', () async {
-      // 15 s for one request: the check hears nothing for its 5 s, and the
-      // answer to its echo comes behind the rest, more than 5 s later.
-      proxy.replyRate = 64 * 1024;
+      // 3 s for one request: the check hears nothing for its 1 s, and the
+      // answer to its echo comes behind the rest, more than 1 s later.
+      quickEcho();
+      proxy.replyRate = 320 * 1024;
       final p = await connectPool(workers: 1, host: proxy.host);
       addTearDown(p.disconnect);
       final before = poolWorkers(p).single;
       replace('slow', filled(960 * 1024, 0x41));
       final read = p.readFile(scratch.path('slow'));
-      await Future<void>.delayed(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(await p.checkConnections(), isTrue);
       expect(await read, hasLength(960 * 1024));
       expect(poolWorkers(p).single, same(before));

@@ -192,6 +192,7 @@ mixin _PoolWatch on _PoolCore {
             filter: filter,
             wakeFd: channel.readFd,
             paused: _paused,
+            echoInterval: debugWatchEcho,
           ),
         );
         if (failed != null) {
