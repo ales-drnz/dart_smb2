@@ -16,9 +16,6 @@ final class FileIdentity {
   /// The id of the file on the server's disk; 0 when it does not tell.
   final int diskId;
 
-  /// The id of the volume [diskId] is of, which does not outlast a mount.
-  final int volumeId;
-
   /// When the file was created; 0 when the server does not tell.
   final int created;
 
@@ -31,7 +28,6 @@ final class FileIdentity {
   /// The identity of a file of [size] bytes.
   const FileIdentity({
     required this.diskId,
-    required this.volumeId,
     required this.created,
     required this.written,
     required this.size,
@@ -47,8 +43,8 @@ final class FileIdentity {
   /// read or written. It counts when the content changed and did not grow,
   /// and not when [writing], as the writes change all of these.
   ///
-  /// The volume does not count: Samba gives it the number of the device,
-  /// which changes when the disk is mounted again.
+  /// The volume the server also tells is not kept: Samba gives it the number
+  /// of the device, which changes when the disk is mounted again.
   ///
   /// Another id is another file, unless its times and size are the same: a
   /// server whose ids do not last (some network and union file systems make

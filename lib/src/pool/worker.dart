@@ -177,11 +177,6 @@ final class Worker {
   @visibleForTesting
   static int? debugReadWindow;
 
-  /// The largest sub-read of a pipelined worker. For tests and
-  /// measurements.
-  @visibleForTesting
-  static int debugSubRead = pipelineSubRead;
-
   /// Makes the next spawned workers fail to connect with this error, as the
   /// server would. For tests.
   @visibleForTesting
@@ -325,7 +320,6 @@ final class Worker {
           neverReady: debugNeverReady,
           wakeFd: wake?.readFd,
           readWindow: debugReadWindow,
-          subRead: debugSubRead,
           interruptFd: interrupt?.readFd,
           cancelFd: cancels.readFd,
           previousSession: previousSession,
@@ -479,31 +473,21 @@ final class Worker {
   /// result is freed (a handle it opened is closed). A [Settled] request
   /// completes when the worker is done with it.
   ///
-  /// The native [buffer] of a [Write] stays this side's: it is freed here
-  /// when the reply arrives, at once when the request is not sent, and
-  /// once the isolate has exited when the worker never answers. A [chunk]
-  /// in its place is a hold the request takes over and releases the same
-  /// way, except that a [Fills] that succeeds passes it to the caller in
-  /// its [FilledChunk].
+  /// The [chunk] of a [Write] or a [Fills] is a hold the request takes over.
+  /// It is released here when the reply arrives, at once when the request
+  /// is not sent, and once the isolate has exited when the worker never
+  /// answers; a [Fills] that succeeds passes it to the caller in its
+  /// [FilledChunk].
   ///
   /// Once [close] has started, fails at once with a
   /// [Smb2ErrorType.connection] error, like a dead worker: the worker
   /// would never run the request.
   Future<T> call<T>(
     Request<T> request, {
-    int? buffer,
     NativeChunk? chunk,
     Smb2CancelToken? cancelToken,
     String? path,
-  }) {
-    assert(buffer == null || chunk == null, 'a buffer or a chunk, not both');
-    return _send(
-      request,
-      chunk: chunk ?? (buffer == null ? null : _single(buffer, request)),
-      cancelToken: cancelToken,
-      path: path,
-    );
-  }
+  }) => _send(request, chunk: chunk, cancelToken: cancelToken, path: path);
 
   Future<T> _send<T>(
     Request<T> request, {
@@ -781,14 +765,6 @@ Object? _unwrap(Object? value) => switch (value) {
   ),
   _ => value,
 };
-
-/// The `malloc` [buffer] of [request] as a chunk of one holder, the
-/// request, which frees it.
-NativeChunk _single(int buffer, Request<Object?> request) =>
-    NativeChunk.single(buffer, switch (request) {
-      Write(:final length) || Fills(:final length) => length,
-      _ => 0,
-    }, _free);
 
 /// The `malloc` buffer at [address] as a chunk of one holder, freed as
 /// [Worker] frees a write buffer once released.

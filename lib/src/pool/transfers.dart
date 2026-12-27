@@ -347,21 +347,6 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     int? length,
     void Function(int sent, int total)? onProgress,
     Smb2CancelToken? cancelToken,
-  }) => _streamWrite(
-    path,
-    chunks,
-    length: length,
-    onProgress: onProgress,
-    cancelToken: cancelToken,
-  );
-
-  Future<int> _streamWrite(
-    String path,
-    Stream<Uint8List> chunks, {
-    int? length,
-    void Function(int sent, int total)? onProgress,
-    Smb2CancelToken? cancelToken,
-    bool temporary = false,
   }) => _writeThrough(
     path,
     (writer) async {
@@ -387,7 +372,6 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
     length: length,
     onProgress: onProgress,
     cancelToken: cancelToken,
-    temporary: temporary,
   );
 
   /// Opens [path] for writing, emptied, lets [fill] write it in order

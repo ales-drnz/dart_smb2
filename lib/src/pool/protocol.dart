@@ -899,10 +899,6 @@ final class Init {
   /// null for the worker's part of the window of its pool ([board]).
   final int? readWindow;
 
-  /// The size of the sub-reads a pipelined worker splits a read into, at
-  /// most: the server's MaxReadSize caps it.
-  final int subRead;
-
   /// The read end of the channel that interrupts the calls of a sync
   /// worker: the pool writes to it the id of a call it cancels. Null for a
   /// pipelined worker.
@@ -934,7 +930,6 @@ final class Init {
     this.neverReady = false,
     this.wakeFd,
     this.readWindow,
-    this.subRead = pipelineSubRead,
     this.interruptFd,
     this.cancelFd,
     this.previousSession = 0,

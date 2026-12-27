@@ -12,17 +12,10 @@ import 'package:test/test.dart';
 
 FileIdentity file({
   int id = 7,
-  int volume = 1,
   int created = 100,
   int written = 200,
   int size = 4096,
-}) => FileIdentity(
-  diskId: id,
-  volumeId: volume,
-  created: created,
-  written: written,
-  size: size,
-);
+}) => FileIdentity(diskId: id, created: created, written: written, size: size);
 
 void main() {
   for (final writing in [false, true]) {
@@ -50,11 +43,6 @@ void main() {
 
       test('an id that does not last does not tell files apart', () {
         expect(same(file(), file(id: 8)), isTrue);
-      });
-
-      test('the volume of a disk mounted again does not tell', () {
-        expect(same(file(), file(volume: 2)), isTrue);
-        expect(same(file(), file(volume: 2, written: 300, size: 9000)), isTrue);
       });
 
       test('without ids the times tell', () {

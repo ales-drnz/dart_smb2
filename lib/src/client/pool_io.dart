@@ -34,7 +34,6 @@ FileIdentity identityOf(Smb2Handle handle) => using((arena) {
 
 FileIdentity _identity(smb2_file_identity id) => FileIdentity(
   diskId: id.disk_id,
-  volumeId: id.volume_id,
   created: id.creation_time,
   written: id.last_write_time,
   size: id.end_of_file,

@@ -76,14 +76,8 @@ void workerMain(Init init) {
     final fixed = init.readWindow;
     final board = fixed == null ? LinkBoard(init.board) : null;
     LaneWindow window(int max, {required bool write}) => board == null
-        ? LaneWindow.fixed(fixed!, init.subRead, maxSize: max, write: write)
-        : LaneWindow(
-            board,
-            init.line,
-            write: write,
-            maxPart: init.subRead,
-            maxSize: max,
-          );
+        ? LaneWindow.fixed(fixed!, pipelineSubRead, maxSize: max, write: write)
+        : LaneWindow(board, init.line, write: write, maxSize: max);
     final async = server.async = _Async(
       server,
       pipeline,

@@ -440,7 +440,7 @@ void main() {
       await expectLater(
         w.call(
           WriteFile(scratch.path('closing.bin'), 4),
-          buffer: nativeBuffer(4),
+          chunk: singleChunk(nativeBuffer(4), 4),
         ),
         throwsType(Smb2ErrorType.connection),
       );
@@ -465,7 +465,7 @@ void main() {
           for (var i = 0; i < 4; i++)
             w.call(
               WriteFile(scratch.path('killed_$i.bin'), 1 << 20),
-              buffer: nativeBuffer(1 << 20),
+              chunk: singleChunk(nativeBuffer(1 << 20), 1 << 20),
             ),
         ];
         await Future<void>.delayed(const Duration(milliseconds: 200));
