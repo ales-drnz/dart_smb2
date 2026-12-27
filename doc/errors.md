@@ -73,7 +73,7 @@ A cancelled read leaves nothing to clean up, and neither do `downloadToFile`, `u
 
 <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/cancel.svg" width="100%" alt="What a cancel does to the request on the share. In the queue: never sent. A read, a listing or a stat: interrupted. writeFile: stops between two requests. mkdir, rmdir, rename and deleteFile: run to their end, and the next change of that path waits for them up to 5 seconds."></picture>
 
-An upload of a small file can also finish before the cancel reaches it. The call then succeeds as usual, and the file is on the share.
+An upload or a copy of a small file can also finish before the cancel reaches it. The call then succeeds as usual, and the file is on the share.
 
 ## When the connection drops
 

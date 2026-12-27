@@ -2,7 +2,8 @@
 
 **Changed**
 - `streamWrite` sends the small pieces of its source together, so writing the stream of a file or of a web download is up to several times faster on a slow connection.
-- `streamFile` ends as soon as the last byte has arrived, without waiting for the server to close the file.
+- `onProgress` of `streamWrite` is told of each write as soon as the server has taken it.
+- `streamFile` ends as soon as the last byte has arrived. The file is closed just after, so another client may find it in use for a moment longer.
 - `copy` of a file of up to 1 MiB takes about half the time on a slow connection.
 - `mkdir` with `recursive` makes a new folder next to others with fewer requests to the server.
 - A pool that has been idle for a while, or that `pauseChecks` has put to rest, frees the memory its last transfers used.
