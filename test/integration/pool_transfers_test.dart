@@ -1351,7 +1351,12 @@ void main() {
     });
 
     test('writes sent ahead are repeated after a network failure', () async {
-      final pool = await connectPool();
+      // At some distance, so that the second write is on its way when the
+      // first is taken, and others come after it.
+      final proxy = await TcpProxy.start();
+      addTearDown(proxy.close);
+      proxy.requestDelay = const Duration(milliseconds: 100);
+      final pool = await connectPool(host: proxy.host);
       try {
         final data = pattern(8 * _mib + 7, 4);
         final file = await localFile('wan', data);
