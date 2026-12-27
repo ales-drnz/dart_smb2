@@ -1701,8 +1701,8 @@ void main() {
           onProgress: (copied, total) => progress.add((copied, total)),
         ),
       );
-      // Seven with Samba, and nine one step after the other. ksmbd takes
-      // nine all the same.
+      // Seven with Samba, and nine one step after the other. ksmbd has two
+      // of them sent again, which makes nine too.
       expect(n, lessThan(server.kind == ServerKind.ksmbd ? 10 : 9));
       expect(progress, [(data.length, data.length)]);
       expect(Smb2Pool.debugServerCopies - copies, 1);
@@ -1800,7 +1800,8 @@ Future<List<Uint8List>> _readElsewhere(String path) => Isolate.run(() async {
 });
 
 /// Counts the requests a proxy passes on: each has its length in front, and
-/// may come in more than one piece.
+/// may come in more than one piece. The echoes are left out: a pipelined
+/// worker measures its line with them now and then.
 final class _Frames {
   final BytesBuilder _pending = BytesBuilder();
   int count = 0;
@@ -1813,8 +1814,10 @@ final class _Frames {
     while (all.length - at >= 4) {
       final length = all[at + 1] << 16 | all[at + 2] << 8 | all[at + 3];
       if (all.length - at < 4 + length) break;
+      // The command, in the header of a message that is not sealed.
+      final echo = all[at + 4 + 12] == 13 && all[at + 4 + 13] == 0;
       at += 4 + length;
-      count++;
+      if (!echo) count++;
       largest = max(largest, length);
     }
     _pending.add(Uint8List.sublistView(all, at));
