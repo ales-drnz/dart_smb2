@@ -5,7 +5,7 @@
 #
 # Tests .github/scripts/android_integration_tests.sh on a made-up flutter: an
 # attempt that starts no test is tried again, one that hangs in a
-# test or fails ends at once, and so does the fifth.
+# test or fails ends at once, and so does the sixth.
 #
 #   bash test/ci/android_integration_tests_test.sh
 set -euo pipefail
@@ -48,5 +48,5 @@ check "a mute run is tried again" 0 2 mute pass
 check "a run that fails is not" 1 1 fail pass
 check "nor one that hangs after a result" 1 1 hang pass
 check "nor one that hangs inside its first test" 1 1 stuck pass
-check "five mute runs fail" 1 5 mute mute mute mute mute pass
+check "six mute runs fail" 1 6 mute mute mute mute mute mute pass
 finish

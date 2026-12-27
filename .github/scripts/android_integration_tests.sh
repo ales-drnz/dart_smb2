@@ -9,10 +9,11 @@
 # flutter test once installed the app and then said nothing until the job's
 # limit, 45 minutes later (CI 51427670165); a good run takes under a minute.
 # An attempt that runs for LIMIT seconds (150) without starting a test is
-# stopped and tried again, up to 5 attempts. One that hangs once a test has
-# started, or fails, fails the job: that is not flutter missing the app. The
-# reporter is the one that names a test as it starts; that of GitHub Actions
-# names it when it ends.
+# stopped and tried again, up to 6 attempts, as the emulator may hold an
+# install back for ten minutes. One that hangs once a test has started, or
+# fails, fails the job: that is not flutter missing the app. The reporter is
+# the one that names a test as it starts; that of GitHub Actions names it when
+# it ends.
 #
 # Run from test_app/, whose APK is already built.
 set -uo pipefail
@@ -24,7 +25,7 @@ app=com.alesdrnz.dart_smb2_test_app
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 
-for n in 1 2 3 4 5; do
+for n in 1 2 3 4 5 6; do
   echo "::group::Integration tests, attempt $n"
   timeout --kill-after=10 "$limit" \
     flutter test --reporter expanded integration_test -d "$device" "$@" 2>&1 | tee "$log"
@@ -40,5 +41,5 @@ for n in 1 2 3 4 5; do
   echo "::warning::No test started after ${limit}s: trying again."
   adb -s "$device" shell am force-stop "$app" || true
 done
-echo "::error::The integration tests never started in 5 attempts."
+echo "::error::The integration tests never started in 6 attempts."
 exit 1
