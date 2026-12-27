@@ -190,7 +190,7 @@ await pool.streamWrite(
 
 `length` is only there for the progress. If you leave it out, `total` is -1.
 
-The pieces can be of any size. While one write travels to the server, the small pieces that arrive are gathered and then sent together, up to 256 KiB at a time. The pieces of a web download need no preparation.
+The pieces can be of any size. While one write travels to the server, the small pieces that arrive are gathered and then sent together, up to 256 KiB at a time, or 64 KiB on a slow line. While the pool also serves other calls each piece goes on its own, so that they wait less. The pieces of a web download need no preparation.
 
 ### Changing part of a file
 

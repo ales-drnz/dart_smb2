@@ -130,7 +130,7 @@ await pool.copyTree(
 
 If the destination folder exists, the copy is merged into it. A copy that stops halfway leaves the files that it has finished. Run it again with `overwrite: true` to complete it.
 
-<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/many.svg" width="100%" alt="copyTree lists the whole tree, makes the directories from the top down, then copies. 200 small files to a new directory go as four batches of 50, one for each transfer worker. On a link of 20 ms that takes a third of a second, against 7 seconds one at a time."></picture>
+<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/many.svg" width="100%" alt="copyTree lists the whole tree, makes the directories from the top down, then copies. 200 small files to a new directory go as four batches of 50, one for each transfer worker. On a link of 20 ms that takes a third of a second, against 17 seconds one at a time."></picture>
 
 ## Watching a folder
 
