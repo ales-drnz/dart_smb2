@@ -473,6 +473,7 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
     }
     if (not != null) {
       Smb2Pool.debugServerCopies += sources.length - not.length;
+      if (not.length < sources.length) _serverCopies = true;
       return not;
     }
     // The connection failed: a temporary file may be left of each, and some
@@ -512,27 +513,44 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
       Smb2ErrorType.accessDenied => true,
       _ => false,
     };
-    // What a server says of a rename over a directory.
-    final overDirectory = switch (why) {
+    // What a server says of a rename over a directory, or a file in use.
+    final status = switch (why) {
       Smb2ErrorType.accessDenied => 0xC0000022, // STATUS_ACCESS_DENIED
       Smb2ErrorType.alreadyExists => 0xC0000035, // ..._OBJECT_NAME_COLLISION
+      Smb2ErrorType.inUse => 0xC0000043, // STATUS_SHARING_VIOLATION
+      Smb2ErrorType.io => 0xC0000003, // STATUS_INVALID_INFO_CLASS, of ksmbd
       _ => null,
     };
-    if (overDirectory != null && overwrite) {
+    if (overwrite && status != null) {
+      Smb2Exception refused(String reason) => Smb2Exception(
+        'Rename failed: $reason',
+        type: why,
+        errno: errno,
+        ntStatus: status,
+        path: destination,
+      );
+      // A server that copies refused something else: the source, whose own
+      // error is told, or the destination.
+      final known =
+          why == Smb2ErrorType.inUse ||
+          why == Smb2ErrorType.accessDenied && _serverCopies;
+      final opened = known
+          ? (openFile(source, cancelToken: cancelToken).then(_closeLater)
+              ..ignore())
+          : null;
+      Smb2Stat? there;
       try {
-        final there = await stat(destination, cancelToken: cancelToken);
-        if (there.isDirectory) {
-          throw Smb2Exception(
-            'Rename failed: a directory is at the destination',
-            type: why,
-            errno: errno,
-            ntStatus: overDirectory,
-            path: destination,
-          );
-        }
-        through = false;
+        there = await stat(destination, cancelToken: cancelToken);
       } on Smb2Exception catch (e) {
         if (!e.isNotFound) rethrow;
+      }
+      if (there != null) {
+        if (there.isDirectory) throw refused('a directory is at the path');
+        if (opened != null) {
+          await opened;
+          throw refused('the file at the path cannot be replaced');
+        }
+        through = false;
       }
     }
     final copied = await _copyFile(

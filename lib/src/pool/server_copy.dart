@@ -16,6 +16,10 @@ mixin _PoolServerCopy on _PoolCore, _PoolCalls {
   /// pool go through this machine from then on.
   bool _serverCopyRefused = false;
 
+  /// Set once the server made a copy: what it refuses from then on is about
+  /// the files.
+  bool _serverCopies = false;
+
   /// Whether the server refused a server-side copy, for tests.
   @internal
   bool get serverCopyRefusedForTest => _serverCopyRefused;
@@ -69,6 +73,7 @@ mixin _PoolServerCopy on _PoolCore, _PoolCalls {
           cancelToken,
         );
         Smb2Pool.debugServerCopies++;
+        _serverCopies = true;
         done += n;
         onProgress?.call(done, size);
       }
