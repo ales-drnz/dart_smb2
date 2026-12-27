@@ -1292,7 +1292,12 @@ void main() {
         File('${local.path}/$name')..writeAsBytesSync(data);
 
     test('keeps one more write on the worker with two workers', () async {
-      final pool = await connectPool();
+      // A server at some distance: the disk gives the next chunk before the
+      // answer to a write is back.
+      final proxy = await TcpProxy.start();
+      addTearDown(proxy.close);
+      proxy.requestDelay = const Duration(milliseconds: 100);
+      final pool = await connectPool(host: proxy.host);
       try {
         final data = pattern(10 * _mib + 5, 2);
         final file = await localFile('wa2', data);
@@ -1309,8 +1314,10 @@ void main() {
         );
         expect(n, data.length);
         expect(progress, [for (var i = 1; i <= 10; i++) i * _mib, data.length]);
-        // When a write is taken, the next is already sent.
-        expect(queued.take(9), everyElement(greaterThanOrEqualTo(1)));
+        // When a write is taken, the next is already sent. Two answers may
+        // come together, and at the second nothing is sent for a moment.
+        expect(queued.first, greaterThanOrEqualTo(1));
+        expect(queued.take(9).where((n) => n > 0).length, greaterThan(3));
         expect(
           sameBytes(await pool.readFile(scratch.path('wa2')), data),
           isTrue,
