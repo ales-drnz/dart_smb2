@@ -11,7 +11,8 @@
 # An attempt that runs for LIMIT seconds (150) without starting a test is
 # stopped and tried again, up to 6 attempts, as the emulator may hold an
 # install back for ten minutes. One that hangs once a test has started, or
-# fails, fails the job: that is not flutter missing the app. The reporter is
+# fails, fails the job: that is not flutter missing the app. What the device
+# logged is printed after a hang, as nothing else says why. The reporter is
 # the one that names a test as it starts; that of GitHub Actions names it when
 # it ends.
 #
@@ -35,6 +36,9 @@ for n in 1 2 3 4 5 6; do
   if [ "$status" -ne 124 ] && [ "$status" -ne 137 ]; then exit "$status"; fi
   # "00:01 +3: ...", after "+0: loading ...".
   if grep -E ' \+[0-9]+( ~[0-9]+)?( -[0-9]+)?: ' "$log" | grep -vq ': loading '; then
+    echo "::group::The device's log"
+    timeout 30 adb -s "$device" logcat -d -t 2000 || true
+    echo "::endgroup::"
     echo "::error::The integration tests started and hung."
     exit 1
   fi

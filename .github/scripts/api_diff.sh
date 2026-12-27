@@ -12,7 +12,8 @@
 # breaking changes ("### 🚨 BREAKING CHANGES") and it is not a private super
 # type of a class (a mixin named with "_"), which no user can name: a
 # restructuring of private mixins is not a break. Nor is a change of a class
-# that lib/dart_smb2.dart does not export: dart_apitool finds the pool's
+# that lib/dart_smb2.dart does not export, itself or through a file it
+# exports: dart_apitool finds the pool's
 # workers and buffers through its @internal members.
 # API_DIFF_REPORT names a report to read instead of running dart_apitool
 # (test/ci/api_diff_test.sh).
@@ -55,10 +56,22 @@ entry="$(awk -v v="## [$version]" '
 # are part of one it does. A class that is gone is in none of them.
 internal=" "
 if [[ -d lib/src ]]; then
-  exported="$(sed -n "s/^export '\(src[^']*\)'.*/lib\/\1/p" lib/dart_smb2.dart)"
+  # The files that $1 names in a directive $2, from the package's root.
+  named() {
+    local uri
+    sed -n "s/^$2 '\([^':]*\)'.*/\1/p" "$1" | while IFS= read -r uri; do
+      realpath -m --relative-to=. "$(dirname "$1")/$uri"
+    done
+  }
+  exported="lib/dart_smb2.dart"
+  todo="$exported"
+  while [[ -n "$todo" ]]; do
+    found="$(for file in $todo; do named "$file" export; done | sort -u)"
+    todo="$(grep -vxF "$exported" <<<"$found" || true)"
+    exported+=$'\n'"$todo"
+  done
   while IFS= read -r file; do
-    whole="$(sed -n "s/^part of '\(.*\)';/\1/p" "$file")"
-    [[ -z "$whole" ]] || whole="$(dirname "$file")/$whole"
+    whole="$(named "$file" 'part of')"
     grep -qxF "${whole:-$file}" <<<"$exported" && continue
     internal+="$(sed -nE 's/^(([a-z]+ )*)class ([A-Za-z0-9_]+).*/\3/p' "$file" | tr '\n' ' ')"
   done < <(find lib/src -name '*.dart' | sort)

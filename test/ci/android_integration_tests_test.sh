@@ -29,7 +29,7 @@ case "$(sed -n "${n}p" "$SCRATCH/plan")" in
   pass) echo "00:01 +1: offline libsmb2 loads" ;;
 esac
 CMD
-printf '#!/usr/bin/env bash\n' > "$scratch/bin/adb"
+printf '#!/usr/bin/env bash\necho "$*" >> "$SCRATCH/adb"\n' > "$scratch/bin/adb"
 chmod +x "$scratch/bin/flutter" "$scratch/bin/adb"
 export PATH="$scratch/bin:$PATH" SCRATCH="$scratch"
 
@@ -47,6 +47,9 @@ expect_eq "flutter gets the device and the arguments" \
 check "a mute run is tried again" 0 2 mute pass
 check "a run that fails is not" 1 1 fail pass
 check "nor one that hangs after a result" 1 1 hang pass
+rm -f "$scratch/adb"
 check "nor one that hangs inside its first test" 1 1 stuck pass
+expect_eq "what the device logged is asked for" \
+  "-s emulator-5554 logcat -d -t 2000" "$(cat "$scratch/adb")"
 check "six mute runs fail" 1 6 mute mute mute mute mute mute pass
 finish

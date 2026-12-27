@@ -68,6 +68,21 @@ $member" "$added"
 expect_eq "a public class after it" "1|has no **Breaking** part" \
   "$(run "$scratch/after.md" '### All platforms')"
 
+# One that an exported file exports in turn, and one in a part that lives in
+# another directory than its library.
+mkdir -p "$pkg/lib/src/client"
+printf "export 'handle.dart' show Handle;\nfinal class Smb2Pool {}\n" > "$pkg/lib/src/pool/pool.dart"
+printf 'final class Handle {}\n' > "$pkg/lib/src/pool/handle.dart"
+printf 'final class Client {}\n' > "$pkg/lib/src/client.dart"
+printf "part of '../client.dart';\nfinal class Watcher {}\n" > "$pkg/lib/src/client/watcher.dart"
+for class in Handle Watcher; do
+  report "$scratch/$class.md" "$private
+     * Class $class
+$member" "$added"
+  expect_eq "$class, public by a longer way" "1|has no **Breaking** part" \
+    "$(run "$scratch/$class.md" '### All platforms')"
+done
+
 # As dart_apitool writes a report with nothing under the heading.
 printf '## Report\n\n### \xf0\x9f\x9a\xa8 BREAKING CHANGES\n\nNo breaking changes! \xf0\x9f\x8e\x89\n\n### \xf0\x9f\x86\x95 Non-Breaking Changes\n\n * Changelist:\n     * **Package dependency "hooks" version changed** [(CD03)](https://example.invalid) (patch)\n' \
   > "$scratch/empty.md"
