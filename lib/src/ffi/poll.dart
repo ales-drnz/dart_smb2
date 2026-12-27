@@ -7,8 +7,8 @@
 /// sync API has its own loop, which only waits for the reply of the call in
 /// progress).
 ///
-/// POSIX `poll` from the process (Linux, Android, macOS, iOS) and `WSAPoll`
-/// from ws2_32 on Windows. The event bits are passed through untouched:
+/// `WSAPoll` from ws2_32 on Windows, and POSIX `poll` from the process
+/// everywhere else. The event bits are passed through untouched:
 /// they come from `smb2_which_events` and go back to `smb2_service`, both
 /// compiled against the same platform headers.
 library;

@@ -3,11 +3,11 @@
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
 /// A wake-up descriptor for the event loop of a pipelined worker: the
-/// worker polls its socket and the read end, and the main isolate writes a
+/// worker polls its socket and the read end, and the pool's isolate writes a
 /// byte to the write end after each request it sends, so a worker waiting
 /// on the network turns to its messages at once.
 ///
-/// For a sync worker it is what interrupts its call: the main isolate
+/// For a sync worker it is what interrupts its call: the pool's isolate
 /// writes the id of a call it cancels as a token
 /// ([WakeChannel.signalToken]), and the wait of libsmb2 the call is in
 /// returns when it reads its own (smb2_set_interrupt_fd).
@@ -25,7 +25,7 @@ import 'package:ffi/ffi.dart';
 import 'libc_family.dart';
 
 /// The two ends of one wake-up channel. Both are made and closed by the
-/// main isolate: the worker only polls and drains [readFd], and the
+/// pool's isolate: the worker only polls and drains [readFd], and the
 /// channel is closed once the worker's isolate has exited, so no
 /// descriptor is closed while the other side may still use its number.
 final class WakeChannel {
@@ -123,12 +123,12 @@ final class WakeChannel {
   }
 }
 
-/// One byte for [WakeChannel.signal], which the main isolate sends: made
+/// One byte for [WakeChannel.signal], which the pool's isolate sends: made
 /// once for it, never freed. The worker's [WakeChannel.drain] makes its
 /// buffer for each drain instead, which a worker that ends does not keep.
 final Pointer<Uint8> _byte = calloc<Uint8>();
 
-/// The 8 bytes of [WakeChannel.signalToken], also the main isolate's.
+/// The 8 bytes of [WakeChannel.signalToken], made once as [_byte] is.
 final Pointer<Int64> _token = calloc<Int64>();
 const int _drainSize = 256;
 

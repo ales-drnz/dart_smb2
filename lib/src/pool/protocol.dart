@@ -2,7 +2,7 @@
 // All rights reserved.
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
-/// Messages between the main isolate's [Worker] proxy and the worker
+/// Messages between the [Worker] proxy and the worker
 /// isolate (worker_main.dart). Package-private.
 ///
 /// @docImport 'worker.dart';
@@ -66,8 +66,8 @@ abstract interface class Mutation {
 abstract interface class OpensHandle {}
 
 /// A request that comes with a native buffer of [length] bytes to write.
-/// The buffer travels beside the request ([Call.buffer]): it stays the
-/// main isolate's, which makes one for each attempt.
+/// The buffer travels beside the request ([Call.buffer]) and still belongs
+/// to the pool's isolate, which makes one for each attempt.
 abstract interface class Write {
   /// Bytes in the buffer.
   int get length;
@@ -892,7 +892,7 @@ final class Init {
   final bool neverReady;
 
   /// The read end of the wake-up channel of a pipelined worker, which the
-  /// main isolate signals after each request; null when not pipelined.
+  /// pool's isolate signals after each request; null when not pipelined.
   final int? wakeFd;
 
   /// The bytes of reads a pipelined worker keeps in flight at most, fixed;
@@ -955,7 +955,7 @@ const int pipelineMaxOps = 32;
 
 /// The worker's first message once connected.
 final class Ready {
-  /// Where the main isolate sends [Request]s.
+  /// Where the pool's isolate sends [Request]s.
   final SendPort commands;
 
   /// The id of the worker's session on the server.
@@ -974,7 +974,7 @@ final class Call {
   final Request<Object?> request;
 
   /// The address of the native buffer of a [Write], which the worker reads,
-  /// or of a [Fills], which it writes; the main isolate frees it.
+  /// or of a [Fills], which it writes; the pool's isolate frees it.
   final int? buffer;
 
   /// The request [id], [request], with its [buffer] if it writes.

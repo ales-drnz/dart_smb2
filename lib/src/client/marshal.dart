@@ -27,9 +27,8 @@ String _string(Pointer<Char> p) =>
 /// libsmb2's seconds and nanoseconds.
 ///
 /// A time the server does not keep (a FILETIME of 0) or one before 1970
-/// is a negative count of seconds since libsmb2 7.0.0, and was a count far
-/// past the year 9999 before it, when libsmb2 subtracted the epoch as an
-/// unsigned number. Both are given as the Unix epoch.
+/// is a negative count of seconds. It is given as the Unix epoch, and so is
+/// one past the year 9999.
 @internal
 int statMicroseconds(int seconds, int nanoseconds) =>
     seconds < 0 || seconds > _lastSecond

@@ -8,12 +8,10 @@
 //   (cd ../libsmb2-scripts && ./build sources)   # patched headers of the pin
 //   dart run tool/ffigen.dart
 //
-// The headers are libsmb2-scripts' PATCHED tree (patch_utimes.py adds
-// smb2_utimes, patch_rename_replace.py smb2_rename2,
-// patch_open_share_delete.py smb2_open2 and patch_scripts_release.py
-// smb2_scripts_release to libsmb2.h), and
-// the functions bound are exactly those in its verify/symbols.txt, the
-// list every release binary is checked to export. tool/bindings_drift.dart
+// The headers are libsmb2-scripts' PATCHED tree, as its patches add functions
+// to libsmb2.h, and the functions bound are exactly those in its
+// verify/symbols.txt, the list every release binary is checked to export.
+// tool/bindings_drift.dart
 // checks the generated file against that list and against a release's
 // manifest.json.
 

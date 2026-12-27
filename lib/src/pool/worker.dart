@@ -2,7 +2,7 @@
 // All rights reserved.
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
-/// The main isolate's proxy for one worker isolate.
+/// The proxy, on the pool's isolate, for one worker isolate.
 library;
 
 import 'dart:async';

@@ -55,11 +55,9 @@ void main() {
   test(
     'contexts created in parallel isolates do not corrupt each other',
     () async {
-      // Every isolate creates and destroys contexts at the same time. In
-      // libsmb2-r8 every context went on one global list, unlocked, which
-      // was corrupted within a few thousand rounds (the run crashed or
-      // hung); r9 locked it, and since r10 client contexts stay off it
-      // (upstream 565460d).
+      // Every isolate creates and destroys contexts at the same time: on a
+      // list of them all without a lock this crashes or hangs within a few
+      // thousand rounds.
       await Future.wait([
         for (var i = 0; i < 8; i++)
           Isolate.run(() {

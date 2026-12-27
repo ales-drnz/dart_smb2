@@ -24,7 +24,7 @@ Smb2Exception? _checkLibsmb2() {
     final p = smb2_scripts_release();
     if (p != nullptr) release = p.cast<Utf8>().toDartString();
     // @Native throws an ArgumentError when the symbol does not resolve: a
-    // libsmb2 that is not a build of libsmb2-scripts, or one older than r11.
+    // libsmb2 that is not a build of libsmb2-scripts.
     // ignore: avoid_catching_errors
   } on ArgumentError catch (e) {
     cause = e;

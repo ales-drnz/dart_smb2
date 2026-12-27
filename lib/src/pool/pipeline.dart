@@ -40,12 +40,12 @@ part of 'worker_main.dart';
 /// a [CloseHandle], [FsyncHandle] or [FtruncateHandle] runs once the reads
 /// and writes sent before it are back, as a reply writes to the handle, and
 /// those after it wait for it; a write waits for one of the same range. A
-/// call on a path waits for the writes sent to it ([_behindWrites]). I/O that comes after a
-/// close fails as on a sync worker: the handle is closed. [AbortCall]
-/// stops what was not sent of a call whose caller gave up.
+/// call on a path waits for the writes sent to it ([_behindWrites]). I/O that
+/// comes after a close fails as on a sync worker: the handle is closed.
+/// [AbortCall] stops what was not sent of a call whose caller gave up.
 ///
 /// The event loop runs while something is in flight: it polls the socket
-/// and the wake-up channel, which the main isolate signals after each
+/// and the wake-up channel, which the pool's isolate signals after each
 /// request, lets libsmb2 serve the socket, and goes back to the isolate's
 /// messages when signalled, or every 50 ms.
 final class _Async {
@@ -727,7 +727,7 @@ final class _Async {
   /// Stops what was not sent of the call sent as [id], whose caller gave
   /// up: the sub-reads of a read, or the call itself while it waits its
   /// turn or for its handle. A call of one request in flight answers with
-  /// its result, which the main isolate frees (an open's file is closed).
+  /// its result, which the pool's isolate frees (an open's file is closed).
   void _abort(int id) {
     final r = _transfers[id];
     if (r != null) {
@@ -1100,7 +1100,7 @@ final class _Async {
   }
 }
 
-/// A request other than a read in flight on a pipelined worker.
+/// A request that is not a transfer, in flight on a pipelined worker.
 final class _Op {
   final Call call;
 
@@ -1115,7 +1115,7 @@ final class _Op {
   const _Op(this.call, {required this.close, this.timed = false});
 }
 
-/// A request other than a read waiting for room among those in flight.
+/// A request that is not a transfer, waiting for room among those in flight.
 final class _Turn {
   final Call call;
 

@@ -3,7 +3,7 @@
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
 /// The calls the pool's workers make on a client beyond its own API: the
-/// session of a lost connection, reads into a buffer the main isolate
+/// session of a lost connection, reads into a buffer the pool's isolate
 /// lends, server-side copies, small files in one request, and the echoes
 /// and closes with a time limit of their own.
 part of '../smb2_client.dart';
@@ -523,6 +523,10 @@ const int _compoundRoom = 4096;
 /// on (none when it ends before).
 int _clamp(int length, int left) =>
     left <= 0 ? 0 : (length < left ? length : left);
+
+/// Whether the last one-request call of this isolate stopped on a link:
+/// the open after it goes on its own, which follows the link, rather than
+/// in a compound that would stop on it again.
 bool _lastStoppedOnLink = false;
 
 /// [n] bytes read into [buf], a buffer of [length] bytes: freed when

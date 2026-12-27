@@ -875,9 +875,9 @@ final class Smb2Client implements Finalizable {
 
   /// Reads up to [length] bytes of [handle] at [offset] into a buffer from
   /// `malloc`, and returns its address and the bytes read. The caller owns
-  /// the buffer (null when nothing was read) and frees it with `malloc`.
+  /// the buffer (address 0 when nothing was read) and frees it with `malloc`.
   ///
-  /// The pool's workers send the address to the main isolate, which wraps
+  /// The pool's workers send the address to the pool's isolate, which wraps
   /// it without copying.
   @internal
   (int, int) readNative(
