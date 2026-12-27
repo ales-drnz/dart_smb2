@@ -37,6 +37,7 @@ part 'paths.dart';
 part 'server_copy.dart';
 part 'transfers.dart';
 part 'trees.dart';
+part 'uploads.dart';
 part 'watch_stream.dart';
 
 /// SMB2/3 client for async code: a pool of worker isolates, each with its
@@ -70,6 +71,7 @@ final class Smb2Pool extends _PoolCore
         _PoolCalls,
         _PoolServerCopy,
         _PoolTransfers,
+        _PoolUploads,
         _PoolTrees,
         _PoolWatch {
   Smb2Pool._(super._slots, super._params, super._board);

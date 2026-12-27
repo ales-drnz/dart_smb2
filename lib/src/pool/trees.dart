@@ -11,7 +11,7 @@ part of 'pool.dart';
 const int _nameNotFound = 0xC0000034;
 
 /// The calls of [Smb2Pool] that work on a whole tree.
-mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
+mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
   /// Creates the directory [path].
   ///
   /// After a network failure the pool reconnects and looks: the call
