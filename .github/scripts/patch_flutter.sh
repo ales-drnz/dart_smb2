@@ -15,6 +15,8 @@ if git -C "$flutter" apply --reverse --check "$patch" 2> /dev/null; then
   echo "Flutter already has $(basename "$patch")."
   exit 0
 fi
+# A cache may hold an older version of the patch.
+git -C "$flutter" checkout -q -- packages/flutter_tools
 git -C "$flutter" apply "$patch"
 rm -f "$flutter/bin/cache/flutter_tools.snapshot" "$flutter/bin/cache/flutter_tools.stamp"
 echo "Applied $(basename "$patch") to $flutter."

@@ -781,7 +781,8 @@ void main() {
       p.pauseChecks();
       await Future<void>.delayed(const Duration(milliseconds: 500));
       final sent = proxy.sentBytes;
-      await Future<void>.delayed(const Duration(seconds: 3));
+      // Longer than an answer to the watch may take.
+      await Future<void>.delayed(const Duration(seconds: 7));
       expect(proxy.sentBytes, sent);
       // It is still there, and hears of changes.
       await p.checkConnections();
@@ -846,13 +847,18 @@ void main() {
 
     test('has a read go on when the line dies after a first check', () async {
       quickEcho();
-      proxy.replyRate = 160 * 1024;
+      proxy.replyRate = 96 * 1024;
       final p = await connectPool(workers: 1, host: proxy.host);
       addTearDown(p.disconnect);
       replace('dying', filled(256 * 1024, 0x41));
-      final read = p.readFile(scratch.path('dying'))..ignore();
+      var done = false;
+      final read = p
+          .readFile(scratch.path('dying'))
+          .whenComplete(() => done = true);
+      read.ignore();
       // The line is slow, and the call is sent again.
       expect(await p.checkConnections(), isTrue);
+      expect(done, isFalse, reason: 'the line dies during the read');
       proxy
         ..freeze()
         ..replyRate = null;
