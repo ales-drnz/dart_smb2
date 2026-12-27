@@ -1487,7 +1487,9 @@ void main() {
       expect(n, data.length);
       expect(await pool.readFile(path), data);
       // 129 pieces, and the progress still tells of each.
-      expect(sent.count, lessThan(60));
+      expect(sent.count, lessThan(110));
+      // Each has a timeout of its own, which a slow link must keep.
+      expect(sent.largest, lessThan(257 * 1024));
       expect(progress, hasLength(129));
       expect(progress.last, data.length);
       expect(poolChunks(late).idle, lessThanOrEqualTo(4));
@@ -1519,6 +1521,69 @@ void main() {
         throwsA(isA<Smb2Exception>()),
       );
       expect(given, lessThan(50));
+    });
+
+    test('a source that fails leaves what it gave before', () async {
+      final path = scratch.path('rt_cut');
+      final slow = await TcpProxy.start();
+      addTearDown(slow.close);
+      slow.requestDelay = const Duration(milliseconds: 50);
+      final late = await connectPool(workers: 1, host: slow.host);
+      addTearDown(late.disconnect);
+      Stream<Uint8List> pieces() async* {
+        for (var i = 0; i < 10; i++) {
+          yield Uint8List(10000)..fillRange(0, 10000, 0x41 + i);
+        }
+        throw const FormatException('cut');
+      }
+
+      await expectLater(
+        late.streamWrite(path, pieces()),
+        throwsFormatException,
+      );
+      await eventually(() async => await pool.fileSize(path) == 100000);
+      expect((await pool.readFile(path)).last, 0x41 + 9);
+    });
+
+    test('a source may wait for the progress of what it gave', () async {
+      final path = scratch.path('rt_lockstep');
+      var taken = Completer<void>();
+      Stream<Uint8List> pieces() async* {
+        for (var i = 0; i < 5; i++) {
+          taken = Completer<void>();
+          yield Uint8List(100);
+          await taken.future;
+        }
+      }
+
+      final n = await far
+          .streamWrite(path, pieces(), onProgress: (_, _) => taken.complete())
+          .timeout(const Duration(seconds: 5));
+      expect(n, 500);
+    });
+
+    test('a write that fails ends a source that gives no more', () async {
+      final path = scratch.path('rt_idle');
+      final late = await connectPool(
+        workers: 1,
+        host: proxy.host,
+        resumeWithin: Duration.zero,
+      );
+      addTearDown(late.disconnect);
+      Stream<Uint8List> pieces() async* {
+        yield Uint8List(100);
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        proxy
+          ..mode = ProxyMode.refuse
+          ..drop();
+        yield Uint8List(100);
+        await Future<void>.delayed(const Duration(seconds: 20));
+      }
+
+      await expectLater(
+        late.streamWrite(path, pieces()).timeout(const Duration(seconds: 10)),
+        throwsA(isA<Smb2Exception>()),
+      );
     });
 
     test('a small file is copied in one batch', () async {
@@ -1588,6 +1653,7 @@ Future<List<Uint8List>> _readElsewhere(String path) => Isolate.run(() async {
 final class _Frames {
   final BytesBuilder _pending = BytesBuilder();
   int count = 0;
+  int largest = 0;
 
   void add(List<int> data) {
     _pending.add(data);
@@ -1598,6 +1664,7 @@ final class _Frames {
       if (all.length - at < 4 + length) break;
       at += 4 + length;
       count++;
+      largest = max(largest, length);
     }
     _pending.add(Uint8List.sublistView(all, at));
   }

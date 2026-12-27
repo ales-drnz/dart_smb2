@@ -54,6 +54,9 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   /// other call shares.
   /// [onProgress] gets the bytes received so far and the bytes the stream
   /// covers (the file size, from 0 to the end) after each chunk.
+  /// The stream ends with its last chunk, and the file is closed just after:
+  /// another client may find it in use for a moment longer, while a change
+  /// of it by this pool waits.
   /// Cancelling the subscription closes the
   /// handle, and its future completes without error; [cancelToken] also
   /// closes it, and ends the stream with a [Smb2ErrorType.cancelled]
@@ -141,7 +144,8 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
         }
         if (received < total) throw _shrank(received, total, path);
         // The stream does not wait for the close: a delete or a rename of the
-        // file by this pool does.
+        // file by this pool does. Another client may find it open for a round
+        // trip more, as after [Smb2Pool.withFile].
         handle = null;
         _closeLater(opened);
       } catch (e, st) {
