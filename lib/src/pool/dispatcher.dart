@@ -326,6 +326,9 @@ abstract class _PoolCore {
     path: path,
   );
 
+  /// Whether a worker is connected.
+  bool get _anyUsable => _slots.any((s) => s.worker.isUsable);
+
   /// Whether some slots are interactive workers ([Smb2Pool.connect]'s
   /// `interactiveWorkers`).
   bool get _hasInteractive => _slots.any((s) => s.interactive);

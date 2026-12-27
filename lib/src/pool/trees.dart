@@ -402,11 +402,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
       if (!overwrite &&
           !fresh(name) &&
           await exists(to, cancelToken: cancelToken)) {
-        throw Smb2Exception(
-          'The destination exists',
-          type: Smb2ErrorType.alreadyExists,
-          path: to,
-        );
+        throw _taken(to);
       }
       var mine = 0;
       final copied = await _copyFile(

@@ -53,3 +53,12 @@ Smb2Stat _stat(smb2_stat_64 st) => Smb2Stat.raw(
   st.smb2_attributes,
   st.smb2_ino,
 );
+
+Smb2StatVfs _statVfs(Smb2StatVfsNative s) => Smb2StatVfs(
+  blockSize: s.f_bsize,
+  fragmentSize: s.f_frsize,
+  totalBlocks: s.f_blocks,
+  freeBlocks: s.f_bfree,
+  availableBlocks: s.f_bavail,
+  maxNameLength: s.f_namemax,
+);

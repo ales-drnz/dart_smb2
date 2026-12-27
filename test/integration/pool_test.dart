@@ -290,14 +290,8 @@ void main() {
       try {
         await p.writeFile(scratch.path('sealed'), pattern(4096));
         expect(await p.readFile(scratch.path('sealed')), pattern(4096));
-        final status = await Process.run('docker', [
-          'exec',
-          containerName,
-          'smbstatus',
-          '-b',
-        ]);
         expect(
-          status.stdout as String,
+          await inContainer(['smbstatus', '-b']),
           matches(RegExp(r'SMB3_11\s+\S*\(AES-(128|256)-GCM\)')),
         );
       } finally {

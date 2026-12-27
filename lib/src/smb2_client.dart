@@ -99,7 +99,7 @@ final class Smb2Client implements Finalizable {
   /// notifications: created by the first [watch], closed by [disconnect],
   /// after the context that may still call it is gone.
   final Map<int, Smb2Watcher> _watchers = {};
-  NativeCallable<_NotifyCallback>? _notify;
+  NativeCallable<Smb2CommandCb>? _notify;
   int _nextWatcher = 1;
 
   /// The async calls of a pipelined worker, made by [Smb2Pipeline.of] and
@@ -385,15 +385,7 @@ final class Smb2Client implements Finalizable {
         'Statvfs failed',
         path: path,
       );
-      final s = out.ref;
-      return Smb2StatVfs(
-        blockSize: s.f_bsize,
-        fragmentSize: s.f_frsize,
-        totalBlocks: s.f_blocks,
-        freeBlocks: s.f_bfree,
-        availableBlocks: s.f_bavail,
-        maxNameLength: s.f_namemax,
-      );
+      return _statVfs(out.ref);
     });
   }
 
@@ -449,19 +441,11 @@ final class Smb2Client implements Finalizable {
   /// ends first.
   Uint8List readFileRange(String path, {int offset = 0, required int length}) {
     _checkRange(offset, length, path);
-    // One request (CREATE, READ, CLOSE) when one read carries it.
-    if (readFileOnce(this, path, offset: offset, length: length)
-        case (final address, final n, _)?) {
-      return _nativeList(address, n);
-    }
-    // Else the open brings the first part, and no read goes past the size
-    // it gave: one more would only learn that the file ends.
-    final (address, n) = readOpenedNative(
+    final (address, n) = readRangeNative(
       this,
       path,
       offset: offset,
       length: length,
-      compound: !lastCompoundStoppedOnLink,
     );
     return _nativeList(address, n);
   }
@@ -799,7 +783,7 @@ final class Smb2Client implements Finalizable {
       recursive ? SMB2_CHANGE_NOTIFY_WATCH_TREE : 0,
       filter,
     );
-    _notify ??= NativeCallable<_NotifyCallback>.isolateLocal(_onNotify)
+    _notify ??= NativeCallable<Smb2CommandCb>.isolateLocal(_onNotify)
       ..keepIsolateAlive = false;
     // From here on the context holds a request whose callback is Dart code.
     // smb2_destroy_context() would call it after the isolate exits, which

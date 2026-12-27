@@ -411,16 +411,10 @@ void main() {
         if (e.name.contains('.part')) problems.add('left ${e.name}');
       }
       await left.disconnect();
-      final status = await Process.run('docker', [
-        'exec',
-        containerName,
+      final open = (await inContainer([
         'smbstatus',
         '-L',
-      ]);
-      final open = '${status.stdout}'
-          .split('\n')
-          .where((l) => l.contains(scratch.dir))
-          .length;
+      ])).split('\n').where((l) => l.contains(scratch.dir)).length;
 
       print(
         'counts: ${(counts.entries.toList()..sort((a, b) => a.key.compareTo(b.key))).map((e) => '${e.key}=${e.value}').join(', ')}',

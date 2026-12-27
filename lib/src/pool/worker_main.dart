@@ -443,10 +443,8 @@ final class _Server {
   }
 
   NativeBytes _readRange(String path, int offset, int length) {
-    // One request when one read carries it; a negative length is left to
-    // readNative, which rejects it.
     if (length < 0) {
-      // readNative rejects it, as it rejects a negative offset.
+      // readNative rejects it; a file that is missing is told first.
       final (h, _) = client.openFileWithSize(path);
       try {
         return _bytes(client.readNative(h, offset: offset, length: length));
@@ -454,20 +452,8 @@ final class _Server {
         client.closeHandle(h);
       }
     }
-    if (length > 0) {
-      final once = readFileOnce(client, path, offset: offset, length: length);
-      if (once != null) return NativeBytes(once.$1, once.$2);
-    }
-    // The open brings the first part, and no read goes past the size it
-    // gave: one more would only learn that the file ends.
     return _bytes(
-      readOpenedNative(
-        client,
-        path,
-        offset: offset,
-        length: length,
-        compound: !lastCompoundStoppedOnLink,
-      ),
+      readRangeNative(client, path, offset: offset, length: length),
     );
   }
 

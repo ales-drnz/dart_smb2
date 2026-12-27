@@ -472,7 +472,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
         buffer: () => _chunks.acquire(chunkSize),
         cancelToken: reads,
       )..ignore();
-      final depth = workerCount > 1 || _params.pipelined ? _readAhead : 1;
+      final depth = _streamDepth;
       var sent = first.length;
       var received = first.length;
       void refill() {
@@ -740,7 +740,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
       if (e.isCancelled || _closed) rethrow;
       // Not reconnected, and no other worker is live: another try would
       // only wait as long once more.
-      if (e.isNetworkFailure && !_slots.any((s) => s.worker.isUsable)) rethrow;
+      if (e.isNetworkFailure && !_anyUsable) rethrow;
       if (e.isNetworkFailure) throw _Unknown(e);
       return e.type == Smb2ErrorType.alreadyExists ? null : false;
     }
@@ -934,7 +934,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
       );
     } on Smb2Exception catch (e) {
       if (e.isCancelled || _closed) rethrow;
-      if (e.isNetworkFailure && !_slots.any((s) => s.worker.isUsable)) rethrow;
+      if (e.isNetworkFailure && !_anyUsable) rethrow;
       return null;
     }
   }

@@ -79,8 +79,7 @@ mixin _PoolCalls on _PoolCore {
     }
     await _orCancel(_restoreAll(), cancelToken, null);
     _ensureStillOpen(null);
-    return _slots.any((s) => s.worker.isUsable) &&
-        _slots.every((s) => s.worker.isUsable || !s.joined);
+    return _anyUsable && _slots.every((s) => s.worker.isUsable || !s.joined);
   }
 
   /// Stops what the pool does on its own while nobody calls it, until
@@ -174,7 +173,7 @@ mixin _PoolCalls on _PoolCore {
       if (!e.isNetworkFailure || _closed) rethrow;
       // The slot's reconnect failed and no other worker is live: a look
       // would only reconnect again, and wait as long once more.
-      if (!_slots.any((s) => s.worker.isUsable)) rethrow;
+      if (!_anyUsable) rethrow;
       final bool? outcome;
       try {
         outcome = await done();

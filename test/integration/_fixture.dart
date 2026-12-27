@@ -186,34 +186,29 @@ Future<List<Smb2ChangeEvent>> collect(
 /// as a symbolic link that Samba follows.
 String hostPath(String sharePath) => '${server.shareDir}/$sharePath';
 
+/// What [args] prints, run in the Samba container (tag `samba-only`).
+Future<String> inContainer(List<String> args) async {
+  final r = await Process.run('docker', ['exec', containerName, ...args]);
+  if (r.exitCode != 0) throw StateError('$args: ${r.stdout}${r.stderr}');
+  return r.stdout as String;
+}
+
 /// The handles open on [sharePath] in the container, from `smbstatus`
 /// (tag `samba-only`).
 Future<int> openCountOn(String sharePath) async {
-  final status = await Process.run('docker', [
-    'exec',
-    containerName,
-    'smbstatus',
-    '-L',
-  ]);
-  return RegExp(
-    '\\s${RegExp.escape(sharePath)}\\s',
-  ).allMatches(status.stdout as String).length;
+  final status = await inContainer(['smbstatus', '-L']);
+  return RegExp('\\s${RegExp.escape(sharePath)}\\s').allMatches(status).length;
 }
 
 /// The sessions [user] has open on the container, from `smbstatus`: a line
 /// each, with the dialect, the encryption and the signing (tag
 /// `samba-only`).
 Future<List<String>> sessionsOf(String user) async {
-  final status = await Process.run('docker', [
-    'exec',
-    containerName,
-    'smbstatus',
-    '-b',
-  ]);
+  final status = await inContainer(['smbstatus', '-b']);
   return RegExp(
     '^\\s*\\d+\\s+$user\\s.*',
     multiLine: true,
-  ).allMatches(status.stdout as String).map((m) => m[0]!).toList();
+  ).allMatches(status).map((m) => m[0]!).toList();
 }
 
 /// A directory of its own on the share for one suite, so suites never see

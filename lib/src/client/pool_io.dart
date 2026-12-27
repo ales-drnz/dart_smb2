@@ -523,12 +523,6 @@ const int _compoundRoom = 4096;
 /// on (none when it ends before).
 int _clamp(int length, int left) =>
     left <= 0 ? 0 : (length < left ? length : left);
-
-/// Whether the last one-request call of this isolate stopped on a link:
-/// the open after it goes on its own, which follows the link, rather than
-/// in a compound that would stop on it again.
-@internal
-bool get lastCompoundStoppedOnLink => _lastStoppedOnLink;
 bool _lastStoppedOnLink = false;
 
 /// [n] bytes read into [buf], a buffer of [length] bytes: freed when
@@ -638,6 +632,29 @@ bool _writeOnce(
   // A short write is written again through a handle, which repeats the same
   // bytes at the same offsets and goes on with the rest.
   return n == length;
+}
+
+/// Reads up to [length] bytes of [path] from [offset]: in one request
+/// (CREATE, READ, CLOSE) when one read carries them. Else the open brings
+/// the first part, and no read goes past the size it gave: one more would
+/// only learn that the file ends. Returns the buffer's address and the bytes
+/// read.
+@internal
+(int, int) readRangeNative(
+  Smb2Client client,
+  String path, {
+  required int offset,
+  required int length,
+}) {
+  final once = readFileOnce(client, path, offset: offset, length: length);
+  if (once != null) return (once.$1, once.$2);
+  return readOpenedNative(
+    client,
+    path,
+    offset: offset,
+    length: length,
+    compound: !_lastStoppedOnLink,
+  );
 }
 
 /// The first read of a whole file: all of a small one in one request, and

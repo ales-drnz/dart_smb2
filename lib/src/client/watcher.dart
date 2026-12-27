@@ -5,9 +5,6 @@
 /// [Smb2Watcher], and the reply of a CHANGE_NOTIFY that failed.
 part of '../smb2_client.dart';
 
-typedef _NotifyCallback =
-    Void Function(Pointer<smb2_context>, Int, Pointer<Void>, Pointer<Void>);
-
 /// STATUS_NOTIFY_ENUM_DIR: more changes than the reply could hold.
 const int _statusNotifyEnumDir = 0x0000010C;
 

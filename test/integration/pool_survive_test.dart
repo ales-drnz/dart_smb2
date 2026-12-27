@@ -47,12 +47,6 @@ bool _isAt(Uint8List bytes, int offset) {
   return true;
 }
 
-/// Runs [args] in the Samba container.
-Future<void> _inContainer(List<String> args) async {
-  final r = await Process.run('docker', ['exec', containerName, ...args]);
-  if (r.exitCode != 0) throw StateError('$args: ${r.stdout}${r.stderr}');
-}
-
 /// A server in front of the real one, which `refuses` may refuse (the
 /// n-th, from 1) or `after` have wait before it goes through, and whose
 /// replies `onReply` sees.
@@ -460,7 +454,7 @@ void main() {
   group('refusals', () {
     test('a share that is missing for a while is found again soon', () async {
       Future<void> available(bool yes) async {
-        await _inContainer([
+        await inContainer([
           'sh',
           '-c',
           yes

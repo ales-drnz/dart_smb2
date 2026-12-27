@@ -183,18 +183,7 @@ final class Smb2Pipeline {
             done(null, _replyError(ctx, 'Statvfs failed', status, path));
             return;
           }
-          final s = out.ref;
-          done(
-            Smb2StatVfs(
-              blockSize: s.f_bsize,
-              fragmentSize: s.f_frsize,
-              totalBlocks: s.f_blocks,
-              freeBlocks: s.f_bfree,
-              availableBlocks: s.f_bavail,
-              maxNameLength: s.f_namemax,
-            ),
-            null,
-          );
+          done(_statVfs(out.ref), null);
         } finally {
           calloc.free(out);
         }
