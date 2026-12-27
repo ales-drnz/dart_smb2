@@ -848,7 +848,13 @@ void main() {
     test('has a read go on when the line dies after a first check', () async {
       quickEcho();
       proxy.replyRate = 96 * 1024;
-      final p = await connectPool(workers: 1, host: proxy.host);
+      // A pipelined one keeps the line and does not send the call again: its
+      // read is over before the first check is.
+      final p = await connectPool(
+        workers: 1,
+        pipelined: false,
+        host: proxy.host,
+      );
       addTearDown(p.disconnect);
       replace('dying', filled(256 * 1024, 0x41));
       var done = false;
