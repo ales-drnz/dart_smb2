@@ -65,6 +65,32 @@ abstract class _PoolCore {
   /// the retries of the slots that could not reconnect.
   bool _paused = false;
 
+  /// The calls under way but for the writes of a [Smb2Pool.streamWrite] and
+  /// the opens for writing, how many of them have started, and when one
+  /// started or ended last: see [_sharedSince].
+  int _callsUnderWay = 0;
+  int _callsStarted = 0;
+  Duration _lastCall = Duration.zero;
+
+  /// Whether the pool serves other calls next to a [Smb2Pool.streamWrite]
+  /// that began when [_callsStarted] was [started]: one is under way, or was
+  /// a moment ago and the next may follow.
+  bool _sharedSince(int started) =>
+      _callsStarted != started &&
+      (_callsUnderWay > 0 || _clock.elapsed - _lastCall < _nextCall);
+
+  /// Runs [call], which counts for [_sharedSince].
+  Future<T> _counted<T>(Future<T> Function() call) async {
+    _callsUnderWay++;
+    _callsStarted++;
+    try {
+      return await call();
+    } finally {
+      _callsUnderWay--;
+      _lastCall = _clock.elapsed;
+    }
+  }
+
   /// Cancelled on [Smb2Pool.disconnect], to abort the spawns of reconnects.
   final Smb2CancelToken _closing = Smb2CancelToken();
   int _next = 0;
@@ -519,6 +545,27 @@ abstract class _PoolCore {
     bool idempotent = true,
     bool undoing = false,
     Smb2CancelToken? cancelToken,
+  }) {
+    Future<R> send() => _dispatchUntilFree(
+      request,
+      result,
+      buffer: buffer,
+      path: path,
+      idempotent: idempotent,
+      undoing: undoing,
+      cancelToken: cancelToken,
+    );
+    return request is OpenWrite ? send() : _counted(send);
+  }
+
+  Future<R> _dispatchUntilFree<T, R>(
+    Request<T> request,
+    R Function(Slot slot, T value) result, {
+    NativeChunk Function()? buffer,
+    String? path,
+    bool idempotent = true,
+    bool undoing = false,
+    Smb2CancelToken? cancelToken,
   }) async {
     for (var pause = const Duration(milliseconds: 5); ; pause *= 2) {
       try {
@@ -767,13 +814,25 @@ abstract class _PoolCore {
   /// next statement. One that waits for the check of its worker's line
   /// ([_checkBeforeUse]) is still sent before a [Smb2Pool.closeHandle] that
   /// comes meanwhile, which waits for it, as it would be without the
-  /// check. [buffer] gives each attempt a buffer, or a hold of one.
+  /// check. [buffer] gives each attempt a buffer, or a hold of one. [counts]
+  /// as in [_counted].
   Future<T> _onHandle<T>(
     Smb2PoolHandle handle,
     Request<T> Function(int id) request, {
     NativeChunk Function()? buffer,
     Smb2CancelToken? cancelToken,
-  }) async {
+    bool counts = true,
+  }) {
+    Future<T> send() => _onHandleNow(handle, request, buffer, cancelToken);
+    return counts ? _counted(send) : send();
+  }
+
+  Future<T> _onHandleNow<T>(
+    Smb2PoolHandle handle,
+    Request<T> Function(int id) request,
+    NativeChunk Function()? buffer,
+    Smb2CancelToken? cancelToken,
+  ) async {
     final path = handle.path;
     _ensureOpen(path);
     _ensureHandleOpen(handle);
@@ -1131,6 +1190,10 @@ abstract class _PoolCore {
     }
   }
 }
+
+/// How long after a call of the pool the next may still follow it, as when
+/// an app lists one directory after the other.
+const Duration _nextCall = Duration(seconds: 1);
 
 /// [future], or the cancellation of [token] if that comes first. The work
 /// behind [future] goes on; its outcome is dropped.

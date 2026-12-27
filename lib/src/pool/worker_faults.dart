@@ -126,6 +126,12 @@ final class _Faults {
   /// Whether the copies of [batch] are refused.
   bool refuses(Batch batch) => _refuseCopy && batch.kind == BatchKind.copy;
 
+  /// The errno of that refusal: that of a server without the request, in the
+  /// numbering of the platform.
+  static final int refusal = Iterable<int>.generate(200).firstWhere(
+    (errno) => Smb2ErrorType.fromErrno(errno) == Smb2ErrorType.notSupported,
+  );
+
   /// Throws when the server-side copies are refused.
   void checkCopy() {
     if (_refuseCopy) {

@@ -303,7 +303,7 @@ final class Smb2Pipeline {
   /// when it cannot be queued, and [done] is never called then.
   void batch(
     BatchCall call,
-    void Function(List<int>? left, Smb2Exception? error) done, {
+    void Function(Map<int, int>? left, Smb2Exception? error) done, {
     required int window,
   }) {
     _client._ensureConnected();

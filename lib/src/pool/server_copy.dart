@@ -122,6 +122,13 @@ mixin _PoolServerCopy on _PoolCore, _PoolCalls {
     Smb2PoolHandle b,
     Request<T> Function(int a, int b) request,
     Smb2CancelToken? cancelToken,
+  ) => _counted(() => _onPairNow(a, b, request, cancelToken));
+
+  Future<T> _onPairNow<T>(
+    Smb2PoolHandle a,
+    Smb2PoolHandle b,
+    Request<T> Function(int a, int b) request,
+    Smb2CancelToken? cancelToken,
   ) async {
     assert(identical(a.slot, b.slot), 'both handles on one worker');
     final path = b.path;

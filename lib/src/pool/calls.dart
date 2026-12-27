@@ -505,18 +505,18 @@ mixin _PoolCalls on _PoolCore {
   /// later delete, rename or write of the same path waits for the close.
   void _closeLater(Smb2PoolHandle handle) => unawaited(closeHandle(handle));
 
-  /// Runs [batch] and returns the indexes of the changes it did not make;
+  /// Runs [batch] and returns the changes it did not make, as [Batch] answers;
   /// null when the connection failed and nothing says which it made. The
   /// slot has reconnected then, or a live worker is left to go on with.
   /// [late] as in [_settle].
-  Future<List<int>?> _batch(
+  Future<Map<int, int>?> _batch(
     Batch batch,
     Smb2CancelToken? cancelToken, {
     void Function()? late,
     bool undoing = false,
   }) async {
     try {
-      return await _settle<List<int>>(
+      return await _settle<Map<int, int>>(
         batch,
         path: batch.paths.first,
         cancelToken: cancelToken,

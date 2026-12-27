@@ -253,12 +253,13 @@ enum BatchKind {
 }
 
 /// One change to each of many paths, kept in flight together on the worker's
-/// connection; answers the indexes of those it did not make, for whatever
-/// reason, which the pool makes one by one. The paths are taken in any order.
+/// connection; answers the indexes of those it did not make, which the pool
+/// makes one by one, each with the errno of its failure, or 0 when nothing
+/// tells it. The paths are taken in any order.
 ///
 /// A copy of more than 16 MiB is not made. One that fails leaves no temporary
 /// file, unless the connection failed.
-final class Batch extends Request<List<int>> implements Mutation, Settled {
+final class Batch extends Request<Map<int, int>> implements Mutation, Settled {
   /// The change.
   final BatchKind kind;
 

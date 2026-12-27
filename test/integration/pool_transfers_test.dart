@@ -1727,13 +1727,160 @@ void main() {
       expect(await pool.readFile(to), data);
     });
 
+    test('a refused small copy does not ask the server again', () async {
+      final from = scratch.path('rt_ask'), to = scratch.path('rt_ask_to');
+      final data = pattern(20000, 6);
+      await pool.writeFile(from, data);
+      for (final w in poolWorkers(far)) {
+        await w.refuseCopy();
+      }
+      // The first finds it out with no more requests than the next.
+      final first = await requests(() => far.copy(from, to));
+      expect(far.serverCopyRefusedForTest, isTrue);
+      expect(await requests(() => far.copy(from, '${to}2')), first);
+      expect(await pool.readFile(to), data);
+      expect(await pool.readFile('${to}2'), data);
+    });
+
     test('a small copy into a missing directory fails', () async {
       final from = scratch.path('rt_lost');
       await pool.writeFile(from, pattern(20000, 6));
-      await expectLater(
-        pool.copy(from, scratch.path('rt_none/to')),
-        throwsType(Smb2ErrorType.notFound),
+      // The two looks, the batch's opens and close, then the one that tells
+      // why and the removal of what it may have left.
+      expect(
+        await requests(
+          () => expectLater(
+            far.copy(from, scratch.path('rt_none/to')),
+            throwsType(Smb2ErrorType.notFound),
+          ),
+        ),
+        lessThanOrEqualTo(8),
       );
+    });
+
+    test('a small copy over a directory fails, and is not made again '
+        'to tell', () async {
+      final from = scratch.path('rt_over'), to = scratch.path('rt_over_dir');
+      await pool.writeFile(from, pattern(20000, 6));
+      await pool.mkdir(to);
+      expect(
+        await requests(
+          () => expectLater(
+            far.copy(from, to, overwrite: true),
+            throwsA(
+              isA<Smb2Exception>().having(
+                (e) => e.type,
+                'type',
+                anyOf(Smb2ErrorType.alreadyExists, Smb2ErrorType.accessDenied),
+              ),
+            ),
+          ),
+        ),
+        lessThanOrEqualTo(server.kind == ServerKind.ksmbd ? 14 : 11),
+      );
+      expect((await pool.stat(to)).isDirectory, isTrue);
+      expect(await parts(pool, scratch.dir), isEmpty);
+    });
+
+    test('calls next to a stream of small pieces do not wait behind larger '
+        'writes', () async {
+      final path = scratch.path('rt_beside');
+      final slow = await TcpProxy.start();
+      addTearDown(slow.close);
+      slow.requestDelay = const Duration(milliseconds: 20);
+      final late = await connectPool(workers: 1, host: slow.host);
+      addTearDown(late.disconnect);
+      var goesOn = true;
+      Stream<Uint8List> pieces() async* {
+        while (goesOn) {
+          yield Uint8List(16 * 1024);
+          await Future<void>.delayed(Duration.zero);
+        }
+      }
+
+      final writing = late.streamWrite(path, pieces());
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      // What waits as the first call comes still goes out as it is.
+      await late.stat(scratch.dir);
+      await late.stat(scratch.dir);
+      final progress = <int>[];
+      var bytes = 0;
+      slow.onRequest = (data) => bytes += data.length;
+      for (var i = 0; i < 6; i++) {
+        bytes = 0;
+        await late.stat(scratch.dir);
+        progress.add(bytes);
+      }
+      goesOn = false;
+      await writing;
+      expect(progress, everyElement(lessThan(64 * 1024)));
+    });
+
+    test('on a slow line small pieces go out in smaller writes', () async {
+      final path = scratch.path('rt_slow');
+      final slow = await TcpProxy.start();
+      addTearDown(slow.close);
+      final late = await connectPool(
+        workers: 1,
+        host: slow.host,
+        pipelined: false,
+      );
+      addTearDown(late.disconnect);
+      final data = pattern(2 * _mib, 5);
+      // The pieces that each write taken has carried.
+      final joined = <int>[];
+      var open = false;
+      Timer? release;
+      final n = await late.streamWrite(
+        path,
+        Stream.fromIterable([
+          for (var at = 0; at < data.length; at += 16 * 1024)
+            Uint8List.sublistView(data, at, at + 16 * 1024),
+        ]),
+        onProgress: (sent, _) {
+          // The first is quick, and the larger ones are not.
+          slow.onRequest ??= (_) {
+            if (release?.isActive ?? false) return;
+            slow.holdReplies();
+            release = Timer(
+              const Duration(milliseconds: 120),
+              slow.releaseReplies,
+            );
+          };
+          if (open) {
+            joined.last++;
+          } else {
+            open = true;
+            joined.add(1);
+            scheduleMicrotask(() => open = false);
+          }
+        },
+      );
+      expect(n, data.length);
+      expect(joined.reduce(max), greaterThan(4));
+      expect(joined.skip(joined.length ~/ 2), everyElement(lessThan(5)));
+      expect(await pool.readFile(path), data);
+    }, tags: 'any-mode');
+
+    test('a source of large pieces that fails on a silent line fails the call '
+        'at once', () async {
+      // Two connections, and [frames] follows one.
+      proxy.onRequest = null;
+      final late = await connectPool(host: proxy.host);
+      addTearDown(late.disconnect);
+      Stream<Uint8List> pieces() async* {
+        yield Uint8List(_mib);
+        proxy.freeze();
+        throw const FormatException('cut');
+      }
+
+      final watch = Stopwatch()..start();
+      await expectLater(
+        late.streamWrite(scratch.path('rt_mute_mib'), pieces()),
+        throwsFormatException,
+      );
+      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+      proxy.thaw();
     });
 
     for (final upload in [false, true]) {

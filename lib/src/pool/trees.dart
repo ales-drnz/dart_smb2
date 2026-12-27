@@ -10,6 +10,13 @@ part of 'pool.dart';
 /// ksmbd does not tell them apart.
 const int _nameNotFound = 0xC0000034;
 
+/// A file is at [path], where a directory has to be.
+Smb2Exception _notADirectory(String path) => Smb2Exception(
+  'Not a directory',
+  type: Smb2ErrorType.notADirectory,
+  path: path,
+);
+
 /// The calls of [Smb2Pool] that work on a whole tree.
 mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
   /// Creates the directory [path].
@@ -65,10 +72,12 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
           i = have;
           continue;
         }
+        if (e.type != Smb2ErrorType.alreadyExists) rethrow;
         // Made meanwhile, by another client or by a repeat.
-        if (e.type != Smb2ErrorType.alreadyExists ||
-            !(await stat(dir, cancelToken: cancelToken)).isDirectory) {
-          rethrow;
+        final st = await stat(dir, cancelToken: cancelToken);
+        if (!st.isDirectory) {
+          if (i == parts.length) rethrow;
+          throw _notADirectory(dir);
         }
       }
     }
@@ -88,11 +97,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
       try {
         final st = await stat(dir, cancelToken: cancelToken);
         if (st.isDirectory) return (have, false);
-        throw Smb2Exception(
-          'Not a directory',
-          type: Smb2ErrorType.notADirectory,
-          path: dir,
-        );
+        throw _notADirectory(dir);
       } on Smb2Exception catch (e) {
         if (!e.isNotFound) rethrow;
         if (!ask && e.ntStatus == _nameNotFound) return (have - 1, true);
@@ -266,11 +271,10 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
       if (group.length > 1) {
         final not = await _batch(Batch(kind, group), cancelToken);
         if (not != null) {
-          left = [for (final i in not) group[i]];
+          left = [for (final i in not.keys) group[i]];
           if (made != null) {
-            final missed = not.toSet();
             for (final (i, path) in group.indexed) {
-              if (!missed.contains(i)) made(path);
+              if (!not.containsKey(i)) made(path);
             }
           }
         }
@@ -449,7 +453,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
           overwrite: overwrite,
           cancelToken: cancelToken,
         );
-        left = [for (final i in not) group[i]];
+        left = [for (final i in not.keys) group[i]];
         final copied = _bytesOf(group) - _bytesOf(left);
         done += copied;
         if (left.length < group.length) onProgress?.call(done, total);

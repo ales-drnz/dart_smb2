@@ -838,16 +838,17 @@ final class BatchCall {
     return names;
   }
 
-  /// The indexes of the [paths] whose status is not 0.
-  static List<int> _left(Pointer<Int> status, int n) => [
+  /// The indexes of the [paths] whose status is not 0, each with its errno.
+  static Map<int, int> _left(Pointer<Int> status, int n) => {
     for (var i = 0; i < n; i++)
-      if (status[i] != 0) i,
-  ];
+      if (status[i] != 0) i: -status[i],
+  };
 
   /// Makes the changes, [window] in flight at most, and returns the indexes
-  /// of the paths it did not change, whose errors a call of their own tells.
+  /// of the paths it did not change, each with the errno of its failure, in
+  /// the numbering of the platform; a call of their own tells the rest.
   /// Throws when the connection fails: nothing says then which it changed.
-  List<int> run(Smb2Client client, {required int window}) {
+  Map<int, int> run(Smb2Client client, {required int window}) {
     client._ensureConnected();
     final ctx = client._ctx;
     return using((arena) {

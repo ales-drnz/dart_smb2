@@ -19,11 +19,15 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
   /// The next chunk is asked for while the server takes the one before.
   /// Chunks smaller than 256 KiB that come meanwhile go out together, so a
   /// source of small ones, as a [File] or a web download is, does not wait a
-  /// round trip for each. No more than two writes, and 256 KiB that wait for
-  /// them, are in memory at a time.
+  /// round trip for each: up to 64 KiB of them on a slow line. While the pool
+  /// serves other calls each chunk goes on its own, so that they do not wait
+  /// behind larger writes. No more than
+  /// two writes, the chunk that comes next and 256 KiB that wait for them are
+  /// in memory at a time.
   ///
-  /// When [chunks] ends with an error the call fails with it, once the server
-  /// has what came before, for which it waits 5 seconds at most.
+  /// When [chunks] ends with an error the call fails with it. The chunks that
+  /// went out together, or wait to, are written first, for which it waits 5
+  /// seconds at most.
   ///
   /// Each write goes to its own offset, so after a network failure the pool
   /// reconnects, reopens the file (without emptying it again) and writes it
@@ -58,7 +62,7 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
           // The handle stays open meanwhile, so what a network failure lost
           // is written again. A failure here does not hide the source's.
           await writer
-              .flush()
+              .catchUp()
               .timeout(_settleLimit, onTimeout: () {})
               .catchError((Object _) {});
         }
@@ -407,8 +411,7 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
     if (taken != null && await taken) throw _taken(destination);
     final size = from.size;
     if (size > 0 && size <= _smallFile && !_serverCopyRefused) {
-      // Copied and renamed in fewer round trips; what the batch does not
-      // copy goes on below, which also says why it cannot be.
+      // Copied and renamed in fewer round trips.
       final not = await _copyBatch(
         [source],
         [destination],
@@ -420,6 +423,16 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
         onProgress?.call(size, size);
         return size;
       }
+      return _copyRefused(
+        source,
+        destination,
+        errno: not[0] ?? 0,
+        size: size,
+        overwrite: overwrite,
+        chunkSize: chunkSize,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
     }
     return _copyFile(
       source,
@@ -433,9 +446,10 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
   }
 
   /// Copies the files [sources], of [sizes] bytes, to [targets] with one
-  /// [Batch], and returns the indexes of those it did not copy. Without
-  /// [overwrite] nothing was at [targets] just before.
-  Future<List<int>> _copyBatch(
+  /// [Batch], and returns the indexes of those it did not copy, each with why
+  /// as [Batch] answers it. Without [overwrite] nothing was at [targets] just
+  /// before.
+  Future<Map<int, int>> _copyBatch(
     List<String> sources,
     List<String> targets,
     List<int> sizes, {
@@ -443,7 +457,7 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
     Smb2CancelToken? cancelToken,
   }) => _undoable(() async {
     final parts = [for (final to in targets) _partOf(to)];
-    final List<int>? not;
+    final Map<int, int>? not;
     try {
       not = await _batch(
         Batch.copy(sources, parts, targets, overwrite: overwrite),
@@ -464,15 +478,77 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
     // The connection failed: a temporary file may be left of each, and some
     // were copied. Copied again they would find themselves in the way.
     await _removeParts(parts);
-    final left = <int>[];
+    final left = <int, int>{};
     for (final (i, target) in targets.indexed) {
       cancelToken?.throwIfCancelled(path: target);
       if (overwrite || !await _isCopied(target, sizes[i], cancelToken)) {
-        left.add(i);
+        left[i] = 0;
       }
     }
     return left;
   });
+
+  /// [copy] of a small file that a batch did not make for the reason
+  /// [errno], with as few requests more as tell the error, or make the copy.
+  Future<int> _copyRefused(
+    String source,
+    String destination, {
+    required int errno,
+    required int size,
+    required bool overwrite,
+    required int chunkSize,
+    void Function(int copied, int total)? onProgress,
+    Smb2CancelToken? cancelToken,
+  }) async {
+    final why = errno == 0
+        ? Smb2ErrorType.unknown
+        : Smb2ErrorType.fromErrno(errno);
+    // Through this machine the temporary file is opened first: that fails
+    // when its directory is missing or takes no files.
+    var through = switch (why) {
+      Smb2ErrorType.notFound ||
+      Smb2ErrorType.notSupported ||
+      Smb2ErrorType.invalidParam ||
+      Smb2ErrorType.accessDenied => true,
+      _ => false,
+    };
+    // What a server says of a rename over a directory.
+    final overDirectory = switch (why) {
+      Smb2ErrorType.accessDenied => 0xC0000022, // STATUS_ACCESS_DENIED
+      Smb2ErrorType.alreadyExists => 0xC0000035, // ..._OBJECT_NAME_COLLISION
+      _ => null,
+    };
+    if (overDirectory != null && overwrite) {
+      try {
+        final there = await stat(destination, cancelToken: cancelToken);
+        if (there.isDirectory) {
+          throw Smb2Exception(
+            'Rename failed: a directory is at the destination',
+            type: why,
+            errno: errno,
+            ntStatus: overDirectory,
+            path: destination,
+          );
+        }
+        through = false;
+      } on Smb2Exception catch (e) {
+        if (!e.isNotFound) rethrow;
+      }
+    }
+    final copied = await _copyFile(
+      source,
+      destination,
+      size: size,
+      overwrite: overwrite,
+      chunkSize: chunkSize,
+      onServer: !through,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+    // The rest of the copy went well: the server refused to make it.
+    if (through && why != Smb2ErrorType.notFound) _serverCopyRefused = true;
+    return copied;
+  }
 
   /// Whether a file of [size] bytes is at [path]: the rename that put it
   /// there came after all of its content.
@@ -508,24 +584,28 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
 
   /// [copy] of the file [source], of [size] bytes, once [destination] is
   /// known to be free or [overwrite] set: the final rename still refuses a
-  /// [destination] that appeared meanwhile, unless [overwrite].
+  /// [destination] that appeared meanwhile, unless [overwrite]. The server is
+  /// asked to copy only when [onServer].
   Future<int> _copyFile(
     String source,
     String destination, {
     required int size,
     required bool overwrite,
     required int chunkSize,
+    bool onServer = true,
     void Function(int copied, int total)? onProgress,
     Smb2CancelToken? cancelToken,
   }) => _viaPart(
     destination,
     (part) async =>
-        await _serverCopy(
-          source,
-          part,
-          onProgress: onProgress,
-          cancelToken: cancelToken,
-        ) ??
+        (onServer
+            ? await _serverCopy(
+                source,
+                part,
+                onProgress: onProgress,
+                cancelToken: cancelToken,
+              )
+            : null) ??
         await _writeThrough(
           part,
           // Each chunk read goes to the write in the buffer it came in.
@@ -578,7 +658,8 @@ final class _NotCreated implements Exception {
 ///
 /// Small pieces do not wait a round trip each: those that come while a write
 /// is on its way go out together once it is back, or once they make
-/// [_joined] bytes.
+/// [_joined] bytes. While the pool serves other calls they do not: those
+/// would wait behind the larger writes, on the worker or on the line.
 ///
 /// Each write is repeated after a network failure as
 /// [_PoolCore._onHandle] repeats it, at its own offset, so the writes
@@ -591,11 +672,15 @@ final class _Sequential {
     required this.total,
     this.onProgress,
     this.cancelToken,
-  }) : _ahead = ahead;
+  }) : _ahead = ahead,
+       _callsBefore = _pool._callsStarted;
 
   final _PoolCore _pool;
   final Smb2PoolHandle _handle;
   final int _ahead;
+
+  /// What [_PoolCore._callsStarted] was: see [_PoolCore._sharedSince].
+  final int _callsBefore;
 
   /// The total passed to [onProgress].
   final int total;
@@ -613,6 +698,17 @@ final class _Sequential {
   NativeChunk? _waiting;
   int _waitingLength = 0;
   List<int> _waitingEnds = [];
+
+  /// How many bytes of small pieces go out together now: [_joined], or
+  /// [_joinedSlow] until [offset] is [_joinAgainAt].
+  int _most = _joined;
+  int _joinAgainAt = 0;
+
+  /// What the quickest write took, when the last one was taken, and how many
+  /// joined ones in a row have taken [_tooLong] more than the quickest.
+  Duration? _quickest;
+  Duration _lastTaken = Duration.zero;
+  int _slowOnes = 0;
 
   /// The first failure, of a write or of [onProgress]: nothing more is sent.
   (Object, StackTrace)? _failure;
@@ -661,22 +757,49 @@ final class _Sequential {
   /// completes once there is room for more.
   Future<void> addBytes(Uint8List data) {
     cancelToken?.throwIfCancelled(path: _handle.path);
-    if (_waitingLength + data.length > _joined) sendWaiting();
-    if (data.length >= _joined || (_inFlight == 0 && _waiting == null)) {
-      final chunk = _native(data);
-      try {
-        _send(chunk, data.length, [offset + data.length]);
-      } finally {
-        chunk.release();
-      }
-      // A small one leaves room for those that wait behind it.
-      return _settle(data.length >= _joined ? _ahead - 1 : 1);
+    if (_most < _joined && offset >= _joinAgainAt) _most = _joined;
+    final alone = data.length >= _most || _pool._sharedSince(_callsBefore);
+    final idle = _inFlight == 0 && _waiting == null;
+    if (!alone && !idle && _waitingLength + data.length <= _most) {
+      _join(data);
+      return _settle(1);
     }
+    return _sendInTurn(_native(data), data.length, alone: alone);
+  }
+
+  /// Adds [data] to the pieces that wait.
+  void _join(Uint8List data) {
     final waiting = _waiting ??= _pool._chunks.acquire(_joined);
     waiting.view(_joined).setAll(_waitingLength, data);
     _waitingLength += data.length;
     _waitingEnds.add(offset + _waitingLength);
-    return _settle(1);
+  }
+
+  /// Writes the [length] bytes of [chunk], which it releases, behind the
+  /// pieces that wait and with no more than [_ahead] writes sent. One that
+  /// does not go [alone] waits in turn for those on their way.
+  Future<void> _sendInTurn(
+    NativeChunk chunk,
+    int length, {
+    required bool alone,
+  }) async {
+    try {
+      while (true) {
+        _throwIfFailed();
+        if (_inFlight < _ahead) sendWaiting();
+        if (_waiting == null && (!alone || _inFlight < _ahead)) break;
+        await _nextChange();
+      }
+      if (alone || _inFlight == 0) {
+        _send(chunk, length, [offset + length], counts: false);
+      } else {
+        _join(chunk.view(length));
+      }
+    } finally {
+      chunk.release();
+    }
+    // A small one leaves room for those that wait behind it.
+    return _settle(alone ? _ahead - 1 : 1);
   }
 
   /// Writes the first [length] bytes of [chunk], which it holds until the
@@ -696,13 +819,20 @@ final class _Sequential {
     _waitingLength = 0;
     _waitingEnds = [];
     try {
-      _send(chunk, length, ends);
+      _send(chunk, length, ends, counts: false);
     } finally {
       chunk.release();
     }
   }
 
-  void _send(NativeChunk chunk, int length, List<int> ends) {
+  /// Sends the first [length] bytes of [chunk], whose pieces end at [ends].
+  /// [counts] as in [_PoolCore._onHandle].
+  void _send(
+    NativeChunk chunk,
+    int length,
+    List<int> ends, {
+    bool counts = true,
+  }) {
     cancelToken?.throwIfCancelled(path: _handle.path);
     final at = offset;
     chunk.hold();
@@ -714,11 +844,12 @@ final class _Sequential {
           // may share it with one a dead worker has not let go of.
           buffer: () => chunk..hold(),
           cancelToken: cancelToken,
+          counts: counts,
         )
         .whenComplete(chunk.release);
     _inFlight++;
     offset += length;
-    final sent = _Sent(ends);
+    final sent = _Sent(ends, length, _pool._clock.elapsed);
     _sent.add(sent);
     unawaited(
       write.then(
@@ -735,6 +866,7 @@ final class _Sequential {
   void _taken(_Sent write) {
     _inFlight--;
     write.taken = true;
+    _time(write);
     if (_dropped || failed) return;
     final wasCancelled = _cancelled;
     try {
@@ -750,6 +882,26 @@ final class _Sequential {
     }
     if (_inFlight == 0 && !_cancelled) sendWaiting();
     _wake();
+  }
+
+  /// Learns from how long [write] took whether the line is a slow one, where
+  /// what comes next to a large write would wait long behind it.
+  void _time(_Sent write) {
+    final now = _pool._clock.elapsed;
+    // On its way since the one before was taken, when it was sent earlier.
+    final since = write.at > _lastTaken ? write.at : _lastTaken;
+    final took = now - since;
+    _lastTaken = now;
+    final quickest = _quickest;
+    if (quickest == null || took < quickest) _quickest = took;
+    if (write.length <= _joinedSlow || write.length > _joined) return;
+    if (quickest == null || took - quickest < _tooLong) {
+      _slowOnes = 0;
+    } else if (++_slowOnes == 2) {
+      _slowOnes = 0;
+      _most = _joinedSlow;
+      _joinAgainAt = offset + _slowStretch;
+    }
   }
 
   void _fail(Object e, StackTrace st) {
@@ -781,20 +933,41 @@ final class _Sequential {
     _waiting = null;
   }
 
-  Future<void> _settle(int left) async {
-    while (true) {
-      if (_failure case (final e, final st)?) Error.throwWithStackTrace(e, st);
-      if (_sent.length <= left) return;
-      await (_change ??= Completer()).future;
+  /// Sends the pieces that wait, and completes once no more pieces than
+  /// [_ahead] - 1 are left to be taken: those a writer that joins none may
+  /// leave in flight.
+  Future<void> catchUp() async {
+    sendWaiting();
+    while (_sent.fold(0, (sum, write) => sum + write.ends.length) >= _ahead) {
+      _throwIfFailed();
+      await _nextChange();
     }
   }
+
+  Future<void> _settle(int left) async {
+    while (true) {
+      _throwIfFailed();
+      if (_sent.length <= left) return;
+      await _nextChange();
+    }
+  }
+
+  void _throwIfFailed() {
+    if (_failure case (final e, final st)?) Error.throwWithStackTrace(e, st);
+  }
+
+  /// Completes at the next write taken, or at the failure.
+  Future<void> _nextChange() => (_change ??= Completer()).future;
 }
 
-/// A write of a [_Sequential], with the offsets its pieces end at.
+/// A write of a [_Sequential]: the offsets its pieces end at, its bytes and
+/// when it was sent.
 final class _Sent {
-  _Sent(this.ends);
+  _Sent(this.ends, this.length, this.at);
 
   final List<int> ends;
+  final int length;
+  final Duration at;
   bool taken = false;
 }
 
@@ -802,3 +975,15 @@ final class _Sent {
 /// gives each write one timeout, which a slow link has to keep, and after
 /// larger ones the window of the pipelined workers is small for a while.
 const int _joined = 256 * 1024;
+
+/// The same on a slow line, where larger writes gain little: the size of the
+/// chunks a [File] gives.
+const int _joinedSlow = 64 * 1024;
+
+/// How much longer than the quickest write a joined one takes on a slow line:
+/// 256 KiB at 40 Mbit/s or less.
+const Duration _tooLong = Duration(milliseconds: 50);
+
+/// How many bytes later a line found slow is tried again: a server may only
+/// have been busy.
+const int _slowStretch = 8 * 1024 * 1024;

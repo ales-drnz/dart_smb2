@@ -1,7 +1,7 @@
 ## [0.8.1] - 27-12-2026
 
 **Changed**
-- `streamWrite` sends the small pieces of its source together, so writing the stream of a file or of a web download is up to several times faster on a slow connection.
+- `streamWrite` sends the small pieces of its source together, so writing the stream of a file or of a web download is up to several times faster on a connection with a long round trip.
 - `onProgress` of `streamWrite` is told of each write as soon as the server has taken it.
 - `streamFile` ends as soon as the last byte has arrived. The file is closed just after, so another client may find it in use for a moment longer.
 - `copy` of a file of up to 1 MiB takes about half the time on a slow connection. With ksmbd the gain is smaller.
