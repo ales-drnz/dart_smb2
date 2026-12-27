@@ -11,6 +11,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
+import 'package:dart_smb2/src/pool/test_hooks.dart' show poolJoined;
 // ignore: implementation_imports, the count of live workers is package-internal
 import 'package:dart_smb2/src/pool/worker.dart' show Worker;
 import 'package:test/test.dart';
@@ -158,6 +159,8 @@ void main() {
           pipelined: pipelinedRun,
         );
         try {
+          // The pool is given once its first worker is connected.
+          await poolJoined(p);
           final sessions = await sessionsOf(emptyPasswordUser);
           expect(sessions, hasLength(2));
           expect(sessions, everyElement(contains(RegExp(line))));
