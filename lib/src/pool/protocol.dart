@@ -67,7 +67,7 @@ abstract interface class OpensHandle {}
 
 /// A request that comes with a native buffer of [length] bytes to write.
 /// The buffer travels beside the request ([Call.buffer]) and still belongs
-/// to the pool's isolate, which makes one for each attempt.
+/// to the pool's isolate.
 abstract interface class Write {
   /// Bytes in the buffer.
   int get length;

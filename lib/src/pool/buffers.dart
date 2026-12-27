@@ -158,6 +158,18 @@ final class ChunkPool {
   /// Whether a buffer was lent or came back since the last [freeUnused].
   bool _used = false;
 
+  /// Buffers lent and not back yet.
+  int _out = 0;
+
+  /// Whether the pool rests: the idle buffers go now, and those of the
+  /// transfers under way with the last that comes back.
+  bool get resting => _resting;
+  bool _resting = false;
+  set resting(bool value) {
+    _resting = value;
+    if (value) freeIdle();
+  }
+
   /// A pool that keeps up to [keep] idle buffers.
   ChunkPool({this.keep = 4});
 
@@ -181,6 +193,7 @@ final class ChunkPool {
   /// A buffer of at least [capacity] bytes, held once by the caller.
   NativeChunk acquire(int capacity) {
     _used = true;
+    _out++;
     for (var i = _idle.length - 1; i >= 0; i--) {
       final c = _idle[i];
       // Not a much larger one: a small transfer would pin it.
@@ -193,7 +206,13 @@ final class ChunkPool {
       }
     }
     final size = max(capacity, 1);
-    final buf = allocateBytes(size, 'a transfer');
+    final Pointer<Uint8> buf;
+    try {
+      buf = allocateBytes(size, 'a transfer');
+    } on Object {
+      _out--;
+      rethrow;
+    }
     debugAllocated++;
     return NativeChunk._(buf.address, size, this, _freeAddress);
   }
@@ -218,7 +237,9 @@ final class ChunkPool {
 
   void _take(NativeChunk chunk) {
     _used = true;
-    if (_closed || _idle.length >= keep) {
+    _out--;
+    if (_resting && _out == 0) freeIdle();
+    if (_closed || _idle.length >= keep || (_resting && _out == 0)) {
       _drop(chunk);
     } else {
       _idle.add(chunk);

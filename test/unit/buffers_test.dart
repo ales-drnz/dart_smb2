@@ -124,6 +124,22 @@ void main() {
     expect(pool.idle, 1);
   });
 
+  test('a pool that rests keeps none once its transfers are over', () {
+    final (a, b) = (pool.acquire(64), pool.acquire(64));
+    pool.acquire(64).release();
+    pool.resting = true;
+    expect(pool.idle, 0);
+    // The transfer goes on, and uses its buffers again.
+    a.release();
+    expect(pool.idle, 1);
+    b.release();
+    expect(pool.idle, 0);
+    expect(ChunkPool.debugFreed - freed, 3);
+    pool.resting = false;
+    pool.acquire(64).release();
+    expect(pool.idle, 1);
+  });
+
   test('a buffer released after the pool closed is freed', () {
     final chunk = pool.acquire(64);
     pool.close();
