@@ -285,31 +285,6 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     ];
   }
 
-  /// Runs [batch] and returns the indexes of the changes it did not make;
-  /// null when the connection failed and nothing says which it made. The
-  /// slot has reconnected then, or a live worker is left to go on with.
-  /// [late] as in [_settle].
-  Future<List<int>?> _batch(
-    Batch batch,
-    Smb2CancelToken? cancelToken, {
-    void Function()? late,
-    bool undoing = false,
-  }) async {
-    try {
-      return await _settle<List<int>>(
-        batch,
-        path: batch.paths.first,
-        cancelToken: cancelToken,
-        late: late,
-        undoing: undoing,
-      );
-    } on Smb2Exception catch (e) {
-      if (e.isCancelled || _closed) rethrow;
-      if (e.isNetworkFailure && !_slots.any((s) => s.worker.isUsable)) rethrow;
-      return null;
-    }
-  }
-
   /// Runs [action] on each of [items], as many at once as there are
   /// workers to serve [request]'s kind of call. After the first failure it
   /// starts no more, waits for those in flight and throws that failure.
@@ -465,7 +440,14 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     await _each([..._groups(small, lanes), ...rest], Open(src), (group) async {
       var left = group;
       if (group.length > 1 && !_serverCopyRefused) {
-        left = await _copyBatch(src, dst, group, overwrite, cancelToken);
+        final not = await _copyBatch(
+          [for (final (name, _) in group) _under(src, name)],
+          [for (final (name, _) in group) _under(dst, name)],
+          [for (final (_, size) in group) size],
+          overwrite: overwrite,
+          cancelToken: cancelToken,
+        );
+        left = [for (final i in not) group[i]];
         final copied = _bytesOf(group) - _bytesOf(left);
         done += copied;
         if (left.length < group.length) onProgress?.call(done, total);
@@ -509,83 +491,6 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
 
   static int _bytesOf(List<(String, int)> files) =>
       files.fold(0, (sum, file) => sum + file.$2);
-
-  /// Copies [files], names in [src] with their sizes, to the same names in
-  /// [dst] with one [Batch], and returns those it did not copy. Without
-  /// [overwrite] their directories in [dst] are ones this call made.
-  Future<List<(String, int)>> _copyBatch(
-    String src,
-    String dst,
-    List<(String, int)> files,
-    bool overwrite,
-    Smb2CancelToken? cancelToken,
-  ) => _undoable(() async {
-    final targets = [for (final (name, _) in files) _under(dst, name)];
-    final parts = [for (final to in targets) _partOf(to)];
-    final List<int>? not;
-    try {
-      not = await _batch(
-        Batch.copy(
-          [for (final (name, _) in files) _under(src, name)],
-          parts,
-          targets,
-          overwrite: overwrite,
-        ),
-        cancelToken,
-        late: () => _removeParts(parts).ignore(),
-      );
-    } catch (e) {
-      // Cancelled, or no connection left: as below.
-      if (!_closed) await _cleanedUp(_removeParts(parts), e);
-      rethrow;
-    }
-    if (not != null) {
-      Smb2Pool.debugServerCopies += files.length - not.length;
-      return [for (final i in not) files[i]];
-    }
-    // The connection failed: a temporary file may be left of each, and some
-    // were copied. Copied again they would find themselves in the way.
-    await _removeParts(parts);
-    if (overwrite) return files;
-    final left = <(String, int)>[];
-    for (final (i, file) in files.indexed) {
-      cancelToken?.throwIfCancelled(path: targets[i]);
-      if (!await _isCopied(targets[i], file.$2, cancelToken)) left.add(file);
-    }
-    return left;
-  });
-
-  /// Whether a file of [size] bytes is at [path]: the rename that put it
-  /// there came after all of its content.
-  Future<bool> _isCopied(
-    String path,
-    int size,
-    Smb2CancelToken? cancelToken,
-  ) async {
-    try {
-      final st = await stat(path, cancelToken: cancelToken);
-      return st.isFile && st.size == size;
-    } on Smb2Exception catch (e) {
-      if (e.isNotFound) return false;
-      rethrow;
-    }
-  }
-
-  /// Removes the temporary files [parts], those that are there. With no
-  /// connection to do it on, the next reconnect does.
-  Future<void> _removeParts(List<String> parts) async {
-    try {
-      final not = await _batch(
-        Batch(BatchKind.delete, parts),
-        null,
-        undoing: true,
-      );
-      if (not != null) return;
-    } on Smb2Exception {
-      // As below.
-    }
-    if (!_ending) _leftovers.addAll(parts);
-  }
 
   /// Creates the directory [path] for [copyTree] and returns whether it
   /// did: false when one was there already, which the copy merges into.

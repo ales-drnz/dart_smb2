@@ -826,15 +826,128 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
       );
     }
     if (taken != null && await taken) throw _taken(destination);
+    final size = from.size;
+    if (size > 0 && size <= _smallFile && !_serverCopyRefused) {
+      // Copied and renamed in fewer round trips; what the batch does not
+      // copy goes on below, which also says why it cannot be.
+      final not = await _copyBatch(
+        [source],
+        [destination],
+        [size],
+        overwrite: overwrite,
+        cancelToken: cancelToken,
+      );
+      if (not.isEmpty) {
+        onProgress?.call(size, size);
+        return size;
+      }
+    }
     return _copyFile(
       source,
       destination,
-      size: from.size,
+      size: size,
       overwrite: overwrite,
       chunkSize: chunkSize,
       onProgress: onProgress,
       cancelToken: cancelToken,
     );
+  }
+
+  /// Copies the files [sources], of [sizes] bytes, to [targets] with one
+  /// [Batch], and returns the indexes of those it did not copy. Without
+  /// [overwrite] nothing was at [targets] just before.
+  Future<List<int>> _copyBatch(
+    List<String> sources,
+    List<String> targets,
+    List<int> sizes, {
+    required bool overwrite,
+    Smb2CancelToken? cancelToken,
+  }) => _undoable(() async {
+    final parts = [for (final to in targets) _partOf(to)];
+    final List<int>? not;
+    try {
+      not = await _batch(
+        Batch.copy(sources, parts, targets, overwrite: overwrite),
+        cancelToken,
+        late: () => _removeParts(parts).ignore(),
+      );
+    } catch (e) {
+      // Cancelled, or no connection left: as below.
+      if (!_closed) await _cleanedUp(_removeParts(parts), e);
+      rethrow;
+    }
+    if (not != null) {
+      Smb2Pool.debugServerCopies += sources.length - not.length;
+      return not;
+    }
+    // The connection failed: a temporary file may be left of each, and some
+    // were copied. Copied again they would find themselves in the way.
+    await _removeParts(parts);
+    final left = <int>[];
+    for (final (i, target) in targets.indexed) {
+      cancelToken?.throwIfCancelled(path: target);
+      if (overwrite || !await _isCopied(target, sizes[i], cancelToken)) {
+        left.add(i);
+      }
+    }
+    return left;
+  });
+
+  /// Whether a file of [size] bytes is at [path]: the rename that put it
+  /// there came after all of its content.
+  Future<bool> _isCopied(
+    String path,
+    int size,
+    Smb2CancelToken? cancelToken,
+  ) async {
+    try {
+      final st = await stat(path, cancelToken: cancelToken);
+      return st.isFile && st.size == size;
+    } on Smb2Exception catch (e) {
+      if (e.isNotFound) return false;
+      rethrow;
+    }
+  }
+
+  /// Removes the temporary files [parts], those that are there. With no
+  /// connection to do it on, the next reconnect does.
+  Future<void> _removeParts(List<String> parts) async {
+    try {
+      final not = await _batch(
+        Batch(BatchKind.delete, parts),
+        null,
+        undoing: true,
+      );
+      if (not != null) return;
+    } on Smb2Exception {
+      // As below.
+    }
+    if (!_ending) _leftovers.addAll(parts);
+  }
+
+  /// Runs [batch] and returns the indexes of the changes it did not make;
+  /// null when the connection failed and nothing says which it made. The
+  /// slot has reconnected then, or a live worker is left to go on with.
+  /// [late] as in [_settle].
+  Future<List<int>?> _batch(
+    Batch batch,
+    Smb2CancelToken? cancelToken, {
+    void Function()? late,
+    bool undoing = false,
+  }) async {
+    try {
+      return await _settle<List<int>>(
+        batch,
+        path: batch.paths.first,
+        cancelToken: cancelToken,
+        late: late,
+        undoing: undoing,
+      );
+    } on Smb2Exception catch (e) {
+      if (e.isCancelled || _closed) rethrow;
+      if (e.isNetworkFailure && !_slots.any((s) => s.worker.isUsable)) rethrow;
+      return null;
+    }
   }
 
   /// [copy] of the file [source], of [size] bytes, once [destination] is
@@ -877,8 +990,8 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
   );
 }
 
-/// The largest file an upload sends in one request, and a copy of a tree
-/// copies in a [Batch].
+/// The largest file that an upload sends in one request and that a copy
+/// makes in a [Batch].
 const int _smallFile = 1024 * 1024;
 
 /// Something is at [path], which is not to be replaced.

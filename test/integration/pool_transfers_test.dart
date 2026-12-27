@@ -1439,6 +1439,37 @@ void main() {
       expect(await pool.exists(path), isFalse);
     });
 
+    test('a small file is copied in one batch', () async {
+      final from = scratch.path('rt_from'), to = scratch.path('rt_to');
+      final data = pattern(20000, 5);
+      await pool.writeFile(from, data);
+      final slow = await TcpProxy.start();
+      addTearDown(slow.close);
+      slow.requestDelay = const Duration(milliseconds: 150);
+      final late = await connectPool(workers: 1, host: slow.host);
+      addTearDown(late.disconnect);
+      await late.exists(from);
+      final copies = Smb2Pool.debugServerCopies;
+      final progress = <(int, int)>[];
+      final watch = Stopwatch()..start();
+      final n = await late.copy(
+        from,
+        to,
+        onProgress: (copied, total) => progress.add((copied, total)),
+      );
+      // Four round trips or five; one step after the other takes 1200 ms.
+      expect(watch.elapsedMilliseconds, lessThan(1000));
+      expect(n, data.length);
+      expect(progress, [(data.length, data.length)]);
+      expect(Smb2Pool.debugServerCopies - copies, 1);
+      expect(await pool.readFile(to), data);
+      expect(await parts(pool, scratch.dir), isEmpty);
+      await expectLater(
+        late.copy(from, to),
+        throwsType(Smb2ErrorType.alreadyExists),
+      );
+    });
+
     test('mkdir -p looks no further than the parent that is there', () async {
       final dir = scratch.path('rt_a/b/c');
       await pool.mkdir(dir, recursive: true);
