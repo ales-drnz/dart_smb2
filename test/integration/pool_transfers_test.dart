@@ -1701,8 +1701,9 @@ void main() {
           onProgress: (copied, total) => progress.add((copied, total)),
         ),
       );
-      // Seven with Samba, and nine one step after the other.
-      expect(n, lessThan(9));
+      // Seven with Samba, and nine one step after the other. ksmbd takes
+      // nine all the same.
+      expect(n, lessThan(server.kind == ServerKind.ksmbd ? 10 : 9));
       expect(progress, [(data.length, data.length)]);
       expect(Smb2Pool.debugServerCopies - copies, 1);
       expect(await pool.readFile(to), data);
