@@ -1391,6 +1391,45 @@ void main() {
       }
     });
   });
+
+  group('round trips', () {
+    late Smb2Pool pool;
+    late Smb2Pool far;
+    late TcpProxy proxy;
+    late _Frames frames;
+
+    setUp(() async {
+      pool = await connectPool(workers: 1);
+      proxy = await TcpProxy.start();
+      far = await connectPool(workers: 1, host: proxy.host);
+      frames = _Frames();
+      proxy.onRequest = frames.add;
+    });
+    tearDown(() async {
+      proxy.thaw();
+      await far.disconnect();
+      await proxy.close();
+      await pool.disconnect();
+    });
+
+    /// The requests [call] sends, after one that brings the connection up.
+    Future<int> requests(Future<Object?> Function() call) async {
+      await far.exists(scratch.dir);
+      final before = frames.count;
+      await call();
+      return frames.count - before;
+    }
+
+    test('mkdir -p looks no further than the parent that is there', () async {
+      final dir = scratch.path('rt_a/b/c');
+      await pool.mkdir(dir, recursive: true);
+      expect(await requests(() => far.mkdir('$dir/new', recursive: true)), 2);
+      expect((await pool.stat('$dir/new')).isDirectory, isTrue);
+      // Where more is missing it still finds how much.
+      await far.mkdir('$dir/x/y/z', recursive: true);
+      expect((await pool.stat('$dir/x/y/z')).isDirectory, isTrue);
+    });
+  });
 }
 
 bool _isCancelled(Object e) => e is Smb2Exception && e.isCancelled;

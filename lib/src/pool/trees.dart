@@ -5,6 +5,11 @@
 /// Trees through a pool: recursive mkdir and rmdir, walks and copies.
 part of 'pool.dart';
 
+/// STATUS_OBJECT_NAME_NOT_FOUND: nothing has the last name of the path. For a
+/// directory missing above it a server says STATUS_OBJECT_PATH_NOT_FOUND, but
+/// ksmbd does not tell them apart.
+const int _nameNotFound = 0xC0000034;
+
 /// The calls of [Smb2Pool] that work on a whole tree.
 mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
   /// Creates the directory [path].
@@ -42,29 +47,18 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
     }
     final parts = _segments(path);
     // From the deepest existing directory down: usually one stat.
-    var have = parts.length;
-    while (have > 0) {
-      final dir = parts.take(have).join('/');
-      try {
-        final st = await stat(dir, cancelToken: cancelToken);
-        if (!st.isDirectory) {
-          throw Smb2Exception(
-            'Not a directory',
-            type: Smb2ErrorType.notADirectory,
-            path: dir,
-          );
-        }
-        break;
-      } on Smb2Exception catch (e) {
-        if (!e.isNotFound) rethrow;
-        have--;
-      }
-    }
+    var (have, told) = await _existing(parts, parts.length, cancelToken);
     for (var i = have + 1; i <= parts.length; i++) {
       final dir = parts.take(i).join('/');
       try {
         await _run<void>(Mkdir(dir), path: dir, cancelToken: cancelToken);
       } on Smb2Exception catch (e) {
+        if (told && i == have + 1 && e.isNotFound) {
+          // The server says that of a missing parent too: look for it.
+          (have, told) = await _existing(parts, have, cancelToken, ask: true);
+          i = have;
+          continue;
+        }
         // Made meanwhile, by another client or by a repeat.
         if (e.type != Smb2ErrorType.alreadyExists ||
             !(await stat(dir, cancelToken: cancelToken)).isDirectory) {
@@ -72,6 +66,33 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers {
         }
       }
     }
+  }
+
+  /// How many of the first [most] of [parts] are directories that exist, and
+  /// whether that is what the server told of the one below: that its name
+  /// alone is missing, not its path. With [ask] each is looked at instead.
+  Future<(int, bool)> _existing(
+    List<String> parts,
+    int most,
+    Smb2CancelToken? cancelToken, {
+    bool ask = false,
+  }) async {
+    for (var have = most; have > 0; have--) {
+      final dir = parts.take(have).join('/');
+      try {
+        final st = await stat(dir, cancelToken: cancelToken);
+        if (st.isDirectory) return (have, false);
+        throw Smb2Exception(
+          'Not a directory',
+          type: Smb2ErrorType.notADirectory,
+          path: dir,
+        );
+      } on Smb2Exception catch (e) {
+        if (!e.isNotFound) rethrow;
+        if (!ask && e.ntStatus == _nameNotFound) return (have - 1, true);
+      }
+    }
+    return (0, false);
   }
 
   /// Removes the empty directory [path].
