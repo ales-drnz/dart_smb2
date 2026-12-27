@@ -4,7 +4,7 @@
 # Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 #
 # Boots the Android TV emulator of API level $1 as emulator-5554: two
-# attempts of 8 minutes at most, the second with its data wiped. It is ready
+# attempts of 4 minutes at most, the second with its data wiped. It is ready
 # once adb reads the end of the boot twice in a row, as the adbd of the TV
 # image goes away for a moment right after it.
 #
@@ -34,7 +34,7 @@ printf 'hw.cpu.ncore=2\n' >> "$ANDROID_AVD_HOME/tv.avd/config.ini"
 
 booted() {
   local ok=0
-  for _ in $(seq 1 160); do
+  while [ $SECONDS -lt "$until" ]; do
     kill -0 "$emulator" 2> /dev/null || return 1
     if [ "$(timeout 10 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; then
       ok=$((ok + 1))
@@ -53,7 +53,8 @@ for wipe in '' -wipe-data; do
   nohup emulator -avd tv -port 5554 -no-window -gpu swiftshader_indirect -no-audio \
     -no-boot-anim -no-snapshot -camera-back none $wipe > "$log" 2>&1 &
   emulator=$!
-  if timeout 480 adb wait-for-device && booted; then
+  until=$((SECONDS + 240))
+  if timeout 240 adb wait-for-device && booted; then
     for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
       timeout 20 adb shell settings put global "$scale" 0 || true
     done
