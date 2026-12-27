@@ -48,6 +48,26 @@ expect_eq "a public member removed" "1|has no **Breaking** part" \
 expect_eq "a public member removed and stated" "0|breaking changes, stated" \
   "$(run "$scratch/member.md" '**Breaking**')"
 
+# A class the package does not export, whose methods the report nests.
+mkdir -p "$pkg/lib/src/pool"
+printf "export 'src/pool/pool.dart';\nexport 'src/client.dart' show Client;\n" > "$pkg/lib/dart_smb2.dart"
+printf 'final class Smb2Pool {}\n' > "$pkg/lib/src/pool/pool.dart"
+printf "part of 'pool.dart';\nfinal class Part {}\n" > "$pkg/lib/src/pool/part.dart"
+printf 'final class Worker {\n}\n' > "$pkg/lib/src/pool/worker.dart"
+inside="$private
+     * Class Worker
+         * **Field "debugSubRead" removed** [(CF01)](https://example.invalid)
+         * Method call
+             * **Parameter "buffer" removed** [(CE01)](https://example.invalid)"
+report "$scratch/inside.md" "$inside" "$added"
+expect_eq "a class that is not exported" "0|no breaking change" \
+  "$(run "$scratch/inside.md" '### All platforms')"
+report "$scratch/after.md" "$inside
+     * Class Part
+$member" "$added"
+expect_eq "a public class after it" "1|has no **Breaking** part" \
+  "$(run "$scratch/after.md" '### All platforms')"
+
 # As dart_apitool writes a report with nothing under the heading.
 printf '## Report\n\n### \xf0\x9f\x9a\xa8 BREAKING CHANGES\n\nNo breaking changes! \xf0\x9f\x8e\x89\n\n### \xf0\x9f\x86\x95 Non-Breaking Changes\n\n * Changelist:\n     * **Package dependency "hooks" version changed** [(CD03)](https://example.invalid) (patch)\n' \
   > "$scratch/empty.md"
