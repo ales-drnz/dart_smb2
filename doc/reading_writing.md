@@ -190,7 +190,7 @@ await pool.streamWrite(
 
 `length` is only there for the progress. If you leave it out, `total` is -1.
 
-Each piece of the stream is sent on its own, so many tiny pieces make a slow upload. The pieces of a web download are usually small. If yours are only a few kilobytes, gather them into larger ones of a megabyte or more.
+The pieces can be of any size. While one write travels to the server, the small pieces that arrive are gathered and then sent together, up to 1 MiB at a time. The pieces of a web download need no preparation.
 
 ### Changing part of a file
 
