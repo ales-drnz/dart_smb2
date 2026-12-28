@@ -152,7 +152,8 @@ final class _Server {
   /// requests: the server may still carry out one on its way, over what a
   /// later call writes, so the pool has to know when it is done.
   static bool _interruptible(Request<Object?> r) =>
-      abortable(r) && r is! WriteFile && r is! WriteRange;
+      abortable(r) && r is! WriteFile && r is! WriteRange ||
+      r is CloseHandle && !r.wrote;
 
   void handle(Call c) {
     final r = c.request;
@@ -409,7 +410,7 @@ final class _Server {
       case CloseHandle(:final id, :final reports):
         final h = handles.remove(id);
         if (h == null) break;
-        reports ? closeWritten(client, h) : client.closeHandle(h);
+        reports ? closeWritten(client, h) : closeQuietly(client, h);
       default:
         throw _misrouted(r);
     }

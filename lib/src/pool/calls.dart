@@ -492,7 +492,7 @@ mixin _PoolCalls on _PoolCore {
     if (target == null) return Future.value();
     final (worker, id) = target;
     return worker
-        .call(CloseHandle(id, reports: reports))
+        .call(CloseHandle(id, reports: reports, wrote: handle.writable))
         // The worker is gone or reconnecting; its handles went with it.
         .catchError(
           (Object _) {},

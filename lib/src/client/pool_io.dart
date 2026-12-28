@@ -914,17 +914,30 @@ void dropConnection(Smb2Client client) => client._disconnect(logoff: false);
 /// finds.
 @internal
 void closeWritten(Smb2Client client, Smb2Handle handle) {
-  if (handle.isClosed) return;
+  final e = _closeFailure(client, handle);
+  if (e != null && !e.isNetworkFailure) throw e;
+}
+
+/// Closes [handle], and fails only when the close was cut short (see
+/// [interruptible]): the server still makes it.
+@internal
+void closeQuietly(Smb2Client client, Smb2Handle handle) {
+  final e = _closeFailure(client, handle);
+  if (e != null && e.isCancelled) throw e;
+}
+
+/// Closes [handle], and returns why it failed, or null.
+Smb2Exception? _closeFailure(Smb2Client client, Smb2Handle handle) {
+  if (handle.isClosed) return null;
   client._owned(handle);
   final ctx = client._ctx;
   final fh = handle._fh;
   handle._fh = nullptr;
   client._handles.remove(handle);
-  if (ctx == nullptr) return;
+  if (ctx == nullptr) return null;
   final rc = smb2_close(ctx, fh);
-  if (rc >= 0) return;
-  final e = _error(ctx, 'Close failed', rc: rc, path: handle.path);
-  if (!e.isNetworkFailure) throw e;
+  if (rc >= 0) return null;
+  return _error(ctx, 'Close failed', rc: rc, path: handle.path);
 }
 
 /// Closes [handle], which nobody waits for, within [seconds] and not the

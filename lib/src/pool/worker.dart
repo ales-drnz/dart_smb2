@@ -220,6 +220,18 @@ final class Worker {
       _pending.values.every((p) => p.request.onlyReads) &&
       _abandoned.values.every((a) => a.request.onlyReads);
 
+  /// Whether all of [load] are closes of files that were only read, on
+  /// which nobody loses anything when they are cut short.
+  bool get onlyCloses =>
+      _pending.values.every((p) => p.request is CloseHandle) &&
+      _abandoned.isEmpty &&
+      onlyReads;
+
+  /// Completes with the next answer, or once the worker is gone.
+  Future<void> get nextAnswer =>
+      _dead ? Future.value() : (_nextAnswer ??= Completer<void>()).future;
+  Completer<void>? _nextAnswer;
+
   /// How often [sendAgain] has cut short the same call of those pending.
   int get cuts => _pending.values.fold(0, (n, p) => max(n, p.cuts));
 
@@ -622,6 +634,8 @@ final class Worker {
   void _noteAnswer() {
     _active = _heard = _now();
     answers++;
+    _nextAnswer?.complete();
+    _nextAnswer = null;
   }
 
   /// Sends the request [id], which [sendAgain] cut short, again under a new
@@ -698,6 +712,8 @@ final class Worker {
     if (_dead) return;
     _dead = true;
     debugAlive--;
+    _nextAnswer?.complete();
+    _nextAnswer = null;
     final pending = _pending.values.toList();
     _pending.clear();
     for (final p in pending) {

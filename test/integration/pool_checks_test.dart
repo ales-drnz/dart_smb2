@@ -8,6 +8,7 @@
 @Tags(['integration'])
 library;
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
@@ -253,6 +254,61 @@ void main() {
         pool.pauseChecks();
       },
     );
+
+    // The close of a file only read changes nothing. A stream does not wait
+    // for its own, and an app may not either.
+    for (final how in ['a closeHandle', 'a streamFile']) {
+      test('checkConnections checks a line after $how', () async {
+        final pool = await connectPool(
+          host: proxy.host,
+          workers: 1,
+          timeout: const Duration(seconds: 20),
+        );
+        try {
+          if (how == 'a closeHandle') {
+            final handle = await pool.openFile(seedFile);
+            proxy.freeze();
+            unawaited(pool.closeHandle(handle));
+          } else {
+            var got = 0;
+            await for (final part in pool.streamFile(seedFile)) {
+              got += part.length;
+              if (got == seedSize) proxy.freeze();
+            }
+          }
+          expect(poolWorkers(pool).single.load, 1);
+          final spawns = Worker.debugSpawns;
+          final clock = Stopwatch()..start();
+          expect(await pool.checkConnections(), isTrue);
+          expect(Worker.debugSpawns, spawns + 1);
+          // Its echo's 5 seconds, not those of the close first.
+          expect(clock.elapsed, lessThan(const Duration(seconds: 8)));
+          expect((await pool.stat(seedFile)).size, seedSize);
+        } finally {
+          await pool.disconnect();
+        }
+      });
+    }
+
+    test('checkConnections goes on with the first answer', () async {
+      final pool = await connectPool(host: proxy.host, workers: 1);
+      try {
+        final handle = await pool.openFile(seedFile);
+        final other = await pool.openFile(seedFile);
+        proxy.holdReplies();
+        final read = pool.readFromHandle(handle, length: 16);
+        final close = pool.closeHandle(other);
+        final clock = Stopwatch()..start();
+        final check = pool.checkConnections();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        proxy.releaseReplies();
+        expect(await check, isTrue);
+        expect(clock.elapsed, lessThan(const Duration(seconds: 2)));
+        await Future.wait([read, close, pool.closeHandle(handle)]);
+      } finally {
+        await pool.disconnect();
+      }
+    });
 
     test('checkConnections leaves a worker in a change alone', () async {
       final pool = await connectPool(workers: 1, host: proxy.host);

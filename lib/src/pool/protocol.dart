@@ -45,6 +45,7 @@ extension RequestKind on Request<Object?> {
     OpenRead() ||
     ReadHandle() ||
     ReadHandleInto() => true,
+    CloseHandle(:final wrote) => !wrote,
     _ => false,
   };
 }
@@ -653,8 +654,13 @@ final class CloseHandle extends Request<void> {
   /// call, rather than nobody hearing of it.
   final bool reports;
 
+  /// Whether the handle may have written: the file changes until the server
+  /// has closed it. The close of one that only read may be cut short, as the
+  /// server still makes it.
+  final bool wrote;
+
   /// Closes handle [id].
-  const CloseHandle(this.id, {this.reports = false});
+  const CloseHandle(this.id, {this.reports = false, this.wrote = true});
 }
 
 /// Closes every handle and logs off, or drops the connection.

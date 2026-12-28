@@ -216,10 +216,13 @@ abstract class _PoolCore {
       if (worker.answers != answers || !worker.onlyReads) return;
       // Twice as long each time the same call is cut short: on a line that
       // is only slow it must end, however often the app asks.
-      final limit = Duration(seconds: debugProbeSeconds << worker.cuts);
+      // Closes are not worth a wait: the echo tells as soon as they would.
+      final limit = worker.onlyCloses
+          ? Duration.zero
+          : Duration(seconds: debugProbeSeconds << worker.cuts);
       final left = limit - worker.silentFor;
       if (left <= Duration.zero) break;
-      await _pause(left);
+      await _pause(left, unless: worker.nextAnswer);
     }
     if (slot.probe case final running?) return running;
     // The echo goes ahead of what is sent again.
@@ -227,8 +230,8 @@ abstract class _PoolCore {
     await _probe(slot, patient: true);
   }
 
-  /// Waits for [time], or until the pool closes.
-  Future<void> _pause(Duration time) async {
+  /// Waits for [time], or until the pool closes or [unless] completes.
+  Future<void> _pause(Duration time, {Future<void>? unless}) async {
     final done = Completer<void>();
     void end() {
       if (!done.isCompleted) done.complete();
@@ -237,6 +240,7 @@ abstract class _PoolCore {
     final timer = Timer(time, end);
     final unregister = _closing.register(end);
     if (_closed) end();
+    unless?.whenComplete(end).ignore();
     await done.future;
     timer.cancel();
     unregister();
