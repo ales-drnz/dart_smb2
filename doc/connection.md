@@ -107,7 +107,7 @@ final pool = await Smb2Pool.connect(
 );
 ```
 
-`seal: true` encrypts everything and needs a server with SMB 3 and encryption turned on. For an older server, use `signing: true`. If the server cannot do what you ask, `connect` fails with `accessDenied` instead of going on without protection.
+`seal: true` encrypts everything and needs a server with SMB 3 that has not turned encryption off. For an older server, use `signing: true`. If the server cannot do what you ask, `connect` fails with `accessDenied` instead of going on without protection.
 
 <picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/secure.svg" width="100%" alt="By default the server decides; signing: true signs your data, seal: true encrypts it. SMB 2.0.2 and 2.1 sign with HMAC-SHA256 and cannot encrypt; 3.0 and 3.0.2 use AES-CMAC and AES-128-CCM; 3.1.1 uses AES-GMAC when offered, and offers AES-128-GCM, AES-256-GCM, AES-128-CCM."></picture>
 
