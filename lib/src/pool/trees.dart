@@ -405,6 +405,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
     // The files as many at once as there are workers, each through its own
     // temporary file: the progress is the sum of what each has copied.
     var done = 0;
+    void tell() => onProgress?.call(done, max(done, total));
     Future<void> one((String, int) file) async {
       final (name, size) = file;
       final to = _under(dst, name);
@@ -426,12 +427,15 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
             : (copied, _) {
                 done += copied - mine;
                 mine = copied;
-                onProgress(done, max(done, total));
+                tell();
               },
         cancelToken: cancelToken,
       );
       done += copied - mine;
+      if (copied == size) return;
+      // Grown since it was listed, or shrunk.
       total += copied - size;
+      tell();
     }
 
     // The small ones in batches, where nothing can be in the way that a
@@ -457,11 +461,8 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
         left = [for (final i in batch.left.keys) group[i]];
         done += batch.copied;
         // Some may have grown since they were listed, or shrunk.
-        for (final (i, (_, size)) in group.indexed) {
-          if (!batch.left.containsKey(i)) total -= size;
-        }
-        total += batch.copied;
-        if (left.length < group.length) onProgress?.call(done, total);
+        total += batch.copied + _bytesOf(left) - _bytesOf(group);
+        if (left.length < group.length) tell();
       }
       for (final file in left) {
         cancelToken?.throwIfCancelled(path: _under(src, file.$1));
@@ -690,3 +691,7 @@ const int _pipelinedLanes = 4;
 
 /// The deepest a tree walk goes, against link loops the file ids miss.
 const int _maxTreeDepth = 256;
+
+/// The sizes of [files] together, as they were listed.
+int _bytesOf(List<(String, int)> files) =>
+    files.fold(0, (sum, file) => sum + file.$2);

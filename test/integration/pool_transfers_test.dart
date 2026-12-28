@@ -331,6 +331,29 @@ void main() {
       expect(n, 3500);
       expect(told, [(0, 3000), (3500, 3500)]);
     });
+
+    test(
+      'copyTree ends its progress at its total when one has shrunk',
+      () async {
+        final src = scratch.path('shrinks');
+        await pool.mkdir(src);
+        await pool.writeFile('$src/1', pattern(3000));
+        Future<void>? shrunk;
+        final told = <(int, int)>[];
+        final n = await slow.copyTree(
+          src,
+          scratch.path('shrunk'),
+          onProgress: (copied, total) {
+            told.add((copied, total));
+            shrunk ??= pool.writeFile('$src/1', pattern(1000));
+          },
+        );
+        await shrunk;
+        expect(n, 1000);
+        expect(told.first, (0, 3000));
+        expect(told.last, (1000, 1000));
+      },
+    );
   });
 
   group('copyTree and rmdir in batches', () {
