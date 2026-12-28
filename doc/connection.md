@@ -39,7 +39,7 @@ try {
 }
 ```
 
-Some NAS devices answer a wrong user name with `accessDenied` instead. If you connect with a password, treat `e.type == Smb2ErrorType.accessDenied` in the same way.
+Some NAS devices answer a wrong user name with `accessDenied` instead. If you connect with a password, treat `e.type == Smb2ErrorType.accessDenied` in the same way. With `seal: true` or `signing: true` it can also mean that the server cannot encrypt or sign, and `e.message` says so.
 
 Once connected, a pool takes care of its connections. If one drops, the pool opens it again and goes on. [Errors and cancellation](https://pub.dev/documentation/dart_smb2/latest/topics/Errors%20and%20cancellation-topic.html) explains what your calls see when that happens.
 

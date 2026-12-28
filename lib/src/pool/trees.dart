@@ -343,7 +343,8 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
   /// [destination] and returns the bytes copied.
   ///
   /// Lists the whole tree first, so [onProgress] gets the bytes copied so
-  /// far and the total of all the files. Directories are created as needed
+  /// far and the total of all the files, which changes when one has grown or
+  /// shrunk since it was listed. Directories are created as needed
   /// and merge with existing ones; files are copied as [copy] does, on the
   /// server when it can, and an existing file fails the copy unless
   /// [overwrite] is set. Each worker for transfers copies one file at a time,
