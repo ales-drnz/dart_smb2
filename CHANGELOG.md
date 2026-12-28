@@ -8,6 +8,7 @@
 **Fixed**
 - `seal: true` fails with `accessDenied` when an SMB 3 server has encryption turned off, instead of `connection`, which looks worth another try.
 - `checkConnections` no longer returns `true` on a dead connection when it follows `streamFile`, `withFile` or `readChunks`.
+- `checkConnections` no longer makes an `openFile` in progress fail when the server is slow to answer.
 - A program that ends with an uncaught error while a `watch` is open stops at once, instead of up to 30 seconds later.
 - `copy` and `copyTree` return the bytes they copied even when a file has grown since the copy began.
 - The total that `copyTree` gives to `onProgress` follows files that grow or shrink during the copy, so the progress ends at its total.

@@ -310,6 +310,25 @@ void main() {
       }
     });
 
+    test('checkConnections does not fail a file being opened', () async {
+      final pool = await connectPool(workers: 1, host: proxy.host);
+      try {
+        proxy.holdReplies();
+        final opened = pool.openFile(seedFile);
+        final check = pool.checkConnections();
+        // Past the wait for an answer: the open has been cut short, and is
+        // sent again.
+        await Future<void>.delayed(const Duration(milliseconds: 6500));
+        proxy.releaseReplies();
+        final handle = await opened;
+        expect(await check, isTrue);
+        expect(await pool.readFromHandle(handle, length: 16), hasLength(16));
+        await pool.closeHandle(handle);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
     test('checkConnections leaves a worker in a change alone', () async {
       final pool = await connectPool(workers: 1, host: proxy.host);
       try {

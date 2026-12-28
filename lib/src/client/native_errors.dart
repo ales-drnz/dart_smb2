@@ -48,7 +48,8 @@ Smb2Exception _error(
 /// it agrees with [rc], or, without an errno from the call, when the
 /// message names it (quoted as `(0x........)` or by name): a pointer
 /// result, or an [rc] of -1, which is both libsmb2's generic failure and
-/// EPERM. A message that names a status [rc] disagrees with is stale and
+/// EPERM. A call cut short names its status by what it says, "Interrupted".
+/// A message that names a status [rc] disagrees with is stale and
 /// is left out. A transport failure carries neither status nor errno.
 ///
 /// [errnoOf] and [nameOf] are libsmb2's nterror_to_errno and
@@ -65,7 +66,9 @@ Smb2Exception _error(
     return (message: message, ntStatus: null, errno: null);
   }
   final quoted = Smb2ErrorType.ntStatusInMessage(message);
-  final named = status != 0 && _names(message, nameOf(status));
+  final named =
+      status != 0 && _names(message, nameOf(status)) ||
+      status == _cancelled && message.startsWith('Interrupted');
   final rcErrno = rc != null && rc < -1 ? -rc : null;
   if (rcErrno != null) {
     final cited = quoted ?? (named ? status : null);
@@ -86,6 +89,9 @@ Smb2Exception _error(
     errno: derived > 0 ? derived : null,
   );
 }
+
+/// STATUS_CANCELLED, of a call that smb2_set_interrupt_fd cut short.
+const int _cancelled = 0xC0000120;
 
 /// Whether [message] names the status called [name] by nterror_to_str.
 bool _names(String message, String name) =>

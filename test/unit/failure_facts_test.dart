@@ -80,6 +80,13 @@ void main() {
   });
 
   group('a call without an errno', () {
+    test('one cut short is cancelled, though its message names no status', () {
+      const cancelled = 0xC0000120;
+      expect(facts('Interrupted', cancelled).ntStatus, cancelled);
+      expect(facts('Interrupted', notFound).ntStatus, isNull);
+      expect(facts('Failed to open', cancelled).ntStatus, isNull);
+    });
+
     test('a pointer result takes the status its message quotes', () {
       final f = facts(
         'Open failed with (0xc0000034) STATUS_OBJECT_NAME_NOT_FOUND.',
