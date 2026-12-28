@@ -447,8 +447,8 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
 
   /// Copies the files [sources], of [sizes] bytes, to [targets] with one
   /// [Batch], and returns what it answers: the indexes of those it did not
-  /// copy, each with why, and the bytes of the others. Without [overwrite] nothing was at [targets] just
-  /// before.
+  /// copy, each with why, and the bytes of the others. Without [overwrite]
+  /// nothing was at [targets] just before.
   Future<BatchAnswer> _copyBatch(
     List<String> sources,
     List<String> targets,

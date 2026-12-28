@@ -287,12 +287,14 @@ void main() {
       final src = scratch.path('grows.bin');
       final dst = scratch.path('grown.bin');
       await pool.writeFile(src, pattern(1000));
-      // While the reply with its size is on its way back.
+      // Once its size is known, while the request of the copy, the second,
+      // is on its way.
       Future<void>? grown;
-      proxy.onRequest = (_) => grown ??= Future.delayed(
-        const Duration(milliseconds: 100),
-        () => pool.writeFileRange(src, pattern(500), offset: 1000),
-      );
+      var requests = 0;
+      proxy.onRequest = (_) {
+        if (++requests < 2) return;
+        grown ??= pool.writeFileRange(src, pattern(500), offset: 1000);
+      };
       final told = <(int, int)>[];
       final n = await slow.copy(
         src,
@@ -314,16 +316,20 @@ void main() {
         await pool.writeFile('$src/$i', pattern(1000));
       }
       Future<void>? grown;
+      final told = <(int, int)>[];
       final n = await slow.copyTree(
         src,
         dst,
         // Told first once the tree is listed.
-        onProgress: (_, _) =>
-            grown ??= pool.writeFileRange('$src/1', pattern(500), offset: 1000),
+        onProgress: (copied, total) {
+          told.add((copied, total));
+          grown ??= pool.writeFileRange('$src/1', pattern(500), offset: 1000);
+        },
       );
       await grown;
       expect((await pool.stat('$dst/1')).size, 1500);
       expect(n, 3500);
+      expect(told, [(0, 3000), (3500, 3500)]);
     });
   });
 

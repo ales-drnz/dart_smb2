@@ -375,7 +375,7 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
       recursive: true,
       cancelToken: cancelToken,
     ).toList();
-    final total = steps.fold<int>(
+    var total = steps.fold<int>(
       0,
       (sum, s) => sum + (s.stat?.isFile ?? false ? s.stat!.size : 0),
     );
@@ -426,11 +426,12 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
             : (copied, _) {
                 done += copied - mine;
                 mine = copied;
-                onProgress(done, total);
+                onProgress(done, max(done, total));
               },
         cancelToken: cancelToken,
       );
       done += copied - mine;
+      total += copied - size;
     }
 
     // The small ones in batches, where nothing can be in the way that a
@@ -455,6 +456,11 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
         );
         left = [for (final i in batch.left.keys) group[i]];
         done += batch.copied;
+        // Some may have grown since they were listed, or shrunk.
+        for (final (i, (_, size)) in group.indexed) {
+          if (!batch.left.containsKey(i)) total -= size;
+        }
+        total += batch.copied;
         if (left.length < group.length) onProgress?.call(done, total);
       }
       for (final file in left) {
