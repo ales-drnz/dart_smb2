@@ -1,3 +1,16 @@
+## [0.8.2] - 28-12-2026
+
+**Changed**
+- Listing a directory of 100 entries or more uses about a third less CPU.
+- In a pool with `pipelined`, a stream that follows large writes is slowed down less by them on a connection with a long round trip.
+- libsmb2 is now [libsmb2-r28](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r28).
+
+**Fixed**
+- `seal: true` fails with `accessDenied` when an SMB 3 server has encryption turned off, instead of `connection`, which looks worth another try.
+- `checkConnections` no longer returns `true` on a dead connection when it follows `streamFile`, `withFile` or `readChunks`.
+- A program that ends with an uncaught error while a `watch` is open stops at once, instead of up to 30 seconds later.
+- `copy` and `copyTree` return the bytes they copied even when a file has grown since the copy began.
+
 ## [0.8.1] - 27-12-2026
 
 **Changed**
