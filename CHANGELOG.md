@@ -2,7 +2,7 @@
 
 **Changed**
 - Listing a directory of 100 entries or more uses about a third less CPU.
-- In a pool with `pipelined`, a stream that follows large writes is slowed down less by them on a connection with a long round trip.
+- In a pool with `pipelined`, the streams that follow large writes take a steadier time on a connection with a long round trip.
 - libsmb2 is now [libsmb2-r28](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r28).
 
 **Fixed**
