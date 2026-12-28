@@ -49,4 +49,31 @@ void main() {
     expect(loaded, isNotEmpty);
     expect(loaded.where((path) => !File(path).existsSync()), isEmpty);
   });
+
+  // dartdoc makes the page of a guide only when something of the API names
+  // its category.
+  test('every guide the pages link to has a page on pub.dev', () {
+    final pages = [
+      File('README.md'),
+      File('MIGRATION.md'),
+      ...Directory('doc').listSync().whereType<File>(),
+    ].where((f) => f.path.endsWith('.md'));
+    final linked = {
+      for (final page in pages)
+        for (final m in RegExp(
+          r'latest/topics/([^)\s]+)-topic\.html',
+        ).allMatches(page.readAsStringSync()))
+          Uri.decodeComponent(m.group(1)!),
+    };
+    final named = {
+      for (final file in Directory('lib').listSync(recursive: true))
+        if (file is File && file.path.endsWith('.dart'))
+          for (final m in RegExp(
+            r'\{@category ([^}]+)\}',
+          ).allMatches(file.readAsStringSync()))
+            m.group(1)!,
+    };
+    expect(linked, isNotEmpty);
+    expect(linked.difference(named), isEmpty);
+  });
 }

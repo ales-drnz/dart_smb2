@@ -65,6 +65,7 @@ part 'watch_stream.dart';
 /// ```
 ///
 /// {@category Connection}
+/// {@category Platforms}
 final class Smb2Pool extends _PoolCore
     with
         _PoolLogins,
