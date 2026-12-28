@@ -11,7 +11,7 @@
   },
   "source": {
     "repository": "https://github.com/ales-drnz/libsmb2-scripts",
-    "commit": "a63adf790b7cd89436732027f690a461b9ed456d"
+    "commit": "90ee248c8ac5ac3ea480baee5d460c5241eabbfa"
   },
   "license": "LGPL-2.1-or-later",
   "licenseNotes": "libsmb2 is LGPL-2.1-or-later; the OpenSSL libcrypto linked statically into every binary is Apache-2.0 (LICENSE-OpenSSL.txt).",
@@ -123,20 +123,20 @@
     "smb2_copychunk"
   ],
   "assets": {
-    "libsmb2_android-arm64-v8a.so": "80c3327a7e63ac9db8d27280129ad3c6c4196482e54a27bae55c6a81f1cbbab2",
-    "libsmb2_android-armeabi-v7a.so": "31d30da2f9fccef508222790dc27c6f82a61d31f8a5dbc377ebcb6b480b7c3a3",
-    "libsmb2_android-x86_64.so": "501c00fa66d82695fb2d2e5963c050b468dd074e2e5fe90a709c4527ee7bbdcf",
-    "libsmb2_ios.xcframework.zip": "884946d18317fba9417e0847557f56b5bc1f028af12b16afa8b2dc0b798abec5",
-    "libsmb2_linux-aarch64.so": "c12d0a2ab2b2791017f69d63119a59e6b98cf15f09a0ab7543448c26fd52fcd7",
-    "libsmb2_linux-x86_64.so": "837f024cb70c3ccbeb609ce1abca6966ba2e2e5f6f7069eaa6a3545e8898ccfa",
-    "libsmb2_macos.xcframework.zip": "ce2153ffae09d10470e5feb38bb54f813a13b08887b5770e2186691d9338ffa6",
-    "libsmb2_ohos-arm64-v8a.so": "b228d151892d7c393e4c773bb82a980575006d3d80513db82ad19d3e44a441c6",
-    "libsmb2_ohos-x86_64.so": "93eaca6a46642e36bb97fe4179c4eb6505375212315651a7f917222d600551d7",
-    "libsmb2_tizen-armv7l.so": "0f4a8f60ee89de06e52686dd5425e0b14e0c0e7cb36c277841e4b86faeb8bf1d",
-    "libsmb2_tizen-x86_64.so": "140d1ee73a27d07446433fa17157d66f79e4674c64811b0996a25562fac972e3",
-    "libsmb2_tvos.xcframework.zip": "e184beb5d919748aa2fde55e29e2781c8407abc3466c562ea7224bc7ee1a6e2a",
-    "libsmb2_windows-arm64.dll": "415d34fe68f28199f09589400bba52dea1bc9352e2c92707a8613e3eb26bf674",
-    "libsmb2_windows-x86_64.dll": "779c77282e4562385cbe8e47fffcff0acd0d48b06afc9c0d250b428c8a3be06d"
+    "libsmb2_android-arm64-v8a.so": "14315c3acfe5e63fcfc1937adc92cc5b0e935cc7424347c162fe1275a2b27520",
+    "libsmb2_android-armeabi-v7a.so": "deff91f3bfe1c8de5de3aed564ff5318c670cce3d687038167d908fde5589dfb",
+    "libsmb2_android-x86_64.so": "e9b7d73caba21efd3a400f3f8db9724de9325de3f9010b316eb6fd058403d246",
+    "libsmb2_ios.xcframework.zip": "039ef44786c838ee381aff1c4e17168b5c37cfe5b216cea8677bab840e2f3c58",
+    "libsmb2_linux-aarch64.so": "7539f71c89249cfbcd358b0a2488d0495e382faba41f37c73f4a9b8a8a23ea68",
+    "libsmb2_linux-x86_64.so": "32ad18c059fb5db3c67f250ff5ecb04e16cd319333bd30ef2f5fe0aca7a7e65e",
+    "libsmb2_macos.xcframework.zip": "b93c560fe66c769d90ab98c4588a74eb4edde685f858835075b5fded3f007067",
+    "libsmb2_ohos-arm64-v8a.so": "1d47d92984ea9970070197554b25a09c88e7c174eb5ef829e68fccc1f4e661dd",
+    "libsmb2_ohos-x86_64.so": "17421e28147f1d3f271b6bbf20723a5c0527a840a2074f46b85f48a07462a6cc",
+    "libsmb2_tizen-armv7l.so": "b50af7bce291432e2b2efc4f0280d3614fd24422204ba20371176a5f0a065212",
+    "libsmb2_tizen-x86_64.so": "4260b15ddcf1555056434fdc320cf917f602056090677c68ddf82038c433923e",
+    "libsmb2_tvos.xcframework.zip": "4d9d5718655007877461cebda7577ef4fddf7c2da50676eb371954bd42a40ce2",
+    "libsmb2_windows-arm64.dll": "2609f0c5cc724908735e488dc5743c8695e432c78143f869440d6814ad31b774",
+    "libsmb2_windows-x86_64.dll": "16f1c398454268d4edf31e9e5ef36032464663ac0323577a900ec620414f5d93"
   },
   "licenses": {
     "COPYING": "fd87b0d474243809ec4b41c6c8e4a6563c143e5c1e1f4039adc54c0151babf76",
