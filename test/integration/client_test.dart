@@ -10,9 +10,19 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
+import 'package:dart_smb2/src/ffi/wake.dart';
 import 'package:test/test.dart';
 
 import '_fixture.dart';
+
+/// Makes a wake-up channel, and ends.
+void _opensWake(SendPort to) {
+  _wake = WakeChannel.openWithOwner();
+  to.send(_wake!.readFd);
+}
+
+/// Kept from the garbage collector until the isolate ends.
+WakeChannel? _wake;
 
 void main() {
   final scratch = Scratch('client');
@@ -743,6 +753,33 @@ void main() {
   });
 
   group('watch', () {
+    test('an abandoned wait makes no more of what the server says', () async {
+      final dir = scratch.path('cw_abandoned');
+      client.mkdir(dir);
+      final w = client.watch(dir);
+      final ended = ReceivePort();
+      final fd = ReceivePort();
+      await Isolate.spawn(_opensWake, fd.sendPort, onExit: ended.sendPort);
+      final readFd = await fd.first as int;
+      await ended.first;
+      final other = connectClient();
+      try {
+        other.writeFile('$dir/a', pattern(3));
+        // The notification has come in: both are readable.
+        sleep(const Duration(milliseconds: 500));
+        const wait = Duration(seconds: 5);
+        expect(w.nextOrWake(timeout: wait, wakeFd: readFd), isEmpty);
+        expect(w.next(timeout: wait), isNotEmpty);
+      } finally {
+        WakeChannel.closeAbandoned(readFd);
+        w.close();
+        other
+          ..deleteFile('$dir/a')
+          ..rmdir(dir)
+          ..disconnect();
+      }
+    }, skip: noWatch);
+
     test('a watched directory renamed stays watched under its old path', () {
       // The watch opens it sharing delete.
       final dir = scratch.path('cw_moved');

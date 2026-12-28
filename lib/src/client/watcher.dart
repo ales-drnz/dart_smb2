@@ -112,7 +112,11 @@ final class Smb2Watcher {
           wait,
         );
         _pollFailed(polled.failed);
-        if (polled.woke) last = true;
+        if (polled.woke) {
+          // The program may be ending: a callback of libsmb2 would abort it.
+          if (WakeChannel.isAbandoned(wakeFd)) return const [];
+          last = true;
+        }
         revents = polled.revents;
       }
       if (revents > 0 && smb2_service(ctx, revents) < 0) {
