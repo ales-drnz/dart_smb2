@@ -46,7 +46,6 @@ linter:
     - test_types_in_equals
     - throw_in_finally
     - unnecessary_statements
-    - unnecessary_await_in_return
     - prefer_void_to_null
     - avoid_catching_errors
     - only_throw_errors
