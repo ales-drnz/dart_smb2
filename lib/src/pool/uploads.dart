@@ -420,7 +420,7 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
         cancelToken: cancelToken,
       );
       if (not.isEmpty) {
-        onProgress?.call(copied, copied);
+        if (copied > 0) onProgress?.call(copied, copied);
         return copied;
       }
       return _copyRefused(

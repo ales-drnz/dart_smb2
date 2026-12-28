@@ -332,6 +332,28 @@ void main() {
       expect(told, [(0, 3000), (3500, 3500)]);
     });
 
+    test('copy tells no progress of a file emptied meanwhile', () async {
+      final src = scratch.path('empties.bin');
+      await pool.writeFile(src, pattern(1000));
+      Future<void>? emptied;
+      var requests = 0;
+      proxy.onRequest = (_) {
+        if (++requests < 2) return;
+        emptied ??= pool.writeFile(src, Uint8List(0));
+      };
+      final told = <(int, int)>[];
+      final n = await slow.copy(
+        src,
+        scratch.path('emptied.bin'),
+        overwrite: true,
+        onProgress: (copied, total) => told.add((copied, total)),
+      );
+      await emptied;
+      expect(n, 0);
+      // As of an empty file: a total of 0 is nothing to divide by.
+      expect(told, isEmpty);
+    });
+
     test(
       'copyTree ends its progress at its total when one has shrunk',
       () async {
