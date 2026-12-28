@@ -174,6 +174,16 @@ final diskFullCases = <Case>[
     ('close_disk_full', op, fails('diskFull')),
 ];
 
+/// A server on SMB 3 with its encryption off. A client that asks for it is
+/// refused for good: another try would end the same. On 3.1.1 the harness of
+/// libsmb2-scripts checks it, as the fake server's sessions are guest there
+/// and a password refuses them whatever the encryption.
+final sealCases = <Case>[
+  for (final server in ['300', '302'])
+    for (final op in ['sealed', 'psealed', 'ysealed'])
+      ('seal_off_$server', '$op:v$server', fails('accessDenied')),
+];
+
 String get _hostileDir {
   final d = Platform.environment['DART_SMB2_HOSTILE_DIR'];
   if (d == null || d.isEmpty) {
@@ -266,6 +276,7 @@ void main() {
     ('MaxReadSize and MaxTransactSize of 64 KiB', smallMaxCases),
     ('a file replaced between two opens', replacedCases),
     ('a disk found full at the close', diskFullCases),
+    ('a server without encryption', sealCases),
   ]) {
     group(what, () {
       for (final (name, op, outcome) in cases) {

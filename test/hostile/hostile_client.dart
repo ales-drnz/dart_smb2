@@ -12,10 +12,13 @@
 /// message, ntStatus, errno}}`, then `done`.
 ///
 /// The ops starting with `p` (`pread`, `pwrite`, `pstat`, `pecho`, `plist`, `popen`,
-/// `preadfile`, `prange`, `pstream`, `pcompounds`, `pdelete`) go through a pool of one
-/// pipelined worker, which reads and writes handles, lists, opens, closes, reads small
+/// `preadfile`, `prange`, `pstream`, `pcompounds`, `pdelete`,
+/// `psealed`) go through a pool of one pipelined worker, which reads and writes handles, lists, opens, closes, reads small
 /// files and stats with libsmb2's async calls. The same op with a `y` in
 /// place of the `p` goes through a pool of one sync worker.
+///
+/// A dialect after the op (`sealed:v302`) is the only one the client offers,
+/// where the server would pick SMB 2.1.
 library;
 
 import 'dart:convert';
@@ -28,13 +31,16 @@ import 'package:dart_smb2/src/smb2_client.dart' show debugFileCompounds;
 
 Future<void> main(List<String> args) async {
   final host = '127.0.0.1:${args[0]}';
-  final op = args[1];
+  final [op, ...version] = args[1].split(':');
+  final dialect = version.isEmpty
+      ? Smb2Version.any
+      : Smb2Version.values.byName(version.single);
   const timeout = Duration(seconds: 2);
   Object? result;
   Map<String, Object?>? error;
   try {
     if (op.startsWith('p') || op.startsWith('y')) {
-      result = await _pipelined(host, op, timeout);
+      result = await _pipelined(host, op, timeout, dialect);
     } else if (op == 'shares') {
       final shares = Smb2Client.listShares(
         host: host,
@@ -53,8 +59,12 @@ Future<void> main(List<String> args) async {
           user: 'testuser',
           password: 'testpass',
           timeout: timeout,
+          seal: op == 'sealed',
+          version: dialect,
         );
       switch (op) {
+        case 'sealed':
+          result = 'ok';
         case 'echo':
           client.echo();
           result = 'ok';
@@ -145,7 +155,12 @@ Future<void> main(List<String> args) async {
 }
 
 /// [op] through a pool of one worker.
-Future<Object?> _pipelined(String host, String op, Duration timeout) async {
+Future<Object?> _pipelined(
+  String host,
+  String op,
+  Duration timeout,
+  Smb2Version dialect,
+) async {
   final pool = await Smb2Pool.connect(
     host: host,
     share: 'public',
@@ -154,9 +169,13 @@ Future<Object?> _pipelined(String host, String op, Duration timeout) async {
     timeout: timeout,
     workers: 1,
     pipelined: op.startsWith('p'),
+    seal: op.endsWith('sealed'),
+    version: dialect,
   );
   try {
     switch ('p${op.substring(1)}') {
+      case 'psealed':
+        return 'ok';
       case 'pdelete':
         await pool.deleteFile('dir/here.bin');
         return 'ok';

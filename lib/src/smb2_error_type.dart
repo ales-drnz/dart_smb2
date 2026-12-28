@@ -153,13 +153,14 @@ enum Smb2ErrorType {
 final _quotedStatus = RegExp(r'\(0x([0-9a-fA-F]{8})\)');
 
 /// libsmb2's refusals of a connection that cannot have the `seal` or
-/// `signing` it asked for (libsmb2.c): a server without signing, a dialect
-/// without encryption, a guest or anonymous session, which has no key to
-/// sign with. It returns some of them as -ENOMEM, which names another
-/// failure.
+/// `signing` it asked for (libsmb2.c): a server without signing or
+/// encryption, a dialect without encryption, a guest or anonymous session,
+/// which has no key to sign with. It returns some of them as -ENOMEM, which
+/// names another failure.
 const _unprotectedMarkers = <String>[
   'server does not support signing',
   'which has no encryption',
+  'server offers no encryption',
   'session setup reply is not signed',
   'session key is not available',
 ];
