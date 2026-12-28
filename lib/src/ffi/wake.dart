@@ -23,12 +23,13 @@ import 'dart:io' show Platform;
 import 'package:ffi/ffi.dart';
 
 import 'libc_family.dart';
+import 'poll.dart';
 
 /// The two ends of one wake-up channel. Both are made and closed by the
 /// pool's isolate: the worker only polls and drains [readFd], and the
 /// channel is closed once the worker's isolate has exited, so no
 /// descriptor is closed while the other side may still use its number.
-final class WakeChannel {
+final class WakeChannel implements Finalizable {
   /// The end the worker polls and drains: a pipe's read end or the
   /// receiving socket.
   final int readFd;
@@ -43,6 +44,49 @@ final class WakeChannel {
   /// A new channel; throws a [StateError] when the system refuses one.
   factory WakeChannel.open() =>
       Platform.isWindows ? _openWindows() : _openPosix();
+
+  /// A new channel, as [WakeChannel.open], that also ends the other side's
+  /// wait once this isolate is gone, as when a program ends by an error
+  /// nobody caught: the VM waits for every isolate, one in a long poll too.
+  /// The other side then finds it [isAbandoned].
+  factory WakeChannel.openWithOwner() {
+    final channel = WakeChannel.open();
+    // A pipe whose write end is closed wakes its reader. A UDP socket does
+    // not know of its sender: there both are closed.
+    _closeFd.attach(
+      channel,
+      Pointer.fromAddress(channel.writeFd),
+      detach: channel,
+    );
+    if (Platform.isWindows) {
+      _closeFd.attach(
+        channel,
+        Pointer.fromAddress(channel.readFd),
+        detach: channel,
+      );
+    }
+    return channel;
+  }
+
+  /// Closes the descriptor its token is the number of.
+  static final NativeFinalizer _closeFd = NativeFinalizer(
+    Platform.isWindows
+        ? DynamicLibrary.open('ws2_32.dll').lookup('closesocket')
+        : DynamicLibrary.process().lookup('close'),
+  );
+
+  /// Whether the isolate that made the channel of [readFd] with
+  /// [WakeChannel.openWithOwner] is gone.
+  static bool isAbandoned(int readFd) =>
+      pollSocket(readFd, pollEvents, 0) & ~pollEvents & _closedEvents != 0;
+
+  /// POLLERR, POLLHUP and POLLNVAL.
+  static int get _closedEvents => Platform.isWindows ? 0x0007 : 0x0038;
+
+  /// Closes the read end of a channel that [isAbandoned].
+  static void closeAbandoned(int readFd) {
+    if (!Platform.isWindows) _posix.close(readFd);
+  }
 
   /// Writes one byte, without blocking: a full channel already wakes the
   /// worker, so the byte is dropped then. Does nothing once [close]d.
@@ -74,6 +118,7 @@ final class WakeChannel {
   void close() {
     if (_closed) return;
     _closed = true;
+    _closeFd.detach(this);
     if (Platform.isWindows) {
       _ws.closesocket(readFd);
       _ws.closesocket(writeFd);

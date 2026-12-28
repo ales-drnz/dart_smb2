@@ -7,6 +7,7 @@
 library;
 
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:dart_smb2/src/ffi/poll.dart';
 import 'package:dart_smb2/src/ffi/wake.dart';
@@ -14,6 +15,14 @@ import 'package:test/test.dart';
 
 bool woke(WakeChannel w, {int timeoutMs = 0}) =>
     pollSocketAndWake(-1, 0, w.readFd, WakeChannel.pollEvents, timeoutMs).woke;
+
+void _makesOne(SendPort to) {
+  _kept = WakeChannel.openWithOwner();
+  to.send(_kept!.readFd);
+}
+
+/// Kept from the garbage collector until the isolate ends.
+WakeChannel? _kept;
 
 void main() {
   late WakeChannel wake;
@@ -86,6 +95,26 @@ void main() {
     other
       ..signal()
       ..close();
+  });
+
+  test('the end of the isolate that made it wakes the other side', () async {
+    final ended = ReceivePort();
+    final fd = ReceivePort();
+    await Isolate.spawn(_makesOne, fd.sendPort, onExit: ended.sendPort);
+    final readFd = await fd.first as int;
+    await ended.first;
+    final r = pollSocketAndWake(-1, 0, readFd, WakeChannel.pollEvents, 5000);
+    expect(r.woke, isTrue);
+    expect(WakeChannel.isAbandoned(readFd), isTrue);
+    WakeChannel.closeAbandoned(readFd);
+  });
+
+  test('a channel in use is not abandoned', () {
+    final other = WakeChannel.openWithOwner();
+    expect(WakeChannel.isAbandoned(other.readFd), isFalse);
+    other.signal();
+    expect(WakeChannel.isAbandoned(other.readFd), isFalse);
+    other.close();
   });
 
   test('channels are told apart', () {

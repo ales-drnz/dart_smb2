@@ -208,7 +208,7 @@ mixin _PoolWatch on _PoolCore {
   /// The wake-up channel of a watch of [path], or why it cannot be made.
   static (WakeChannel?, Smb2Exception?) _openWake(String path) {
     try {
-      return (WakeChannel.open(), null);
+      return (WakeChannel.openWithOwner(), null);
     } catch (e) {
       return (
         null,

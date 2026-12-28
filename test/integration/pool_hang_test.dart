@@ -8,6 +8,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dart_smb2/dart_smb2.dart';
@@ -304,6 +305,30 @@ void main() {
         await p.disconnect();
         await direct.disconnect();
       }
+    }, skip: noWatch);
+
+    test('a program that ends by an error does not wait for it', () async {
+      final dir = scratch.path('pw_die');
+      final direct = await connectPool(workers: 1);
+      await direct.mkdir(dir);
+      await direct.disconnect();
+      final program = await Process.start(Platform.resolvedExecutable, [
+        'run',
+        'test/integration/_watch_then_die.dart',
+        dir,
+      ]);
+      final errors = program.stderr.transform(utf8.decoder).join();
+      Stopwatch? clock;
+      await for (final line
+          in program.stdout
+              .transform(utf8.decoder)
+              .transform(const LineSplitter())) {
+        if (line == 'dies') clock = Stopwatch()..start();
+      }
+      // The VM waited for the watch, and that for its echo 30 s later.
+      expect(await program.exitCode, 255, reason: await errors);
+      expect(await errors, contains('Not caught'));
+      expect(clock!.elapsed, lessThan(const Duration(seconds: 10)));
     }, skip: noWatch);
 
     test('a dropped connection reconnects and reports an overflow', () async {

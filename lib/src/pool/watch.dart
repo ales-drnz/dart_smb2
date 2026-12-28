@@ -96,7 +96,8 @@ const Duration watchRequestTimeout = Duration(seconds: 5);
 /// failure is not the end: it reconnects, 1 to 32 seconds apart, starts the
 /// watch again and reports a [Smb2ChangeAction.overflow], since changes may
 /// have been missed meanwhile. Any other failure, or one before the first watch
-/// started, is sent as a [Failure] and ends the isolate.
+/// started, is sent as a [Failure] and ends the isolate. So does the end of
+/// the pool's isolate, which closes the wake-up channel.
 ///
 /// Its requests time out after [watchRequestTimeout], or the pool's
 /// timeout when shorter, so a stop is seen within a few seconds.
@@ -112,11 +113,19 @@ Future<void> watchMain(WatchInit init) async {
 
   Smb2Client? client;
   Smb2Watcher? watcher;
+  var abandoned = false;
   var started = false;
   var backoff = 1;
   final sinceEcho = Stopwatch();
 
   void drop() {
+    if (abandoned) {
+      // Nobody waits for the logoff.
+      if (client case final c?) dropConnection(c);
+      watcher = null;
+      client = null;
+      return;
+    }
     try {
       watcher?.close();
     } on Object {
@@ -176,6 +185,13 @@ Future<void> watchMain(WatchInit init) async {
           wakeFd: init.wakeFd,
         );
         if (events.isNotEmpty) init.replies.send(events);
+        abandoned = WakeChannel.isAbandoned(init.wakeFd);
+        if (abandoned) {
+          // A program that is ending ends this isolate now, and a callback
+          // from libsmb2 would then abort it: none is made meanwhile.
+          await Future<void>.delayed(const Duration(seconds: 1));
+          break;
+        }
         await commands.heed();
         if (commands.stop) break;
         if (commands.check ||
@@ -216,6 +232,7 @@ Future<void> watchMain(WatchInit init) async {
   } finally {
     drop();
     commands.port.close();
+    if (abandoned) WakeChannel.closeAbandoned(init.wakeFd);
   }
 }
 
