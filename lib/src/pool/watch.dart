@@ -96,8 +96,10 @@ const Duration watchRequestTimeout = Duration(seconds: 5);
 /// failure is not the end: it reconnects, 1 to 32 seconds apart, starts the
 /// watch again and reports a [Smb2ChangeAction.overflow], since changes may
 /// have been missed meanwhile. Any other failure, or one before the first watch
-/// started, is sent as a [Failure] and ends the isolate. So does the end of
-/// the pool's isolate, which closes the wake-up channel.
+/// started, is sent as a [Failure] and ends the isolate. The end of the
+/// pool's isolate, which closes the wake-up channel, ends it too: at once in
+/// a wait for the server, before the next try in one to reconnect (none is made
+/// while paused).
 ///
 /// Its requests time out after [watchRequestTimeout], or the pool's
 /// timeout when shorter, so a stop is seen within a few seconds.
@@ -220,6 +222,8 @@ Future<void> watchMain(WatchInit init) async {
         // Back to the first of the intervals, should it fail again.
         if (commands.check) backoff = 1;
         commands.check = false;
+        abandoned = WakeChannel.isAbandoned(init.wakeFd);
+        if (abandoned) break;
       }
     }
   } catch (e) {
@@ -232,7 +236,9 @@ Future<void> watchMain(WatchInit init) async {
   } finally {
     drop();
     commands.port.close();
-    if (abandoned) WakeChannel.closeAbandoned(init.wakeFd);
+    if (abandoned || WakeChannel.isAbandoned(init.wakeFd)) {
+      WakeChannel.closeAbandoned(init.wakeFd);
+    }
   }
 }
 
