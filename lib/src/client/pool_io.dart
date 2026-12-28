@@ -784,6 +784,12 @@ const int firstRead = 1024 * 1024 - 64 * 1024;
 /// The largest read of a whole file: as far as it goes.
 const int _maxLength = 0x7FFFFFFFFFFFFFFF;
 
+/// What a [BatchCall] did: the indexes of the paths it did not change, each
+/// with the errno of its failure in the numbering of the platform (a call of
+/// their own tells the rest), and the bytes of all the files it copied.
+@internal
+typedef BatchAnswer = ({Map<int, int> left, int copied});
+
 /// One change to each of many paths, as smb2_batch() takes it, and for a
 /// copy the temporary file and the target of each.
 @internal
@@ -825,7 +831,7 @@ final class BatchCall {
     List<String> targets, {
     required bool overwrite,
   }) : _op = SMB2_BATCH_COPY,
-       _flags = overwrite ? SMB2_BATCH_REPLACE : 0,
+       _flags = SMB2_BATCH_COPIED | (overwrite ? SMB2_BATCH_REPLACE : 0),
        _parts = parts,
        _targets = targets;
 
@@ -838,17 +844,25 @@ final class BatchCall {
     return names;
   }
 
-  /// The indexes of the [paths] whose status is not 0, each with its errno.
-  static Map<int, int> _left(Pointer<Int> status, int n) => {
-    for (var i = 0; i < n; i++)
-      if (status[i] != 0) i: -status[i],
-  };
+  /// What the [status] of the [paths] says: 0, the bytes of a copy, or a
+  /// negative errno.
+  BatchAnswer _answer(Pointer<Int> status) {
+    final left = <int, int>{};
+    var copied = 0;
+    for (var i = 0; i < paths.length; i++) {
+      final rc = status[i];
+      if (rc < 0) {
+        left[i] = -rc;
+      } else {
+        copied += rc;
+      }
+    }
+    return (left: left, copied: copied);
+  }
 
-  /// Makes the changes, [window] in flight at most, and returns the indexes
-  /// of the paths it did not change, each with the errno of its failure, in
-  /// the numbering of the platform; a call of their own tells the rest.
-  /// Throws when the connection fails: nothing says then which it changed.
-  Map<int, int> run(Smb2Client client, {required int window}) {
+  /// Makes the changes, [window] in flight at most. Throws when the
+  /// connection fails: nothing says then which it made.
+  BatchAnswer run(Smb2Client client, {required int window}) {
     client._ensureConnected();
     final ctx = client._ctx;
     return using((arena) {
@@ -865,7 +879,7 @@ final class BatchCall {
         status,
       );
       if (rc < 0) throw _error(ctx, 'Batch failed', rc: rc);
-      return _left(status, paths.length);
+      return _answer(status);
     });
   }
 }

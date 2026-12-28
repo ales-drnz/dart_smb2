@@ -269,8 +269,8 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
     await _each(_groups(paths, _lanesFor(probe)), probe, (group) async {
       var left = group;
       if (group.length > 1) {
-        final not = await _batch(Batch(kind, group), cancelToken);
-        if (not != null) {
+        final done = await _batch(Batch(kind, group), cancelToken);
+        if (done case (left: final not, copied: _)?) {
           left = [for (final i in not.keys) group[i]];
           if (made != null) {
             for (final (i, path) in group.indexed) {
@@ -446,16 +446,15 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
     await _each([..._groups(small, lanes), ...rest], Open(src), (group) async {
       var left = group;
       if (group.length > 1 && !_serverCopyRefused) {
-        final not = await _copyBatch(
+        final batch = await _copyBatch(
           [for (final (name, _) in group) _under(src, name)],
           [for (final (name, _) in group) _under(dst, name)],
           [for (final (_, size) in group) size],
           overwrite: overwrite,
           cancelToken: cancelToken,
         );
-        left = [for (final i in not.keys) group[i]];
-        final copied = _bytesOf(group) - _bytesOf(left);
-        done += copied;
+        left = [for (final i in batch.left.keys) group[i]];
+        done += batch.copied;
         if (left.length < group.length) onProgress?.call(done, total);
       }
       for (final file in left) {
@@ -494,9 +493,6 @@ mixin _PoolTrees on _PoolCore, _PoolCalls, _PoolTransfers, _PoolUploads {
     }
     return made;
   }
-
-  static int _bytesOf(List<(String, int)> files) =>
-      files.fold(0, (sum, file) => sum + file.$2);
 
   /// Creates the directory [path] for [copyTree] and returns whether it
   /// did: false when one was there already, which the copy merges into.

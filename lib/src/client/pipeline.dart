@@ -303,7 +303,7 @@ final class Smb2Pipeline {
   /// when it cannot be queued, and [done] is never called then.
   void batch(
     BatchCall call,
-    void Function(Map<int, int>? left, Smb2Exception? error) done, {
+    void Function(BatchAnswer? answer, Smb2Exception? error) done, {
     required int window,
   }) {
     _client._ensureConnected();
@@ -312,10 +312,7 @@ final class Smb2Pipeline {
       (ctx, status, data) => status < 0
           ? done(null, _replyError(ctx, 'Batch failed', status, null))
           : done(
-              BatchCall._left(
-                data.cast<smb2_batch_cb_data>().ref.status,
-                call.paths.length,
-              ),
+              call._answer(data.cast<smb2_batch_cb_data>().ref.status),
               null,
             ),
       (_, id) => using(

@@ -1219,6 +1219,8 @@ external int smb2_write_file2_async(
   ffi.Pointer<ffi.Void> cb_data,
 );
 
+const int SMB2_BATCH_COPIED = 2;
+
 const int SMB2_BATCH_COPY = 4;
 
 const int SMB2_BATCH_MKDIR = 3;
@@ -1404,9 +1406,10 @@ final class smb2_batch_cb_data extends ffi.Struct {
   @ffi.Int()
   external int n;
 
-  /// For each path 0 or a -errno: -ECANCELED for one that was not started, as
-  /// the connection failed, a request timed out or the call was interrupted;
-  /// -E2BIG for a copy of more than 16 MiB.
+  /// For each path 0 (with SMB2_BATCH_COPIED the bytes copied) or a -errno:
+  /// -ECANCELED for one that was not started, as the connection failed, a
+  /// request timed out or the call was interrupted; -E2BIG for a copy of more
+  /// than 16 MiB.
   external ffi.Pointer<ffi.Int> status;
 
   static ffi.Pointer<smb2_batch_cb_data> $allocate(

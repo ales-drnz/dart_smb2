@@ -267,6 +267,66 @@ void main() {
     });
   });
 
+  group('a source that grows once its size is known', () {
+    late TcpProxy proxy;
+    late Smb2Pool pool;
+    late Smb2Pool slow;
+    setUp(() async {
+      pool = await connectPool(workers: 1);
+      proxy = await TcpProxy.start();
+      proxy.requestDelay = const Duration(milliseconds: 400);
+      slow = await connectPool(workers: 1, host: proxy.host);
+    });
+    tearDown(() async {
+      await slow.disconnect();
+      await pool.disconnect();
+      await proxy.close();
+    });
+
+    test('copy returns the bytes it copied', () async {
+      final src = scratch.path('grows.bin');
+      final dst = scratch.path('grown.bin');
+      await pool.writeFile(src, pattern(1000));
+      // While the reply with its size is on its way back.
+      Future<void>? grown;
+      proxy.onRequest = (_) => grown ??= Future.delayed(
+        const Duration(milliseconds: 100),
+        () => pool.writeFileRange(src, pattern(500), offset: 1000),
+      );
+      final told = <(int, int)>[];
+      final n = await slow.copy(
+        src,
+        dst,
+        overwrite: true,
+        onProgress: (copied, total) => told.add((copied, total)),
+      );
+      await grown;
+      expect((await pool.stat(dst)).size, 1500);
+      expect(n, 1500);
+      expect(told, [(1500, 1500)]);
+    });
+
+    test('copyTree returns the bytes it copied', () async {
+      final src = scratch.path('grows');
+      final dst = scratch.path('grown');
+      await pool.mkdir(src);
+      for (var i = 0; i < 3; i++) {
+        await pool.writeFile('$src/$i', pattern(1000));
+      }
+      Future<void>? grown;
+      final n = await slow.copyTree(
+        src,
+        dst,
+        // Told first once the tree is listed.
+        onProgress: (_, _) =>
+            grown ??= pool.writeFileRange('$src/1', pattern(500), offset: 1000),
+      );
+      await grown;
+      expect((await pool.stat('$dst/1')).size, 1500);
+      expect(n, 3500);
+    });
+  });
+
   group('copyTree and rmdir in batches', () {
     const dirs = 5, each = 30;
 

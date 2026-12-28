@@ -412,7 +412,7 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
     final size = from.size;
     if (size > 0 && size <= _smallFile && !_serverCopyRefused) {
       // Copied and renamed in fewer round trips.
-      final not = await _copyBatch(
+      final (left: not, :copied) = await _copyBatch(
         [source],
         [destination],
         [size],
@@ -420,8 +420,8 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
         cancelToken: cancelToken,
       );
       if (not.isEmpty) {
-        onProgress?.call(size, size);
-        return size;
+        onProgress?.call(copied, copied);
+        return copied;
       }
       return _copyRefused(
         source,
@@ -446,10 +446,10 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
   }
 
   /// Copies the files [sources], of [sizes] bytes, to [targets] with one
-  /// [Batch], and returns the indexes of those it did not copy, each with why
-  /// as [Batch] answers it. Without [overwrite] nothing was at [targets] just
+  /// [Batch], and returns what it answers: the indexes of those it did not
+  /// copy, each with why, and the bytes of the others. Without [overwrite] nothing was at [targets] just
   /// before.
-  Future<Map<int, int>> _copyBatch(
+  Future<BatchAnswer> _copyBatch(
     List<String> sources,
     List<String> targets,
     List<int> sizes, {
@@ -457,9 +457,9 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
     Smb2CancelToken? cancelToken,
   }) => _undoable(() async {
     final parts = [for (final to in targets) _partOf(to)];
-    final Map<int, int>? not;
+    final BatchAnswer? done;
     try {
-      not = await _batch(
+      done = await _batch(
         Batch.copy(sources, parts, targets, overwrite: overwrite),
         cancelToken,
         late: () => _removeParts(parts).ignore(),
@@ -471,22 +471,26 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
       }
       rethrow;
     }
-    if (not != null) {
-      Smb2Pool.debugServerCopies += sources.length - not.length;
-      if (not.length < sources.length) _serverCopies = true;
-      return not;
+    if (done != null) {
+      final made = sources.length - done.left.length;
+      Smb2Pool.debugServerCopies += made;
+      if (made > 0) _serverCopies = true;
+      return done;
     }
     // The connection failed: a temporary file may be left of each, and some
     // were copied. Copied again they would find themselves in the way.
     await _removeParts(parts);
     final left = <int, int>{};
+    var copied = 0;
     for (final (i, target) in targets.indexed) {
       cancelToken?.throwIfCancelled(path: target);
       if (overwrite || !await _isCopied(target, sizes[i], cancelToken)) {
         left[i] = 0;
+      } else {
+        copied += sizes[i];
       }
     }
-    return left;
+    return (left: left, copied: copied);
   });
 
   /// [copy] of a small file that a batch did not make for the reason
@@ -588,12 +592,12 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
   /// connection to do it on, the next reconnect does.
   Future<void> _removeParts(List<String> parts) async {
     try {
-      final not = await _batch(
+      final done = await _batch(
         Batch(BatchKind.delete, parts),
         null,
         undoing: true,
       );
-      if (not != null) return;
+      if (done != null) return;
     } on Smb2Exception {
       // As below.
     }

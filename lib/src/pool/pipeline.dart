@@ -203,7 +203,7 @@ final class _Async {
             c,
             (done) => pipeline.batch(
               _Server._batchCall(b),
-              (left, e) => done(left, e ?? _lost(b)),
+              (answer, e) => done(answer, e ?? _lost(b)),
               window: min(b.paths.length, pipelineMaxOps),
             ),
           ),

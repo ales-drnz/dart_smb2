@@ -11,6 +11,7 @@ library;
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import '../smb2_client.dart' show BatchAnswer;
 import '../smb2_error_type.dart';
 import '../smb2_exception.dart';
 import '../smb2_types.dart';
@@ -256,11 +257,12 @@ enum BatchKind {
 /// One change to each of many paths, kept in flight together on the worker's
 /// connection; answers the indexes of those it did not make, which the pool
 /// makes one by one, each with the errno of its failure, or 0 when nothing
-/// tells it. The paths are taken in any order.
+/// tells it, and the bytes of the files it copied. The paths are taken in any
+/// order.
 ///
 /// A copy of more than 16 MiB is not made. One that fails leaves no temporary
 /// file, unless the connection failed.
-final class Batch extends Request<Map<int, int>> implements Mutation, Settled {
+final class Batch extends Request<BatchAnswer> implements Mutation, Settled {
   /// The change.
   final BatchKind kind;
 

@@ -296,9 +296,10 @@ final class _Server {
   };
 
   /// The answer to [b] when the server refused all of it.
-  static Map<int, int> _none(Batch b) => {
-    for (var i = 0; i < b.paths.length; i++) i: _Faults.refusal,
-  };
+  static BatchAnswer _none(Batch b) => (
+    left: {for (var i = 0; i < b.paths.length; i++) i: _Faults.refusal},
+    copied: 0,
+  );
 
   /// The calls on a path: the metadata, and the changes made without a
   /// handle.

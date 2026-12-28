@@ -509,14 +509,14 @@ mixin _PoolCalls on _PoolCore {
   /// null when the connection failed and nothing says which it made. The
   /// slot has reconnected then, or a live worker is left to go on with.
   /// [late] as in [_settle].
-  Future<Map<int, int>?> _batch(
+  Future<BatchAnswer?> _batch(
     Batch batch,
     Smb2CancelToken? cancelToken, {
     void Function()? late,
     bool undoing = false,
   }) async {
     try {
-      return await _settle<Map<int, int>>(
+      return await _settle<BatchAnswer>(
         batch,
         path: batch.paths.first,
         cancelToken: cancelToken,
