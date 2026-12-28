@@ -76,4 +76,20 @@ void main() {
     expect(linked, isNotEmpty);
     expect(linked.difference(named), isEmpty);
   });
+
+  // pub.dev repeats the README on the first page of the API reference,
+  // where a relative link leads nowhere.
+  test('the README has no relative link', () {
+    final links = [
+      for (final m in RegExp(
+        r'\]\(([^)\s]+)\)|href="([^"]+)"',
+      ).allMatches(read('README.md')))
+        m.group(1) ?? m.group(2)!,
+    ];
+    expect(links, isNotEmpty);
+    expect(
+      links.where((l) => !l.startsWith('https://') && !l.startsWith('#')),
+      isEmpty,
+    );
+  });
 }

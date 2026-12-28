@@ -3,7 +3,7 @@
 <p>
 <a href="https://pub.dev/packages/dart_smb2"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_pub.svg" width="93" alt="pub 0.8.2"></picture></a>
 <a href="https://github.com/ales-drnz/libsmb2-scripts"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_engine.svg" width="106" alt="libsmb2 r28"></picture></a>
-<a href="LICENSE"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_license.svg" width="120" alt="BSD-3-Clause"></picture></a>
+<a href="https://pub.dev/packages/dart_smb2/license"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_license.svg" width="120" alt="BSD-3-Clause"></picture></a>
 <a href="https://github.com/ales-drnz/dart_smb2"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_stars.svg" width="64" alt="Star"></picture></a>
 <a href="https://discord.gg/g2Qf4Mq9MP"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_discord.svg" width="86" alt="Discord"></picture></a>
 <a href="https://www.patreon.com/cw/ales_drnz"><picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/badge_patreon.svg" width="86" alt="Patreon"></picture></a>
@@ -231,8 +231,8 @@ The guides:
 And also:
 
 - [API reference](https://pub.dev/documentation/dart_smb2/latest/): every class and method
-- [Example](example/)
-- [CHANGELOG](CHANGELOG.md) and [MIGRATION](MIGRATION.md)
+- [Example](https://pub.dev/packages/dart_smb2/example)
+- [CHANGELOG](https://pub.dev/packages/dart_smb2/changelog) and [MIGRATION](https://github.com/ales-drnz/dart_smb2/blob/main/MIGRATION.md)
 
 ---
 
@@ -252,7 +252,7 @@ The four packages share one style and work on their own. Together they take a tr
 
 ## License
 
-BSD-3-Clause. The bundled [libsmb2](https://github.com/sahlberg/libsmb2) ([libsmb2-r28](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r28)), by Ronnie Sahlberg, is LGPL-2.1, with OpenSSL's libcrypto (Apache-2.0) linked in. [NOTICE](NOTICE) has what your app should include.
+BSD-3-Clause. The bundled [libsmb2](https://github.com/sahlberg/libsmb2) ([libsmb2-r28](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r28)), by Ronnie Sahlberg, is LGPL-2.1, with OpenSSL's libcrypto (Apache-2.0) linked in. [NOTICE](https://github.com/ales-drnz/dart_smb2/blob/main/NOTICE) has what your app should include.
 
 Samba is a trademark of the Software Freedom Conservancy, and Windows a trademark of Microsoft. dart_smb2 is not affiliated with either.
 
