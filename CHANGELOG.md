@@ -10,6 +10,7 @@
 - `checkConnections` no longer returns `true` on a dead connection when it follows `streamFile`, `withFile` or `readChunks`.
 - A program that ends with an uncaught error while a `watch` is open stops at once, instead of up to 30 seconds later.
 - `copy` and `copyTree` return the bytes they copied even when a file has grown since the copy began.
+- `copy` and `copyTree` no longer count a file as copied when the server ends its copy early.
 
 ## [0.8.1] - 27-12-2026
 
