@@ -106,10 +106,6 @@ const Duration watchRequestTimeout = Duration(seconds: 5);
 Future<void> watchMain(WatchInit init) async {
   final commands = _Commands(init);
   init.replies.send(commands.port.sendPort);
-  final p = init.params;
-  final timeout = p.timeout > Duration.zero && p.timeout < watchRequestTimeout
-      ? p.timeout
-      : watchRequestTimeout;
   // A stop sent before the isolate started arrives here.
   await Future<void>.delayed(Duration.zero);
 
@@ -142,22 +138,8 @@ Future<void> watchMain(WatchInit init) async {
     while (!commands.stop) {
       try {
         if (watcher == null) {
-          final c = client = Smb2Client()
-            ..connect(
-              host: p.host,
-              share: p.share,
-              user: p.user,
-              password: p.password,
-              domain: p.domain,
-              timeout: timeout,
-              connectTimeout:
-                  p.connectTimeout != null && p.connectTimeout! < timeout
-                  ? p.connectTimeout
-                  : null,
-              seal: p.seal,
-              signing: p.signing,
-              version: p.version,
-            );
+          final c = client = Smb2Client();
+          _connect(c, init.params);
           watcher = c.watch(
             init.path,
             recursive: init.recursive,
@@ -240,6 +222,27 @@ Future<void> watchMain(WatchInit init) async {
       WakeChannel.closeAbandoned(init.wakeFd);
     }
   }
+}
+
+/// Connects [client], the connection of a watch, as [p] says.
+void _connect(Smb2Client client, ConnectParams p) {
+  final timeout = p.timeout > Duration.zero && p.timeout < watchRequestTimeout
+      ? p.timeout
+      : watchRequestTimeout;
+  client.connect(
+    host: p.host,
+    share: p.share,
+    user: p.user,
+    password: p.password,
+    domain: p.domain,
+    timeout: timeout,
+    connectTimeout: p.connectTimeout != null && p.connectTimeout! < timeout
+        ? p.connectTimeout
+        : null,
+    seal: p.seal,
+    signing: p.signing,
+    version: p.version,
+  );
 }
 
 /// What the pool asks of a watch, as its [WatchCommand]s come.
