@@ -11,7 +11,7 @@
   },
   "source": {
     "repository": "https://github.com/ales-drnz/libsmb2-scripts",
-    "commit": "90ee248c8ac5ac3ea480baee5d460c5241eabbfa"
+    "commit": "0cd302d0bcac9342115275f73704f480a81494a5"
   },
   "license": "LGPL-2.1-or-later",
   "licenseNotes": "libsmb2 is LGPL-2.1-or-later; the OpenSSL libcrypto linked statically into every binary is Apache-2.0 (LICENSE-OpenSSL.txt).",
