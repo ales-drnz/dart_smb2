@@ -24,7 +24,6 @@ import 'libsmb2_ahead.dart';
 /// Calls that neither block nor touch the network, bound as leaf calls.
 /// (Not smb2_init_context: it looks up the login name through NSS.)
 const _leaf = {
-  'smb2_set_user',
   'smb2_set_password',
   'smb2_set_domain',
   'smb2_set_seal',

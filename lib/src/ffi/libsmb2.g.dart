@@ -271,20 +271,6 @@ external void smb2_free_data(
   ffi.Pointer<ffi.Void> ptr,
 );
 
-/// Sync fstat()
-@ffi.Native<
-  ffi.Int Function(
-    ffi.Pointer<smb2_context>,
-    ffi.Pointer<smb2fh>,
-    ffi.Pointer<smb2_stat_64>,
-  )
->()
-external int smb2_fstat(
-  ffi.Pointer<smb2_context> smb2,
-  ffi.Pointer<smb2fh> fh,
-  ffi.Pointer<smb2_stat_64> st,
-);
-
 /// Sync fsync()
 @ffi.Native<ffi.Int Function(ffi.Pointer<smb2_context>, ffi.Pointer<smb2fh>)>()
 external int smb2_fsync(ffi.Pointer<smb2_context> smb2, ffi.Pointer<smb2fh> fh);
@@ -945,17 +931,6 @@ external void smb2_set_strict_timeout(
 /// least once every second.
 @ffi.Native<ffi.Void Function(ffi.Pointer<smb2_context>, ffi.Int)>(isLeaf: true)
 external void smb2_set_timeout(ffi.Pointer<smb2_context> smb2, int seconds);
-
-/// Set the username that we will try to authenticate as. Default is to try to
-/// authenticate as the current user. With NTLMSSP and no password, an empty
-/// password is tried. Use SMB2_SEC_NONE for an anonymous session.
-@ffi.Native<
-  ffi.Void Function(ffi.Pointer<smb2_context>, ffi.Pointer<ffi.Char>)
->(isLeaf: true)
-external void smb2_set_user(
-  ffi.Pointer<smb2_context> smb2,
-  ffi.Pointer<ffi.Char> user,
-);
 
 @ffi.Native<ffi.Void Function(ffi.Pointer<smb2_context>, ffi.UnsignedInt)>(
   symbol: 'smb2_set_version',
