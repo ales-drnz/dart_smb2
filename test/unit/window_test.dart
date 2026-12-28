@@ -240,6 +240,60 @@ void main() {
       expect(board.window(write: true), 256 * _kib);
     });
 
+    test('a wait behind the writes is not one of the reads after them', () {
+      board.quiet(20000);
+      void echo(int took, {required bool write}) {
+        now += 5000;
+        final at = board.takeProbe()!;
+        now += took;
+        board
+          ..limited(write: write)
+          ..active(0, write: write)
+          ..echoed(at);
+      }
+
+      echo(60000, write: true);
+      echo(60000, write: true);
+      final before = board.window(write: false);
+      // The first echo behind the reads fills the server's side of the link.
+      echo(41000, write: false);
+      expect(board.window(write: false), before);
+      // The window still doubles, as in a pool that has not written.
+      echo(21000, write: false);
+      expect(board.window(write: false), 2 * before);
+      // Two in a row behind the reads do count.
+      echo(60000, write: false);
+      echo(60000, write: false);
+      expect(board.window(write: false), lessThan(2 * before));
+    });
+
+    test('a wait that gets shorter by itself does not shrink a new window', () {
+      board.quiet(20000);
+      void echo(int took) {
+        now += 5000;
+        final at = board.takeProbe()!;
+        now += took;
+        board
+          ..limited(write: false)
+          ..active(0, write: false)
+          ..echoed(at);
+      }
+
+      // The first reads of a line that has only written, on 100 Mbit/s.
+      final before = board.window(write: false);
+      [60000, 41000, 32000].forEach(echo);
+      expect(board.window(write: false), before);
+      echo(21000);
+      expect(board.window(write: false), 2 * before);
+      // Once a wait that stays has shrunk it, a shorter one goes on.
+      echo(60000);
+      echo(60000);
+      final shrunk = board.window(write: false);
+      expect(shrunk, lessThan(2 * before));
+      echo(41000);
+      expect(board.window(write: false), lessThan(shrunk));
+    });
+
     test('forgets the link after a long pause of every line', () {
       board
         ..quiet(500)

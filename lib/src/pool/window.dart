@@ -29,7 +29,8 @@ import 'protocol.dart';
 ///   doubles until the first echo over the target, then goes up by 15%, and
 ///   by 3% once the wait is over half the target;
 /// - over it on two echoes in a row (one alone may have waited for a packet
-///   sent again), it shrinks, by 40% at most;
+///   sent again), it shrinks, by 40% at most, unless it still doubles and
+///   the wait is getting shorter by itself;
 /// - over it at the smallest window, the wait is not the pool's: the route
 ///   is longer now, or others use the link. It counts as the round trip for
 ///   the next 30 seconds, and is then looked at again.
@@ -91,11 +92,8 @@ final class LinkBoard {
   /// When the echo in flight went out; 0 for none.
   static const _probeAt = 3;
 
-  /// The time of the echo before.
-  static const _last = 4;
-
   /// When a line last moved bytes.
-  static const _activeAt = 5;
+  static const _activeAt = 4;
 
   /// Two words each, the reads and the writes: the window; whether it still
   /// doubles; and whether a line had more to send than its part let it.
@@ -108,8 +106,13 @@ final class LinkBoard {
   /// window as small as it goes, and too long a wait already.
   static const _smallest = 14;
 
+  /// Two words, the reads and the writes: the time of the echo before, 0
+  /// when no byte moved that way behind it. A wait behind the writes says
+  /// nothing of the reads that follow.
+  static const _last = 16;
+
   /// When each line last moved bytes, two words for each.
-  static const _slots = 16;
+  static const _slots = 18;
 
   /// The clock, in microseconds.
   int get now => _clock();
@@ -123,11 +126,11 @@ final class LinkBoard {
   static int _dir(bool write) => write ? 1 : 0;
 
   void _restart() {
-    _m[_base] = _m[_shortest] = _m[_last] = _m[_changedAt] = 0;
+    _m[_base] = _m[_shortest] = _m[_changedAt] = 0;
     for (var d = 0; d < 2; d++) {
       _m[_window + d] = _firstWindow;
       _m[_startup + d] = 1;
-      _m[_limited + d] = _m[_smallest + d] = 0;
+      _m[_limited + d] = _m[_smallest + d] = _m[_last + d] = 0;
     }
   }
 
@@ -184,13 +187,13 @@ final class LinkBoard {
     final t = now;
     final took = t - sentAt;
     quiet(took);
-    final least = min(took, _m[_last]);
-    _m[_last] = took;
     if (_m[_base] > _m[_shortest] && t - _m[_raisedAt] > _raisedFor) {
       _m[_base] = _m[_shortest];
     }
     for (final write in const [false, true]) {
-      if (_moving(write: write, since: sentAt)) _step(took, least, write);
+      final moved = _moving(write: write, since: sentAt);
+      if (moved) _step(took, _m[_last + _dir(write)], write);
+      _m[_last + _dir(write)] = moved ? took : 0;
     }
     _m[_changedAt] = t;
   }
@@ -203,18 +206,23 @@ final class LinkBoard {
     return false;
   }
 
-  /// One step of a window after an echo that took [took], the shorter of it
-  /// and the one before being [least].
-  void _step(int took, int least, bool write) {
+  /// One step of a window after an echo that took [took], the one before it
+  /// having taken [last], or 0.
+  void _step(int took, int last, bool write) {
     final d = _dir(write);
     final base = _m[_base];
+    final least = min(took, last);
     // Less than 4 ms on a line of a tenth of one: a loopback, 10 GbE.
     // Half the round trip at least: the window follows an echo sent a round
     // trip ago, and a smaller target would have it swing.
     final target = max(min(_target, max(1000, 8 * base)), base ~/ 2);
     final floor = 2 * _minPart * sharers(write: write);
     var w = _m[_window + d].toDouble();
-    if (least - base >= target) {
+    // The TCP of a server that has only taken bytes so far sends the first
+    // ones slowly, and each echo then waits less than the one before with no
+    // change of the window: a smaller one would keep TCP slow.
+    final settling = _m[_startup + d] != 0 && took < last - last ~/ 8;
+    if (least - base >= target && !settling) {
       _m[_startup + d] = 0;
       // The first echo at the smallest window waited behind the bytes of the
       // larger one before it.
