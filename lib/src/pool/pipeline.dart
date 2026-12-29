@@ -640,13 +640,10 @@ final class _Async {
     Call c,
     bool Function(void Function((int, int)?, Smb2Exception?) done) queue,
   ) {
-    final came = _burst();
     return _inFlight(
       c,
-      (ended) => queue((bytes, e) {
-        if (bytes != null) came(bytes.$2);
-        ended((mine) => _answerBytes(c, mine, bytes, e));
-      }),
+      (ended) =>
+          queue((bytes, e) => ended((mine) => _answerBytes(c, mine, bytes, e))),
     );
   }
 
@@ -662,18 +659,19 @@ final class _Async {
     }
   }
 
-  /// Times a read about to go out: call the function returned with the bytes
-  /// it brought, which tells the window what the link carries.
-  void Function(int n) _burst() {
+  /// Times the first read of a file or range about to go out: call the
+  /// function returned with the bytes it brought and those there are in all,
+  /// which tells the window what the link carries.
+  void Function(int n, int of) _burst() {
     final board = this.board;
     if (board == null || !_quiet || !board.startup(write: false)) {
       return _untimed;
     }
     final at = board.now;
-    return (n) => board.carried(n, board.now - at, write: false);
+    return (n, of) => board.carried(n, board.now - at, of: of, write: false);
   }
 
-  static void _untimed(int n) {}
+  static void _untimed(int n, int of) {}
 
   static void _free(int address) {
     if (address != 0) malloc.free(Pointer<Uint8>.fromAddress(address));
@@ -694,13 +692,10 @@ final class _Async {
     try {
       return queued = pipeline.readFile(
         path,
-        (bytes, e) {
-          if (bytes != null) came(bytes.$2);
-          _endLong(l, bytes, e);
-        },
+        (bytes, e) => _endLong(l, bytes, e),
         _ready.add,
         more: (address, n, file) {
-          came(n);
+          came(n, file.size);
           l
             ..busy = false
             ..address = address
@@ -790,7 +785,7 @@ final class _Async {
       link = false,
     }) {
       l.busy = false;
-      if (opened != null) came(opened.n);
+      if (opened != null) came(opened.n, size);
       if (link) return _openOn(l);
       _openedOn(l, opened?.handle, e, more: opened?.n);
     });
@@ -849,7 +844,7 @@ final class _Async {
     final queued = pipeline.openRead(l.path, l.offset, l.length!, (opened, e) {
       l.busy = false;
       if (opened == null) return _endLong(l, null, e);
-      came(opened.n);
+      came(opened.n, opened.want);
       l
         ..address = opened.address
         ..got = opened.n
@@ -942,7 +937,7 @@ final class _Async {
             if (mine) server._fail(c, e!);
             return;
           }
-          came(opened.n);
+          came(opened.n, opened.want);
           if (!mine || _broken != null) {
             // Answered already: nobody else will close the file.
             if (opened.address != 0) {
@@ -1227,7 +1222,12 @@ final class _Async {
         (got, e) {
           if (burst != null && got == n) {
             lane.burstAt = null;
-            board!.carried(burst.$1, board!.now - burst.$2, write: r.write);
+            board!.carried(
+              burst.$1,
+              board!.now - burst.$2,
+              of: lane.moving(r),
+              write: r.write,
+            );
           }
           _landed(lane, r, start, n, got, e);
         },
@@ -1509,6 +1509,10 @@ final class _Lane {
     final at = burstAt;
     return at == null ? null : (_burstBytes += n, at);
   }
+
+  /// The bytes of [r] and of what waits behind it.
+  int moving(_Transfer r) =>
+      toSend.fold(r.length, (n, o) => identical(o, r) ? n : n + o.length);
 
   _Lane(this.window);
 }

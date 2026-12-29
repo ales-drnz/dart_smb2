@@ -175,11 +175,13 @@ final class LinkBoard {
   /// [bytes] sent together, with nothing ahead of them on their line, took
   /// [took] to be there: the link carries as many in what the round trip
   /// leaves of it. A window that still looks for its size starts from there,
-  /// rather than double from [_firstWindow] a round trip at a time.
+  /// rather than double from [_firstWindow] a round trip at a time, though
+  /// no larger than what there is to move, [of] bytes: the window sizes the
+  /// parts too, and a server answers a large one only once it has it all.
   ///
   /// It never shrinks for it: a server that has rested sends the first bytes
   /// in several round trips, which tells of its TCP and not of the link.
-  void carried(int bytes, int took, {required bool write}) {
+  void carried(int bytes, int took, {required int of, required bool write}) {
     final base = _m[_base], d = _dir(write);
     if (base == 0 || took <= 0 || _m[_startup + d] == 0) return;
     // The round trip is shorter than thought: a new route.
@@ -188,7 +190,7 @@ final class LinkBoard {
     if (base > _m[_shortest]) return;
     // The round trip is never known to the last part of it.
     final rest = max(took - base, max(1, took ~/ 4));
-    final wanted = bytes * (base + _targetFor(base)) ~/ rest;
+    final wanted = min(bytes * (base + _targetFor(base)) ~/ rest, of);
     if (wanted > _m[_window + d]) {
       _m[_window + d] = min(wanted, pipelineMaxWindow);
     }
