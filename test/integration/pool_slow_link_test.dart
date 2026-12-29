@@ -190,6 +190,48 @@ void main() {
     },
   );
 
+  for (final (what, read) in [
+    ('files', (Smb2Pool pool, String path) => pool.readFile(path)),
+    (
+      'a handle',
+      (Smb2Pool pool, String path) async =>
+          (await pool.openFile(path)).read(length: 1 << 23),
+    ),
+  ]) {
+    test('a disconnect that gives up on reads of $what ends them', () async {
+      final path = scratch.path('left');
+      File(hostPath(path)).writeAsBytesSync(Uint8List(1 << 23));
+      proxy.replyRate = 5 * rate;
+      final pool = await connectPool(
+        workers: 1,
+        host: proxy.host,
+        pipelined: true,
+      );
+      final bytes = read(pool, path)..ignore();
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      final clock = Stopwatch()..start();
+      await pool.disconnect();
+      expect(clock.elapsed, lessThan(const Duration(seconds: 6)));
+      await expectLater(
+        bytes,
+        throwsA(
+          isA<Smb2Exception>().having(
+            (e) => e.type,
+            'type',
+            Smb2ErrorType.connection,
+          ),
+        ),
+      );
+      // Nothing holds the file open any more.
+      final other = await connectPool(workers: 1);
+      try {
+        await other.deleteFile(path);
+      } finally {
+        await other.disconnect();
+      }
+    });
+  }
+
   test('a removal that fails again and again does not reconnect without '
       'end', () async {
     final local = File('${Directory.systemTemp.createTempSync('smb2').path}/up')

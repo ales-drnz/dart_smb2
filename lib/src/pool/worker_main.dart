@@ -537,6 +537,24 @@ final class _Server {
     }
   }
 
+  /// How long a [Close] waits for the calls in flight, within the 5 seconds
+  /// [Worker.close] waits for it.
+  static const _drainLimit = Duration(milliseconds: 4500);
+
+  /// Drops the connection: the calls in flight fail with the line, not with
+  /// their handles.
+  void _giveUp() {
+    async?.lose(
+      lineLost ??
+          const Smb2Exception(
+            'The connection was given up',
+            type: Smb2ErrorType.connection,
+          ),
+    );
+    handles.clear();
+    dropConnection(client);
+  }
+
   /// The connection itself.
   Object? _control(Request<Object?> r) {
     switch (r) {
@@ -545,21 +563,18 @@ final class _Server {
       case Probe(:final seconds, :final patient):
         echoWithin(client, seconds, patient: patient);
       case Close(logoff: true):
-        // A handle must not close under a read in flight.
-        async?.drain();
+        // A handle must not close under a read in flight. The worker ends
+        // before the pool gives up on it: killed with requests in flight,
+        // it would keep the files open, and libsmb2 calling into an
+        // isolate that is gone.
+        if (!(async?.drain(_drainLimit) ?? true)) {
+          _giveUp();
+          break;
+        }
         handles.clear();
         client.disconnect();
       case Close():
-        // The calls in flight fail with the line, not with their handles.
-        async?.lose(
-          lineLost ??
-              const Smb2Exception(
-                'The connection was given up',
-                type: Smb2ErrorType.connection,
-              ),
-        );
-        handles.clear();
-        dropConnection(client);
+        _giveUp();
       case AbortCall():
         // Only a pipelined worker holds calls it has not sent.
         break;
