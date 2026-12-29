@@ -435,7 +435,7 @@ final class Worker {
     port.handler = (Object? m) {
       switch (m) {
         case Ready(:final commands):
-          commands.send(const Call(0, Close()));
+          commands.send(Call(0, const Close()));
           if (wake) channel.signal();
         case null:
           // onExit.

@@ -294,6 +294,42 @@ void main() {
       expect(board.window(write: false), lessThan(shrunk));
     });
 
+    test('starts from what the first bytes together show of the link', () {
+      int after(int bytes, int took) {
+        board = LinkBoard(LinkBoard.allocate(4), clock: () => now)
+          ..quiet(20000)
+          ..carried(bytes, took, write: false);
+        return board.window(write: false);
+      }
+
+      // 1 MiB in 4 ms over the round trip is 250 MiB/s, of which 30 ms are
+      // on the way: the round trip and the wait aimed at.
+      expect(after(_mib, 24000), _mib * 30000 ~/ 4000);
+      expect(board.window(write: true), 256 * _kib);
+      // Slower than the first window says, or the first bytes of a server
+      // that has rested: it stays.
+      expect(after(_mib, 220000), 256 * _kib);
+      // Nothing over the round trip tells little: 16 times the bytes.
+      expect(after(64 * _kib, 20000), 64 * _kib * 30000 ~/ (20000 ~/ 16));
+      expect(after(16 * _mib, 20000), pipelineMaxWindow);
+      // With no round trip, or once the window has its size, nothing.
+      board = LinkBoard(LinkBoard.allocate(4), clock: () => now)
+        ..carried(_mib, 24000, write: false);
+      expect(board.window(write: false), 256 * _kib);
+      board.quiet(20000);
+      for (var i = 0; i < 3; i++) {
+        now += 5000;
+        final at = board.takeProbe()!;
+        now += 60000;
+        board
+          ..active(0, write: false)
+          ..echoed(at);
+      }
+      final found = board.window(write: false);
+      board.carried(_mib, 24000, write: false);
+      expect(board.window(write: false), found);
+    });
+
     test('forgets the link after a long pause of every line', () {
       board
         ..quiet(500)
