@@ -246,13 +246,21 @@ final class _Async {
   }
 
   /// Serves the connection until nothing is in flight, or it fails: before
-  /// the worker closes its handles and logs off.
-  void drain() {
+  /// the worker closes its handles and logs off. Returns false when [limit]
+  /// passed first.
+  bool drain(Duration limit) {
+    final clock = Stopwatch()..start();
     while (true) {
       _runReady();
       if (pipeline.pending == 0 || _broken != null) break;
+      final left = limit - clock.elapsed;
+      if (left <= Duration.zero) return false;
       try {
-        if (pipeline.service(wakeFd, WakeChannel.pollEvents, 1000)) {
+        if (pipeline.service(
+          wakeFd,
+          WakeChannel.pollEvents,
+          min(1000, left.inMilliseconds + 1),
+        )) {
           WakeChannel.drain(wakeFd);
         }
       } on Smb2Exception catch (e) {
@@ -260,6 +268,7 @@ final class _Async {
       }
     }
     _runReady();
+    return true;
   }
 
   // ─── Handles ─────────────────────────────────────────────────────────────
