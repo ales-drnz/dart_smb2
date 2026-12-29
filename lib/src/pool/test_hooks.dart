@@ -35,6 +35,10 @@ List<Worker> poolWorkers(Smb2Pool pool) => pool.workersForTest;
 @internal
 ChunkPool poolChunks(Smb2Pool pool) => pool.chunksForTest;
 
+/// The handles not closed yet on each slot of [pool].
+@internal
+List<int> poolFiles(Smb2Pool pool) => pool.filesForTest;
+
 /// Whether [pool] has given up on server-side copies.
 @internal
 bool serverCopyRefused(Smb2Pool pool) => pool.serverCopyRefusedForTest;
@@ -47,6 +51,11 @@ Future<void> poolJoined(Smb2Pool pool) => pool.joinedForTest;
 /// knows it.
 @internal
 int handleIdOf(Smb2PoolHandle handle) => handle.id;
+
+/// Moves [handle] to the slot of [other], as when its own is lost.
+@internal
+void moveHandle(Smb2PoolHandle handle, Smb2PoolHandle other) =>
+    handle.moveTo(other.slot);
 
 /// Test-only faults a worker can be told to simulate.
 @internal

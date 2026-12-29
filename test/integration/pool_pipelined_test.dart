@@ -328,6 +328,68 @@ void main() {
     });
   });
 
+  /// How many workers of [pool] six calls one after the other go to.
+  Future<int> usedBy(Smb2Pool pool) async {
+    await poolJoined(pool);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    final since = Stopwatch()..start();
+    for (var i = 0; i < 6; i++) {
+      await pool.readFileRange(bigFile, length: 100);
+    }
+    return poolWorkers(pool).where((w) => w.idleFor < since.elapsed).length;
+  }
+
+  test('calls one after the other stay on the connection used last', () async {
+    final pool = await connectPool(workers: 4, pipelined: true);
+    try {
+      expect(await usedBy(pool), 1);
+      // Not on the one that has a file open: its next read would wait.
+      final (h, _) = await pool.openFileWithSize(bigFile);
+      final holds = poolFiles(pool).indexOf(1);
+      await pool.readFromHandle(h, length: 100);
+      final since = Stopwatch()..start();
+      await pool.stat(bigFile);
+      final used = poolWorkers(
+        pool,
+      ).indexWhere((w) => w.idleFor < since.elapsed);
+      expect(used, isNot(holds));
+      await pool.closeHandle(h);
+      // Two at once still take two.
+      expect(poolFiles(pool), everyElement(0));
+      await Future.wait([pool.stat(bigFile), pool.stat(bigFile)]);
+    } finally {
+      await pool.disconnect();
+    }
+  });
+
+  test('the calls of a pool that is not go around its workers', () async {
+    final pool = await connectPool(workers: 4, pipelined: false);
+    try {
+      expect(await usedBy(pool), 4);
+    } finally {
+      await pool.disconnect();
+    }
+  });
+
+  test('the files of a slot are counted wherever they go', () async {
+    final pool = await connectPool(pipelined: true);
+    try {
+      final (a, _) = await pool.openFileWithSize(bigFile);
+      final (b, _) = await pool.openFileWithSize(bigFile);
+      expect(poolFiles(pool), [1, 1]);
+      // Its worker is lost and cannot come back: the file goes to the other.
+      moveHandle(a, b);
+      expect(poolFiles(pool)..sort(), [0, 2]);
+      await pool.closeHandle(a);
+      await pool.closeHandle(a);
+      await pool.closeHandle(b);
+      moveHandle(a, b);
+      expect(poolFiles(pool), [0, 0]);
+    } finally {
+      await pool.disconnect();
+    }
+  });
+
   test('the workers share one window, that moves within its bounds', () async {
     final pool = await connectPool(pipelined: true);
     try {
