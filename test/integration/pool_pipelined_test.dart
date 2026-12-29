@@ -481,6 +481,9 @@ void main() {
       final (h, _) = await pool.openFileWithSize(bigFile);
       final holds = poolFiles(pool).indexOf(1);
       await pool.readFromHandle(h, length: 100);
+      // Further apart than the clocks of the workers, or the read just made
+      // passes for the stat.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
       final since = Stopwatch()..start();
       await pool.stat(bigFile);
       final used = poolWorkers(
