@@ -499,6 +499,25 @@ void main() {
     }
   });
 
+  test('echoes go around the workers, as a keepalive has to', () async {
+    final pool = await connectPool(workers: 4, pipelined: true);
+    try {
+      await poolJoined(pool);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final since = Stopwatch()..start();
+      for (var i = 0; i < 4; i++) {
+        await pool.echo();
+        await pool.stat(bigFile);
+      }
+      expect(
+        poolWorkers(pool).where((w) => w.idleFor < since.elapsed),
+        hasLength(4),
+      );
+    } finally {
+      await pool.disconnect();
+    }
+  });
+
   test('the calls of a pool that is not go around its workers', () async {
     final pool = await connectPool(workers: 4, pipelined: false);
     try {
