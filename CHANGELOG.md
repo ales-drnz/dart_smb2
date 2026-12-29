@@ -1,3 +1,8 @@
+## [0.8.3] - 29-12-2026
+
+**Changed**
+- libsmb2 is now [libsmb2-r29](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r29).
+
 ## [0.8.2] - 28-12-2026
 
 **Changed**
