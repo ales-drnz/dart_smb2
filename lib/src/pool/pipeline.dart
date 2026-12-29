@@ -4,8 +4,9 @@
 
 /// The async side of a pipelined worker: reads and writes, large whole files
 /// among them, split into parts kept in flight within a window; listings,
-/// opens for reading, closes, small whole files, batches, stats, statvfs and echoes sent at once; and
-/// the event loop that completes them between the worker's messages.
+/// opens for reading, closes, small whole files, batches, stats, statvfs and
+/// echoes sent at once; and the event loop that completes them between the
+/// worker's messages.
 part of 'worker_main.dart';
 
 /// Serves a pipelined worker's reads and writes through a handle, and the
@@ -697,7 +698,6 @@ final class _Async {
   bool _readFile(Call c, String path) {
     final l = _LongRead(c, path);
     _ops[l.key = _nextOp++] = l;
-    final came = _burst();
     var queued = false;
     try {
       return queued = pipeline.readFile(
@@ -705,13 +705,13 @@ final class _Async {
         (bytes, e) => _endLong(l, bytes, e),
         _ready.add,
         more: (address, n, file) {
-          came(n, file.size);
           l
             ..busy = false
             ..address = address
             ..got = n
             ..file = file;
           if (!_ops.containsKey(l.key)) return _endLong(l, null, null);
+          if (_stopped(l) case final e?) return _endLong(l, null, e);
           _long.add(l);
           _nextLong();
         },
@@ -777,7 +777,8 @@ final class _Async {
       _broken ?? (l.call.abandoned ? _abandoned(l.path) : null);
 
   /// Reads on the file of [l], of which its first request brought the first
-  /// bytes: the open brings the next part.
+  /// bytes: one more request brings the rest when it can, or the open brings
+  /// the next part.
   void _readOn(_LongRead l) {
     final size = l.file!.size, n = l.got;
     final all = allocateBytes(size, 'the read', l.path);
@@ -789,6 +790,25 @@ final class _Async {
       ..want = size;
     final came = _burst();
     l.busy = true;
+    if (pipeline.readInto(l.path, n, all + n, size - n, (
+      more,
+      file,
+      e, {
+      link = false,
+    }) {
+      l.busy = false;
+      if (link) return _openOn(l);
+      if (e != null) return _endLong(l, null, e);
+      came(more, size);
+      if (_stopped(l) case final e?) return _endLong(l, null, e);
+      if (!l.file!.isStill(file!, writing: false)) return _readAgain(l);
+      l.got += more;
+      // A short read, unless it brought nothing: the file ended first.
+      if (more > 0 && l.got < l.want) return _openOn(l);
+      _endWhole(l);
+    })) {
+      return;
+    }
     final queued = pipeline.openReadInto(l.path, n, all + n, size - n, (
       opened,
       e, {
@@ -824,28 +844,29 @@ final class _Async {
     if (h == null) return _endLong(l, null, e);
     if (_stopped(l) case final e?) return _closeLong(l, h, e);
     if (!l.file!.isStill(identityOf(h), writing: false)) {
-      // Another file took its place: read whole, from the start.
       _closeNative(h);
-      _ready.add(() {
-        try {
-          if (_stopped(l) case final e?) throw e;
-          final (address, n) = readOpenedNative(
-            server.client,
-            l.path,
-            length: _wholeFile,
-          );
-          _endLong(l, (address, n), null);
-        } on Smb2Exception catch (e) {
-          _endLong(l, null, e);
-        }
-      });
-      return;
+      return _readAgain(l);
     }
     l.got += more ?? 0;
     // No bytes: the file ended first.
     if (more == 0 || l.got >= l.want) return _closeLong(l, h, null);
     _readRest(l, h);
   }
+
+  /// Another file took the place of that of [l]: reads it whole, from the
+  /// start.
+  void _readAgain(_LongRead l) => _ready.add(() {
+    try {
+      if (_stopped(l) case final e?) throw e;
+      _endLong(
+        l,
+        readOpenedNative(server.client, l.path, length: _wholeFile),
+        null,
+      );
+    } on Smb2Exception catch (e) {
+      _endLong(l, null, e);
+    }
+  });
 
   /// Opens the file of [l], a long range, whose first bytes come with it.
   void _openLong(_LongRead l) {
@@ -903,15 +924,19 @@ final class _Async {
     ),
   );
 
+  /// Ends [l] with its bytes.
+  void _endWhole(_LongRead l) {
+    final bytes = (l.address, l.got);
+    l.address = 0;
+    _endLong(l, bytes, null);
+  }
+
   /// Closes [h] and ends [l], with its bytes or with [failure], once the
   /// server has closed the file, as a sync read does: a change to the file
   /// may follow. How the close went changes nothing: the bytes are there.
   void _closeLong(_LongRead l, Smb2Handle h, Smb2Exception? failure) {
     void end() {
-      if (failure != null) return _endLong(l, null, failure);
-      final bytes = (l.address, l.got);
-      l.address = 0;
-      _endLong(l, bytes, null);
+      failure != null ? _endLong(l, null, failure) : _endWhole(l);
     }
 
     if (failure == null) l.whole = true;

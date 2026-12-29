@@ -472,15 +472,17 @@ final class Smb2Pipeline {
   /// path is a symbolic link the compound stops on (which an open
   /// follows). Returns false, with nothing sent, when one request cannot
   /// carry the read; throws when it cannot be queued. [done] is never
-  /// called then, and [buf] is freed.
+  /// called then, and [release] has run: it frees [buf] unless the caller
+  /// keeps it.
   bool _readFileAsync(
     String path,
     int offset,
     Pointer<Uint8> buf,
     int count,
     void Function(int n, FileIdentity? file, Smb2Exception? error, {bool link})
-    done,
-  ) => _queue(
+    done, {
+    void Function()? release,
+  }) => _queue(
     path,
     (ctx, status, data) {
       if (status < 0) {
@@ -508,10 +510,31 @@ final class Smb2Pipeline {
       _callback.nativeFunction,
       Pointer<Void>.fromAddress(id),
     ),
-    () => malloc.free(buf),
+    release ?? () => malloc.free(buf),
     'Read failed',
     decline: true,
   );
+
+  /// Queues the read of [length] bytes of [path] from [offset] into [buf],
+  /// with the open and the close of the file in the same request: what
+  /// [readFile] left of a file, when one more request carries it. [done] is
+  /// as that of [openReadInto], with which file it was for a handle.
+  ///
+  /// Returns false, with nothing sent, when one request cannot carry it;
+  /// throws when it cannot be queued. [done] is never called then. [buf]
+  /// stays the caller's, and must stay as it is until [done] is called.
+  bool readInto(
+    String path,
+    int offset,
+    Pointer<Uint8> buf,
+    int length,
+    void Function(int n, FileIdentity? file, Smb2Exception? error, {bool link})
+    done,
+  ) {
+    _client._ensureConnected();
+    if (length != _compoundRead(_client, length)) return false;
+    return _readFileAsync(path, offset, buf, length, done, release: _noRelease);
+  }
 
   /// Queues the read of [length] bytes of [path] from [offset], as
   /// [readFileOnce] makes it, into a buffer of its own: [done] gets its

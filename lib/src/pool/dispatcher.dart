@@ -384,8 +384,8 @@ abstract class _PoolCore {
       : _slots.where((s) => !s.interactive).length;
 
   /// The least busy slot that is not reconnecting (among equals, round
-  /// robin, or see [_better]), preferring live workers to ones whose reconnect failed; null
-  /// when every slot is reconnecting.
+  /// robin, or see [_better]), preferring live workers to ones whose
+  /// reconnect failed; null when every slot is reconnecting.
   ///
   /// With interactive workers, an [Interactive] [request] takes one of
   /// them, or a less busy slot that is in no transfer; the rest take the
