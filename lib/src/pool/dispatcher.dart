@@ -311,6 +311,10 @@ abstract class _PoolCore {
   @internal
   List<Worker> get workersForTest => [for (final s in _slots) s.worker];
 
+  /// The handles not closed yet on each slot, for tests.
+  @internal
+  List<int> get filesForTest => [for (final s in _slots) s.files];
+
   /// The native buffers of the pool's own transfers, for tests.
   @internal
   ChunkPool get chunksForTest => _chunks;
@@ -379,8 +383,8 @@ abstract class _PoolCore {
       ? _slots.length
       : _slots.where((s) => !s.interactive).length;
 
-  /// The least busy slot that is not reconnecting (round robin among
-  /// equals), preferring live workers to ones whose reconnect failed; null
+  /// The least busy slot that is not reconnecting (among equals, round
+  /// robin, or see [_better]), preferring live workers to ones whose reconnect failed; null
   /// when every slot is reconnecting.
   ///
   /// With interactive workers, an [Interactive] [request] takes one of
@@ -424,14 +428,23 @@ abstract class _PoolCore {
     return best;
   }
 
-  static bool _better(Slot a, Slot b) {
+  bool _better(Slot a, Slot b) {
     final aLive = a.worker.isUsable, bLive = b.worker.isUsable;
     if (aLive != bLive) return aLive;
     final byLoad = a.load.compareTo(b.load);
     if (byLoad != 0) return byLoad < 0;
     // Among equals an interactive one, which is only ever compared with
     // the others for a short call: they stay free for the transfers.
-    return a.interactive && !b.interactive;
+    if (a.interactive != b.interactive) return a.interactive;
+    // With pipelined workers, then the connection used last: after a rest of
+    // some 200 ms the TCP of the server starts again from a few packets, and
+    // a reply longer than those takes more round trips. Not one with a file
+    // open, whose next read would wait behind the call. A sync worker is
+    // held by each call and by the close after it, so there the calls keep
+    // going around.
+    if (!_params.pipelined || a.load != 0) return false;
+    if (a.files != b.files) return a.files < b.files;
+    return a.worker.idleFor < b.worker.idleFor;
   }
 
   /// The first slot to finish reconnecting, for [request] as [_pickNow].

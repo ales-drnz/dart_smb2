@@ -58,6 +58,9 @@ final class Slot {
   /// Calls that wait for [probe], not sent yet.
   int held = 0;
 
+  /// The handles of the slot not closed yet.
+  int files = 0;
+
   /// What a new call would find before it: the requests of [worker] and
   /// the calls held.
   int get load => worker.load + held;
@@ -134,6 +137,9 @@ final class Smb2PoolHandle {
   FileIdentity _identity;
   bool _closed = false;
 
+  /// Where the file is, for the finalizer.
+  final _Leak _leak;
+
   /// The file being opened again: completes with null, or with the error it
   /// failed with as a value, for the callers of any zone.
   Future<Object?>? _reopening;
@@ -167,8 +173,10 @@ final class Smb2PoolHandle {
        size = writable ? null : file.size,
        _id = file.id,
        _identity = file.identity,
-       _worker = _slot.worker {
-    _finalizer.attach(this, _Leak(_slot.worker, _id), detach: this);
+       _worker = _slot.worker,
+       _leak = _Leak(_slot, _slot.worker, file.id) {
+    _slot.files++;
+    _finalizer.attach(this, _leak, detach: this);
   }
 
   /// Whether [Smb2Pool.closeHandle] was called on the handle.
@@ -198,17 +206,19 @@ final class Smb2PoolHandle {
   /// Closes the handle. Same as [Smb2Pool.closeHandle].
   Future<void> close() => _pool.closeHandle(this);
 
-  static final _finalizer = Finalizer<_Leak>(
-    (leak) => leak.worker.post(CloseHandle(leak.id)),
-  );
+  static final _finalizer = Finalizer<_Leak>((leak) {
+    leak.slot.files--;
+    leak.worker.post(CloseHandle(leak.id));
+  });
 }
 
-/// The worker and id of a handle, for the finalizer (which must not keep
-/// the handle itself alive).
+/// The slot of a handle, with the worker and id its file is open as, for the
+/// finalizer (which must not keep the handle itself alive).
 final class _Leak {
-  final Worker worker;
-  final int id;
-  const _Leak(this.worker, this.id);
+  Slot slot;
+  Worker worker;
+  int id;
+  _Leak(this.slot, this.worker, this.id);
 }
 
 /// Package-private access to [Smb2PoolHandle] for the pool.
@@ -245,7 +255,11 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
   /// Leaves the slot, whose worker is lost, for [other]: the file is opened
   /// again there.
   void moveTo(Slot other) {
-    _slot = other;
+    if (!_closed) {
+      _slot.files--;
+      other.files++;
+    }
+    _slot = _leak.slot = other;
     _wakeNext();
   }
 
@@ -262,6 +276,7 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
   List<Future<void>>? markClosed() {
     if (_closed) return null;
     _closed = true;
+    _slot.files--;
     Smb2PoolHandle._finalizer.detach(this);
     return waiting;
   }
@@ -368,12 +383,9 @@ extension Smb2PoolHandleInternal on Smb2PoolHandle {
         // Left open on a worker that lives, when the handle has moved on
         // from there.
         if (_worker.isUsable) _worker.post(CloseHandle(_id));
-        _id = id;
-        _worker = worker;
+        _id = _leak.id = id;
+        _worker = _leak.worker = worker;
         _identity = identity;
-        Smb2PoolHandle._finalizer
-          ..detach(this)
-          ..attach(this, _Leak(worker, id), detach: this);
         return null;
       } catch (e) {
         return e;
