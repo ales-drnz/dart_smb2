@@ -181,9 +181,13 @@ final class LinkBoard {
   /// in several round trips, which tells of its TCP and not of the link.
   void carried(int bytes, int took, {required bool write}) {
     final base = _m[_base], d = _dir(write);
-    if (base == 0 || _m[_startup + d] == 0) return;
+    if (base == 0 || took <= 0 || _m[_startup + d] == 0) return;
+    // The round trip is shorter than thought: a new route.
+    if (took < base) return quiet(took);
+    // Others fill the link, and the round trip known has their bytes in it.
+    if (base > _m[_shortest]) return;
     // The round trip is never known to the last part of it.
-    final rest = max(took - base, max(1, took ~/ 16));
+    final rest = max(took - base, max(1, took ~/ 4));
     final wanted = bytes * (base + _targetFor(base)) ~/ rest;
     if (wanted > _m[_window + d]) {
       _m[_window + d] = min(wanted, pipelineMaxWindow);

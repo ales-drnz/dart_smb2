@@ -302,16 +302,19 @@ void main() {
         return board.window(write: false);
       }
 
-      // 1 MiB in 4 ms over the round trip is 250 MiB/s, of which 30 ms are
+      // 1 MiB in 10 ms over the round trip is 100 MiB/s, of which 30 ms are
       // on the way: the round trip and the wait aimed at.
-      expect(after(_mib, 24000), _mib * 30000 ~/ 4000);
+      expect(after(_mib, 30000), _mib * 30000 ~/ 10000);
       expect(board.window(write: true), 256 * _kib);
       // Slower than the first window says, or the first bytes of a server
       // that has rested: it stays.
       expect(after(_mib, 220000), 256 * _kib);
-      // Nothing over the round trip tells little: 16 times the bytes.
-      expect(after(64 * _kib, 20000), 64 * _kib * 30000 ~/ (20000 ~/ 16));
+      // Nothing over the round trip tells little: four times the bytes.
+      expect(after(64 * _kib, 20000), 64 * _kib * 30000 ~/ 5000);
       expect(after(16 * _mib, 20000), pipelineMaxWindow);
+      // Less than the round trip says that this one was too long.
+      expect(after(_mib, 15000), 256 * _kib);
+      expect(board.roundTrip, 15000);
       // With no round trip, or once the window has its size, nothing.
       board = LinkBoard(LinkBoard.allocate(4), clock: () => now)
         ..carried(_mib, 24000, write: false);
@@ -328,6 +331,23 @@ void main() {
       final found = board.window(write: false);
       board.carried(_mib, 24000, write: false);
       expect(board.window(write: false), found);
+    });
+
+    test('takes no size from a round trip that others make longer', () {
+      board.quiet(20000);
+      // Traffic of others: the smallest window still waits 200 ms.
+      for (var i = 0; i < 12; i++) {
+        now += 5000;
+        final at = board.takeProbe()!;
+        now += 200000;
+        board
+          ..active(0, write: false)
+          ..echoed(at);
+      }
+      expect(board.roundTrip, greaterThan(100000));
+      final before = board.window(write: false);
+      board.carried(32 * _kib, board.roundTrip, write: false);
+      expect(board.window(write: false), before);
     });
 
     test('forgets the link after a long pause of every line', () {
