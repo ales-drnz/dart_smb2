@@ -691,8 +691,7 @@ final class AbortCall extends Request<void> {
 }
 
 /// Whether a cancellation stops [r] where it is: a sync worker interrupts
-/// it, and a pipelined one stops what it has not sent of it
-/// ([AbortCall]). The ones that may take long (transfers, listings, a
+/// it. The ones that may take long (transfers, listings, a
 /// server-side copy) and those that only read. A change of the share's
 /// tree (a rename, a delete, an open for writing, ...) runs to its end,
 /// so the next call sees its outcome; so do a close and what opens two

@@ -214,6 +214,7 @@ final class _Async {
         );
       case AbortCall(:final id):
         _abort(id);
+        server._aborted(id);
         return true;
       // What changes a path is served sync, an open for writing too, which
       // creates the file or empties it. It keeps its order with the calls
@@ -1048,12 +1049,14 @@ final class _Async {
     path: path,
   );
 
-  /// Serves [c] sync, outside the callbacks, and answers it.
+  /// Serves [c] sync, outside the callbacks, and answers it; one cancelled
+  /// while it waited, whose [AbortCall] is still to be read, is not sent.
   void _serveNow(Call c) {
     try {
       if (_down case final e?) throw e;
       // The cancellation that stops a write halfway is that of this call.
       server._serving = c.id;
+      if (server._cancelledMeanwhile()) throw _abandoned(null);
       server._reply(c, server._run(c.request, c.buffer));
     } on Smb2Exception catch (e) {
       server._fail(c, e);
