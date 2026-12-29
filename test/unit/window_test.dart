@@ -295,10 +295,10 @@ void main() {
     });
 
     test('starts from what the first bytes together show of the link', () {
-      int after(int bytes, int took) {
+      int after(int bytes, int took, {int of = 1 << 40}) {
         board = LinkBoard(LinkBoard.allocate(4), clock: () => now)
           ..quiet(20000)
-          ..carried(bytes, took, write: false);
+          ..carried(bytes, took, of: of, write: false);
         return board.window(write: false);
       }
 
@@ -312,12 +312,15 @@ void main() {
       // Nothing over the round trip tells little: four times the bytes.
       expect(after(64 * _kib, 20000), 64 * _kib * 30000 ~/ 5000);
       expect(after(16 * _mib, 20000), pipelineMaxWindow);
+      // No larger than what there is to move: 1 MiB goes in small parts.
+      expect(after(256 * _kib, 21000, of: _mib), _mib);
+      expect(after(32 * _kib, 21000, of: 100 * _kib), 256 * _kib);
       // Less than the round trip says that this one was too long.
       expect(after(_mib, 15000), 256 * _kib);
       expect(board.roundTrip, 15000);
       // With no round trip, or once the window has its size, nothing.
       board = LinkBoard(LinkBoard.allocate(4), clock: () => now)
-        ..carried(_mib, 24000, write: false);
+        ..carried(_mib, 24000, of: 1 << 40, write: false);
       expect(board.window(write: false), 256 * _kib);
       board.quiet(20000);
       for (var i = 0; i < 3; i++) {
@@ -329,7 +332,7 @@ void main() {
           ..echoed(at);
       }
       final found = board.window(write: false);
-      board.carried(_mib, 24000, write: false);
+      board.carried(_mib, 24000, of: 1 << 40, write: false);
       expect(board.window(write: false), found);
     });
 
@@ -346,7 +349,7 @@ void main() {
       }
       expect(board.roundTrip, greaterThan(100000));
       final before = board.window(write: false);
-      board.carried(32 * _kib, board.roundTrip, write: false);
+      board.carried(32 * _kib, board.roundTrip, of: 1 << 40, write: false);
       expect(board.window(write: false), before);
     });
 
