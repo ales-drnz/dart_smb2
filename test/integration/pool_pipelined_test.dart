@@ -703,6 +703,20 @@ void main() {
       await Future.wait(listings);
     });
 
+    test('a file of two requests takes no third one', () async {
+      final path = scratch.path('two_requests');
+      await pool.writeFile(path, pattern(1500000, 3));
+      var requests = 0;
+      proxy.onRequest = (data) {
+        // Not the echoes that time the link.
+        if (data.length > 16 && data[16] != 13) requests++;
+      };
+      final bytes = await pool.readFile(path);
+      proxy.onRequest = null;
+      expect(sameBytes(bytes, pattern(1500000, 3)), isTrue);
+      expect(requests, 2);
+    });
+
     test('a cancelled change that waited its turn is not made', () async {
       final read = scratch.path('held_read'), kept = scratch.path('kept');
       final made = scratch.path('made');
