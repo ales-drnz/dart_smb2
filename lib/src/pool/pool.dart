@@ -148,8 +148,7 @@ final class Smb2Pool extends _PoolCore
   /// [Smb2ErrorType.invalidParam].
   ///
   /// Without [workers] the pool has four, and a fifth kept for the short
-  /// calls ([interactiveWorkers]); the five of a [pipelined] one serve every
-  /// call.
+  /// calls ([interactiveWorkers]); a [pipelined] one has just the four.
   /// With [workers], or [interactiveWorkers], it has what they say: 4 and
   /// 0 for the one left out.
   ///
@@ -180,10 +179,6 @@ final class Smb2Pool extends _PoolCore
   ///   opens for reading, the closes, and [readFile] and [readFileRange] of
   ///   what one request carries, the small uploads and the batches of
   ///   [copyTree] and [rmdir]: 32 at most, and the next ones wait their turn.
-  ///   The rest of a larger file or range is read as through a handle.
-  ///
-  /// A call goes to the least busy worker, and among those with nothing to
-  /// do to the one used last: after a rest a connection starts slowly.
   ///
   /// The changes to paths ([mkdir], [rename], [deleteFile], [writeFile],
   /// ...), the opens for writing and the other calls are served in turn, and
@@ -219,9 +214,9 @@ final class Smb2Pool extends _PoolCore
     Duration resumeWithin = const Duration(seconds: 30),
     Smb2CancelToken? cancelToken,
   }) async {
-    if (workers == null && interactiveWorkers == null) {
+    if (workers == null && interactiveWorkers == null && !pipelined) {
       workers = 5;
-      interactiveWorkers = pipelined ? 0 : 1;
+      interactiveWorkers = 1;
     }
     workers ??= 4;
     interactiveWorkers ??= 0;
