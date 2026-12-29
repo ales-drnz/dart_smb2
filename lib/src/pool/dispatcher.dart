@@ -393,11 +393,11 @@ abstract class _PoolCore {
   Slot? _pickNow([Request<Object?>? request]) {
     if (request != null && _hasInteractive) {
       final own = request.isInteractive
-          ? _pickAmong((s) => s.interactive || !s.worker.inTransfer)
-          : _pickAmong((s) => !s.interactive);
+          ? _pickAmong(request, (s) => s.interactive || !s.worker.inTransfer)
+          : _pickAmong(request, (s) => !s.interactive);
       if (own != null && own.worker.isUsable) return own;
     }
-    return _pickAmong((_) => true);
+    return _pickAmong(request, (_) => true);
   }
 
   /// [_pickNow] among the slots that need no check before a call; null
@@ -405,6 +405,7 @@ abstract class _PoolCore {
   Slot? _pickChecked(Request<Object?> request) {
     final every = _params.idleCheck;
     return _pickAmong(
+      request,
       (s) =>
           s.probe == null &&
           s.worker.isUsable &&
@@ -416,19 +417,19 @@ abstract class _PoolCore {
     );
   }
 
-  Slot? _pickAmong(bool Function(Slot) serves) {
+  Slot? _pickAmong(Request<Object?>? request, bool Function(Slot) serves) {
     final start = _next++;
     Slot? best;
     for (var i = 0; i < _slots.length; i++) {
       final slot = _slots[(start + i) % _slots.length];
       if (slot.reconnecting != null || slot.leftOut != null) continue;
       if (!serves(slot)) continue;
-      if (best == null || _better(slot, best)) best = slot;
+      if (best == null || _better(slot, best, request)) best = slot;
     }
     return best;
   }
 
-  bool _better(Slot a, Slot b) {
+  bool _better(Slot a, Slot b, Request<Object?>? request) {
     final aLive = a.worker.isUsable, bLive = b.worker.isUsable;
     if (aLive != bLive) return aLive;
     final byLoad = a.load.compareTo(b.load);
@@ -443,6 +444,8 @@ abstract class _PoolCore {
     // held by each call and by the close after it, so there the calls keep
     // going around.
     if (!_params.pipelined || a.load != 0) return false;
+    // An echo is there to keep a connection alive: the one that needs it.
+    if (request is Echo) return a.worker.idleFor > b.worker.idleFor;
     if (a.files != b.files) return a.files < b.files;
     return a.worker.idleFor < b.worker.idleFor;
   }
