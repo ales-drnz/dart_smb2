@@ -193,6 +193,8 @@ final class LinkBoard {
     final wanted = min(bytes * (base + _targetFor(base)) ~/ rest, of);
     if (wanted > _m[_window + d]) {
       _m[_window + d] = min(wanted, pipelineMaxWindow);
+      // It was the smaller one that left no room.
+      _m[_limited + d] = 0;
     }
   }
 
