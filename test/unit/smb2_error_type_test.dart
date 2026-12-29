@@ -160,8 +160,7 @@ void main() {
         Smb2ErrorType.accessDenied,
       ),
       (
-        'Encryption required but the server offers no encryption on dialect '
-            '0x0311',
+        'Encryption required but the server offers none on dialect 0x0311',
         Smb2ErrorType.accessDenied,
       ),
       (
