@@ -684,6 +684,72 @@ void main() {
       await Future.wait(listings);
     });
 
+    test('a cancelled change that waited its turn is not made', () async {
+      final read = scratch.path('held_read'), kept = scratch.path('kept');
+      final made = scratch.path('made');
+      await pool.writeFile(read, bigData);
+      await pool.writeFile(kept, smallData);
+      for (final (what, change) in [
+        (
+          'delete',
+          (Smb2CancelToken t) => pool.deleteFile(read, cancelToken: t),
+        ),
+        (
+          'rename',
+          (Smb2CancelToken t) => pool.rename(kept, made, cancelToken: t),
+        ),
+        ('mkdir', (Smb2CancelToken t) => pool.mkdir(made, cancelToken: t)),
+        (
+          'truncate',
+          (Smb2CancelToken t) => pool.truncate(kept, 1, cancelToken: t),
+        ),
+      ]) {
+        proxy.holdReplies();
+        final bytes = pool.readFile(read);
+        await eventually(() async => await inFlight() >= 1);
+        // The first waits for the read, the second for the first.
+        final times = pool.setFileTimes(read, modified: DateTime(2020));
+        final token = Smb2CancelToken();
+        final cancelled = outcome(change(token));
+        await inFlight();
+        token.cancel();
+        expect(
+          await cancelled,
+          isA<Smb2Exception>().having((e) => e.isCancelled, 'cancelled', true),
+        );
+        proxy.releaseReplies();
+        expect((await bytes).length, bigData.length);
+        await times;
+        await pool.echo();
+        expect(await pool.exists(read), isTrue, reason: what);
+        expect(await pool.exists(made), isFalse, reason: what);
+        expect((await pool.stat(kept)).size, smallData.length, reason: what);
+      }
+    });
+
+    test('nor when another call comes before the cancellation', () async {
+      final path = scratch.path('not_deleted'), link = scratch.path('a_link');
+      await pool.writeFile(path, pattern(100000, 1));
+      await pool.symlink('x', link);
+      proxy.holdReplies();
+      final bytes = pool.readFile(path);
+      await eventually(() async => await inFlight() >= 1);
+      final token = Smb2CancelToken();
+      final cancelled = outcome(pool.deleteFile(path, cancelToken: token));
+      await inFlight();
+      // The worker serves the readlink, sync, before it reads that the
+      // delete was cancelled, and the read ends meanwhile.
+      poolWorkers(pool).single.busy(100);
+      final target = pool.readlink(link);
+      token.cancel();
+      await cancelled;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      proxy.releaseReplies();
+      await (bytes, target).wait;
+      await pool.echo();
+      expect(await pool.exists(path), isTrue);
+    });
+
     // A whole-file write of several requests runs in one sync call, which
     // looks for its own cancellation between two of them. This one was held
     // behind a write to the same path.

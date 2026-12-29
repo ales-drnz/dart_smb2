@@ -124,16 +124,28 @@ final class _Server {
   /// The calls skipped, cancelled before they started.
   int skipped = 0;
 
-  /// Whether [c] was cancelled before it started: the calls come in the
-  /// order of their ids, so the ids up to its own are dropped once read.
+  /// Whether [c] was cancelled before it started. A sync worker serves the
+  /// calls in the order of their ids, so the ids up to its own are dropped
+  /// once read. A pipelined one may hold a call of a lower id, whose
+  /// cancellation stays until its [AbortCall] comes ([_aborted]).
   bool _cancelledBefore(Call c) {
     final fd = cancelFd;
     if (fd == null || c.id == 0) return false;
     _cancelled.addAll(WakeChannel.readTokens(fd));
     if (_cancelled.isEmpty) return false;
     final hit = _cancelled.contains(c.id);
-    _cancelled.removeWhere((id) => id <= c.id);
+    async == null
+        ? _cancelled.removeWhere((id) => id <= c.id)
+        : _cancelled.remove(c.id);
     return hit;
+  }
+
+  /// Drops the cancellation of the call sent as [id], which its [AbortCall]
+  /// follows: the call is not held any more.
+  void _aborted(int id) {
+    final fd = cancelFd;
+    if (fd != null) _cancelled.addAll(WakeChannel.readTokens(fd));
+    _cancelled.remove(id);
   }
 
   /// The call being served.

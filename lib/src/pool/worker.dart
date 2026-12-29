@@ -530,8 +530,8 @@ final class Worker {
         final id = pending.id;
         if (request is Settled) {
           // Its caller still waits: skipped if it has not started.
-          if (_wake != null) post(AbortCall(id));
           _cancels?.signalToken(id);
+          if (_wake != null) post(AbortCall(id));
           return;
         }
         if (_pending.remove(id) == null) return;
@@ -539,14 +539,15 @@ final class Worker {
         if (request case final Mutation mutation) {
           onAbandoned?.call(mutation, abandoned.ended.future);
         }
-        // A pipelined worker stops what it has not sent of the call: the
-        // sub-reads of a read, or the call itself while it waits its turn.
-        if (_wake != null && abortable(request)) post(AbortCall(id));
         // The worker skips the call if it has not started it; a sync one
         // interrupts it if it is the call in progress (libsmb2 drops the
         // id of any other).
         _cancels?.signalToken(id);
         _interrupt?.signalToken(id);
+        // A pipelined worker stops what it has not sent of the call: the
+        // sub-reads of a read, or the call itself while it waits its turn,
+        // a change too.
+        if (_wake != null) post(AbortCall(id));
         pending.completer.completeError(
           cancelToken.cancelledException(path: path),
         );
