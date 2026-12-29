@@ -160,7 +160,7 @@ final _quotedStatus = RegExp(r'\(0x([0-9a-fA-F]{8})\)');
 const _unprotectedMarkers = <String>[
   'server does not support signing',
   'which has no encryption',
-  'server offers no encryption',
+  'server offers none on dialect',
   'session setup reply is not signed',
   'session key is not available',
 ];
