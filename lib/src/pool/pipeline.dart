@@ -78,6 +78,11 @@ final class _Async {
   /// those after it wait until it is served.
   bool _syncTurn = false;
 
+  /// The long reads that wait for the one under way, [_longNow], with the
+  /// bytes of their first request if they read a whole file.
+  final Queue<_LongRead> _long = Queue();
+  _LongRead? _longNow;
+
   /// The handles with reads in flight, or calls waiting on them, by
   /// handle id.
   final Map<int, _HandleIo> _io = {};
@@ -439,8 +444,12 @@ final class _Async {
   /// write its caller did not await sees it done, as on a sync worker. The
   /// pool's own transfers, which nothing can follow before they end, hold
   /// nobody ([WriteHandle.ordered]).
+  ///
+  /// Or, for a change, whether a whole-file read or a long range of the path
+  /// is not over, its file closed: the change would land halfway through it,
+  /// or be refused as the file is open.
   bool _behindWrites(Call c) {
-    if (_io.isEmpty) return false;
+    if (_io.isEmpty && _ops.isEmpty) return false;
     final (paths, below) = switch (c.request) {
       final Mutation m => (m.conflicts, m.coversTree),
       Stat(:final path) ||
@@ -458,19 +467,24 @@ final class _Async {
       WriteHandle(:final ordered) => ordered && w.id < c.id,
       _ => false,
     };
-    for (final MapEntry(key: id, value: io) in _io.entries) {
-      if (!io.running.any((r) => before(r.call)) && !io.waiting.any(before)) {
-        continue;
-      }
-      final written = pathKey(server.handles[id]?.path ?? '');
-      for (final key in keys) {
-        if (written == key ||
-            below && (key.isEmpty || written.startsWith('$key/'))) {
-          return true;
-        }
-      }
+    bool about(String path) {
+      final other = pathKey(path);
+      return keys.any(
+        (key) =>
+            other == key || below && (key.isEmpty || other.startsWith('$key/')),
+      );
     }
-    return false;
+
+    if (c.request is Mutation &&
+        _ops.values.any((o) => o is _LongRead && about(o.path))) {
+      return true;
+    }
+    return _io.entries.any(
+      (e) =>
+          (e.value.running.any((r) => before(r.call)) ||
+              e.value.waiting.any(before)) &&
+          about(server.handles[e.key]?.path ?? ''),
+    );
   }
 
   /// Starts the calls that wait their turn while there is room. Runs in
@@ -552,7 +566,7 @@ final class _Async {
   bool get _quiet =>
       reads.inFlight == 0 &&
       writes.inFlight == 0 &&
-      !_ops.values.any((o) => !o.timed);
+      !_ops.values.any((o) => o.busy && !o.timed);
 
   /// Queues [c] with [queue], answering it from the callback. A [timed]
   /// request, which the server answers at once, measures the round trip
@@ -667,222 +681,244 @@ final class _Async {
 
   // ─── Whole files and long ranges ─────────────────────────────────────────
 
-  /// Queues the whole-file read [c] of [path], as [Smb2Pipeline.readFile].
+  /// Starts the whole-file read [c] of [path], as [Smb2Pipeline.readFile].
   /// What its first request does not bring comes through a handle, in
   /// sub-reads within the window ([_readOn]): the bytes of a large file in
   /// one go fill the queues of the link, and every other call, on any line
   /// of the pool, would wait behind them.
   bool _readFile(Call c, String path) {
+    final l = _LongRead(c, path);
+    _ops[l.key = _nextOp++] = l;
     final came = _burst();
-    return _inFlight(
-      c,
-      (ended) => pipeline.readFile(
+    var queued = false;
+    try {
+      return queued = pipeline.readFile(
         path,
         (bytes, e) {
           if (bytes != null) came(bytes.$2);
-          ended((mine) => _answerBytes(c, mine, bytes, e));
+          _endLong(l, bytes, e);
         },
         _ready.add,
         more: (address, n, file) {
           came(n);
-          ended((mine) {
-            if (!mine) return _free(address);
-            _guard(c, () => _readOn(c, path, address, n, file));
-          });
+          l
+            ..busy = false
+            ..address = address
+            ..got = n
+            ..file = file;
+          if (!_ops.containsKey(l.key)) return _endLong(l, null, null);
+          _long.add(l);
+          _nextLong();
         },
-      ),
-    );
+      );
+    } finally {
+      if (!queued) _ops.remove(l.key);
+    }
   }
 
-  /// Reads on the file at [path], which was [file] when its first request
-  /// brought the [n] bytes at [address], for the whole-file read [c]: the
-  /// open brings the next part. Takes the buffer over.
-  void _readOn(Call c, String path, int address, int n, FileIdentity file) {
-    final Pointer<Uint8> all;
-    try {
-      if (c.abandoned) throw _abandoned(path);
-      all = allocateBytes(file.size, 'the read', path);
-      final head = Pointer<Uint8>.fromAddress(address).asTypedList(n);
-      all.asTypedList(n).setAll(0, head);
-    } finally {
-      _free(address);
+  /// Starts the read [c] of [length] bytes of [path] from [offset], more
+  /// than one request carries: through a handle, as [_readFile].
+  bool _readThrough(Call c, String path, int offset, int length) {
+    final l = _LongRead(c, path, offset: offset, length: length)..busy = false;
+    _ops[l.key = _nextOp++] = l;
+    _long.add(l);
+    _nextLong();
+    return true;
+  }
+
+  /// Starts the next long read when none is under way: one at a time, as
+  /// each fills the window by itself, and holds its file open and a buffer
+  /// of all its bytes.
+  void _nextLong() {
+    while (_longNow == null && _long.isNotEmpty) {
+      final l = _longNow = _long.removeFirst();
+      try {
+        if (_down case final e?) throw e;
+        if (l.call.abandoned) throw _abandoned(l.path);
+        l.file == null ? _openLong(l) : _readOn(l);
+      } on Smb2Exception catch (e) {
+        _endLong(l, null, e);
+      } catch (e) {
+        _endLong(
+          l,
+          null,
+          Smb2Exception('Unexpected worker error: $e', cause: e),
+        );
+      }
     }
+  }
+
+  /// Ends [l]: answers it with [bytes], the address of a buffer and the
+  /// bytes in it, or with [e], unless it was answered when the connection
+  /// failed ([_break]); frees what it holds, and starts what waited for it.
+  void _endLong(_LongRead l, (int, int)? bytes, Smb2Exception? e) {
+    final mine = _ops.remove(l.key) != null;
+    _free(l.address);
+    l.address = 0;
+    if (mine && bytes != null) {
+      server._reply(l.call, NativeBytes(bytes.$1, bytes.$2));
+    } else {
+      if (bytes != null) _free(bytes.$1);
+      if (mine) server._fail(l.call, e!);
+    }
+    if (identical(_longNow, l)) _longNow = null;
+    if (_broken != null) return;
+    _nextLong();
+    _nextTurns();
+  }
+
+  /// Why [l] goes no further: the connection failed, or its caller gave up.
+  Smb2Exception? _stopped(_LongRead l) =>
+      _broken ?? (l.call.abandoned ? _abandoned(l.path) : null);
+
+  /// Reads on the file of [l], of which its first request brought the first
+  /// bytes: the open brings the next part.
+  void _readOn(_LongRead l) {
+    final size = l.file!.size, n = l.got;
+    final all = allocateBytes(size, 'the read', l.path);
+    final head = Pointer<Uint8>.fromAddress(l.address);
+    all.asTypedList(n).setAll(0, head.asTypedList(n));
+    malloc.free(head);
+    l
+      ..address = all.address
+      ..want = size;
     final came = _burst();
-    var queued = false;
-    try {
-      queued = _inFlight(
-        c,
-        (ended) => pipeline.openReadInto(path, n, all + n, file.size - n, (
-          opened,
-          e, {
-          link = false,
-        }) {
-          if (opened != null) came(opened.n);
-          ended((mine) {
-            if (mine && link) return _openOn(c, path, all.address, n, file);
-            _openedOn(
-              c,
-              mine,
-              opened?.handle,
-              e,
-              all.address,
-              n,
-              file,
-              more: opened?.n,
-            );
-          });
-        }),
-      );
-    } catch (_) {
-      malloc.free(all);
-      rethrow;
-    }
-    if (!queued) _openOn(c, path, all.address, n, file);
+    l.busy = true;
+    final queued = pipeline.openReadInto(l.path, n, all + n, size - n, (
+      opened,
+      e, {
+      link = false,
+    }) {
+      l.busy = false;
+      if (opened != null) came(opened.n);
+      if (link) return _openOn(l);
+      _openedOn(l, opened?.handle, e, more: opened?.n);
+    });
+    if (!queued) _openOn(l);
   }
 
   /// [_readOn] with an open of its own: the path is a link, or one request
   /// does not carry the open and a read.
-  void _openOn(Call c, String path, int address, int n, FileIdentity file) =>
-      _guard(c, () {
+  void _openOn(_LongRead l) {
+    if (_stopped(l) case final e?) return _endLong(l, null, e);
+    l.busy = true;
+    try {
+      pipeline.open(l.path, (h, e) {
+        l.busy = false;
+        _openedOn(l, h, e);
+      });
+    } on Smb2Exception catch (e) {
+      _endLong(l, null, e);
+    }
+  }
+
+  /// The file of the whole-file read [l] is open again as [h], or failed to
+  /// with [e]: reads what is left after its bytes and those the open
+  /// brought, [more] (null when it brought none to look at).
+  void _openedOn(_LongRead l, Smb2Handle? h, Smb2Exception? e, {int? more}) {
+    if (h == null) return _endLong(l, null, e);
+    if (_stopped(l) case final e?) return _closeLong(l, h, e);
+    if (!l.file!.isStill(identityOf(h), writing: false)) {
+      // Another file took its place: read whole, from the start.
+      _closeNative(h);
+      _ready.add(() {
         try {
-          _inFlight(c, (ended) {
-            pipeline.open(
-              path,
-              (h, e) =>
-                  ended((mine) => _openedOn(c, mine, h, e, address, n, file)),
-            );
-            return true;
-          });
-        } catch (_) {
-          _free(address);
-          rethrow;
+          if (_stopped(l) case final e?) throw e;
+          final (address, n) = readOpenedNative(
+            server.client,
+            l.path,
+            length: _wholeFile,
+          );
+          _endLong(l, (address, n), null);
+        } on Smb2Exception catch (e) {
+          _endLong(l, null, e);
         }
       });
-
-  /// The file of the whole-file read [c] is open again as [h], or failed to
-  /// with [e]: reads what is left after the [n] bytes at [address] and
-  /// those the open brought, [more] (null when it brought none to look at).
-  void _openedOn(
-    Call c,
-    bool mine,
-    Smb2Handle? h,
-    Smb2Exception? e,
-    int address,
-    int n,
-    FileIdentity file, {
-    int? more,
-  }) {
-    final failure = !mine
-        ? null
-        : _broken ?? e ?? (c.abandoned ? _abandoned(h?.path) : null);
-    if (!mine || failure != null) {
-      _free(address);
-      if (h != null) _closeNative(h);
-      if (failure != null) server._fail(c, failure);
       return;
     }
-    if (!file.isStill(identityOf(h!), writing: false)) {
-      // Another file took its place: read whole, from the start.
-      _free(address);
-      _closeNative(h);
-      _ready.add(() => _serveNow(c));
-      return;
-    }
-    final got = n + (more ?? 0);
+    l.got += more ?? 0;
     // No bytes: the file ended first.
-    if (more == 0 || got >= file.size) return _closeThen(c, h, address, got);
-    _readRest(c, h, address, 0, got, file.size);
+    if (more == 0 || l.got >= l.want) return _closeLong(l, h, null);
+    _readRest(l, h);
   }
 
-  /// Queues the read [c] of [length] bytes of [path] from [offset], more
-  /// than one request carries: through a handle, as [_readFile].
-  bool _readThrough(Call c, String path, int offset, int length) {
+  /// Opens the file of [l], a long range, whose first bytes come with it.
+  void _openLong(_LongRead l) {
     final came = _burst();
-    return _inFlight(
-      c,
-      (ended) => pipeline.openRead(path, offset, length, (opened, e) {
-        if (opened != null) came(opened.n);
-        ended((mine) {
-          final failure = !mine
-              ? null
-              : _broken ?? e ?? (c.abandoned ? _abandoned(path) : null);
-          if (!mine || failure != null) {
-            if (opened != null) {
-              _free(opened.address);
-              _closeNative(opened.handle);
-            }
-            if (failure != null) server._fail(c, failure);
-            return;
-          }
-          final (:handle, :address, :n, :want) = opened!;
-          n >= want
-              ? _closeThen(c, handle, address, n)
-              : _readRest(c, handle, address, offset, n, want);
-        });
-      }, _ready.add),
-    );
+    l.busy = true;
+    final queued = pipeline.openRead(l.path, l.offset, l.length!, (opened, e) {
+      l.busy = false;
+      if (opened == null) return _endLong(l, null, e);
+      came(opened.n);
+      l
+        ..address = opened.address
+        ..got = opened.n
+        ..want = opened.want;
+      if (_stopped(l) case final e?) return _closeLong(l, opened.handle, e);
+      l.got >= l.want
+          ? _closeLong(l, opened.handle, null)
+          : _readRest(l, opened.handle);
+    }, _ready.add);
+    if (queued) return;
+    // Too few credits for it at the moment: sync, which waits for them.
+    _ready.add(() {
+      try {
+        if (_stopped(l) case final e?) throw e;
+        final bytes = readOpenedNative(
+          server.client,
+          l.path,
+          offset: l.offset,
+          length: l.length!,
+        );
+        _endLong(l, bytes, null);
+      } on Smb2Exception catch (e) {
+        _endLong(l, null, e);
+      }
+    });
   }
 
-  /// Reads the bytes from [got] to [want] of the buffer at [address],
-  /// which holds those of [h] from [offset], in sub-reads within the
-  /// window, then answers [c].
-  void _readRest(
-    Call c,
-    Smb2Handle h,
-    int address,
-    int offset,
-    int got,
-    int want,
-  ) => _launch(
+  /// Reads the bytes of [l] it does not have yet through [h], in sub-reads
+  /// within the window.
+  void _readRest(_LongRead l, Smb2Handle h) => _launch(
     _Transfer(
-      c,
+      l.call,
       // A handle nobody else knows of.
       -_nextOp++,
       h,
-      offset + got,
-      want - got,
-      Pointer<Uint8>.fromAddress(address) + got,
+      l.offset + l.got,
+      l.want - l.got,
+      Pointer<Uint8>.fromAddress(l.address) + l.got,
       owned: false,
+      long: true,
       then: (r) {
         _io.remove(r.handleId);
-        final failure =
-            r.error ?? (r.aborted ? _abandoned(r.handle.path) : null);
-        if (failure == null && !r.answered) {
-          r.answered = true;
-          return _closeThen(c, h, address, got + r.end);
-        }
-        _free(address);
-        if (_broken == null) _closeNative(h);
-        if (r.answered) return;
-        r.answered = true;
-        server._fail(c, failure!);
+        l.got += r.end;
+        _closeLong(l, h, r.error ?? _stopped(l));
       },
     ),
   );
 
-  /// Closes [h] and answers [c] with the [n] bytes at [address] once the
-  /// server has closed it, as a sync read does: a change to the file may
-  /// follow.
-  void _closeThen(Call c, Smb2Handle h, int address, int n) => _guard(c, () {
-    try {
-      _inFlight(c, (ended) {
-        pipeline.close(
-          h,
-          (e) => ended((mine) {
-            if (mine && e != null) {
-              _free(address);
-              return server._fail(c, e);
-            }
-            _answerBytes(c, mine, (address, n), null);
-          }),
-        );
-        return true;
-      });
-    } catch (_) {
-      _free(address);
-      rethrow;
+  /// Closes [h] and ends [l], with its bytes or with [failure], once the
+  /// server has closed the file, as a sync read does: a change to the file
+  /// may follow. How the close went changes nothing: the bytes are there.
+  void _closeLong(_LongRead l, Smb2Handle h, Smb2Exception? failure) {
+    void end() {
+      if (failure != null) return _endLong(l, null, failure);
+      final bytes = (l.address, l.got);
+      l.address = 0;
+      _endLong(l, bytes, null);
     }
-  });
+
+    if (failure == null) l.whole = true;
+    // The client closes it when it disconnects.
+    if (_broken != null) return end();
+    l.busy = true;
+    try {
+      pipeline.close(h, (_) => end());
+    } on Smb2Exception {
+      end();
+    }
+  }
 
   /// Queues the [OpenRead] [c], as [Smb2Pipeline.openRead]: answered from
   /// the callback when the compound brought every byte asked for, else
@@ -977,6 +1013,12 @@ final class _Async {
   void _abort(int id) {
     for (final op in _ops.values) {
       if (op.call.id == id) op.call.abandoned = true;
+    }
+    final long = _long.where((l) => l.call.id == id).firstOrNull;
+    if (long != null) {
+      _long.remove(long);
+      _endLong(long, null, _abandoned(long.path));
+      return;
     }
     final r = _transfers[id];
     if (r != null) {
@@ -1323,8 +1365,15 @@ final class _Async {
       r.error ??= e;
       if (!r.answered) {
         r.answered = true;
-        server._fail(r.call, e);
+        if (!r.long) server._fail(r.call, e);
       }
+    }
+    for (final l in _ops.values.whereType<_LongRead>().toList()) {
+      // Only its close was awaited.
+      if (!l.whole) continue;
+      _ops.remove(l.key);
+      server._reply(l.call, NativeBytes(l.address, l.got));
+      l.address = 0;
     }
     final calls = [
       for (final op in _ops.values) (op.call, op.close),
@@ -1335,6 +1384,10 @@ final class _Async {
     for (final (c, close) in calls) {
       close ? server._reply(c, null) : server._fail(c, e);
     }
+    for (final l in _long) {
+      _free(l.address);
+    }
+    _long.clear();
     final io = _io.entries.toList();
     _io.clear();
     for (final MapEntry(key: id, value: h) in io) {
@@ -1357,7 +1410,7 @@ final class _Async {
 }
 
 /// A request that is not a transfer, in flight on a pipelined worker.
-final class _Op {
+base class _Op {
   final Call call;
 
   /// Whether it is a close, which answers once the connection fails as if
@@ -1368,8 +1421,47 @@ final class _Op {
   /// so that it may time the round trip.
   final bool timed;
 
+  /// Whether a request of it is on the way.
+  bool get busy => true;
+
   const _Op(this.call, {required this.close, this.timed = false});
 }
+
+/// A whole-file read, or the read of a range longer than one request
+/// carries: several requests, in flight as one call from the first to the
+/// close of the file.
+final class _LongRead extends _Op {
+  /// The file.
+  final String path;
+
+  /// The range, or a null length for a whole file.
+  final int offset;
+  final int? length;
+
+  /// Its place among the requests in flight.
+  int key = 0;
+
+  /// The buffer it holds, 0 for none, the bytes in it and those it is for.
+  int address = 0;
+  int got = 0;
+  int want = 0;
+
+  /// Which file the first request of a whole-file read found.
+  FileIdentity? file;
+
+  /// Whether every byte is there, and only the close is awaited.
+  bool whole = false;
+
+  /// Whether a request that is no sub-read is on the way.
+  @override
+  bool busy = true;
+
+  _LongRead(super.call, this.path, {this.offset = 0, this.length})
+    : super(close: false);
+}
+
+/// The length that reads a file as far as it goes.
+const int _wholeFile = 0x7FFFFFFFFFFFFFFF;
 
 /// A request that is not a transfer, waiting for room among those in flight.
 final class _Turn {
@@ -1481,6 +1573,9 @@ final class _Transfer {
   /// own answer: the rest of an [OpenRead] answers with the handle.
   final void Function(_Transfer r)? then;
 
+  /// Whether it is part of a [_LongRead], which answers the call.
+  final bool long;
+
   /// The first byte not sent yet.
   int next = 0;
 
@@ -1508,6 +1603,7 @@ final class _Transfer {
     required this.owned,
     this.write = false,
     this.then,
+    this.long = false,
   }) : end = length;
 
   void free() {

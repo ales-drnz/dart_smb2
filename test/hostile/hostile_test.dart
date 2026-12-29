@@ -174,6 +174,15 @@ final diskFullCases = <Case>[
     ('close_disk_full', op, fails('diskFull')),
 ];
 
+/// The bytes of a read are all there when the file is closed: a server that
+/// refuses the close takes nothing from it.
+final refusedCloseCases = <Case>[
+  for (final by in ['', 'p']) ...[
+    ('close_refused', '${by}readfile', ok(300000)),
+    ('close_refused', by == '' ? 'readrange' : 'prange', ok(200000)),
+  ],
+];
+
 /// A server on SMB 3 with its encryption off. A client that asks for it is
 /// refused for good: another try would end the same. On 3.1.1 the harness of
 /// libsmb2-scripts checks it, as the fake server's sessions are guest there
@@ -276,6 +285,7 @@ void main() {
     ('MaxReadSize and MaxTransactSize of 64 KiB', smallMaxCases),
     ('a file replaced between two opens', replacedCases),
     ('a disk found full at the close', diskFullCases),
+    ('a close refused after a read', refusedCloseCases),
     ('a server without encryption', sealCases),
   ]) {
     group(what, () {

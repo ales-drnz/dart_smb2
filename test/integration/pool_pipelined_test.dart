@@ -12,6 +12,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
@@ -357,6 +358,70 @@ void main() {
       await read;
       await pool.deleteFile(other);
       expect(await pool.exists(other), isFalse);
+    });
+
+    for (final (what, read) in [
+      (
+        'a whole file',
+        (Smb2Pool p, String name, Smb2CancelToken? t) {
+          return p.readFile(name, cancelToken: t);
+        },
+      ),
+      (
+        'a long range',
+        (Smb2Pool p, String name, Smb2CancelToken? t) {
+          return p.readFileRange(name, length: 1 << 40, cancelToken: t);
+        },
+      ),
+    ]) {
+      test('a change sent behind the read of $what waits for it', () async {
+        final name = scratch.path('changed $what.bin');
+        for (var ms = 0; ms < 8; ms++) {
+          await pool.writeFile(name, bigData);
+          final bytes = read(pool, name, null);
+          await Future<void>.delayed(Duration(milliseconds: ms));
+          final change = switch (ms % 4) {
+            0 => pool.writeFile(name, smallData),
+            1 => pool.truncate(name, 1500000),
+            2 => pool.rename(name, '$name.$ms'),
+            _ => pool.deleteFile(name),
+          };
+          expect(sameBytes(await bytes, bigData), isTrue, reason: '$ms ms');
+          await change;
+        }
+      });
+
+      test('nor is one refused behind a cancelled read of $what', () async {
+        final name = scratch.path('given_up.bin');
+        for (var ms = 0; ms < 8; ms++) {
+          await pool.writeFile(name, bigData);
+          final token = Smb2CancelToken();
+          final bytes = outcome(read(pool, name, token));
+          await Future<void>.delayed(Duration(milliseconds: ms));
+          token.cancel();
+          await bytes;
+          await pool.deleteFile(name);
+        }
+      });
+    }
+
+    test('one large file at a time is open, and in memory', () async {
+      // Each of the others has the bytes of its first request at most.
+      final before = _virtualKib();
+      var most = 0, left = 40;
+      final reads = [
+        for (var i = 0; i < 40; i++)
+          pool.readFile(bigFile).then((bytes) {
+            left--;
+            expect(bytes.length, big);
+          }),
+      ];
+      while (left > 38) {
+        most = max(most, _virtualKib() - before);
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      await Future.wait(reads);
+      expect(most, lessThan(200 * 1024));
     });
 
     test('a cancelled walk leaves nothing', () async {
