@@ -986,8 +986,12 @@ final class Call {
   /// or of a [Fills], which it writes; the pool's isolate frees it.
   final int? buffer;
 
+  /// Whether its caller gave up while a request of it was in flight: a
+  /// pipelined worker sends no more of it.
+  bool abandoned = false;
+
   /// The request [id], [request], with its [buffer] if it writes.
-  const Call(this.id, this.request, [this.buffer]);
+  Call(this.id, this.request, [this.buffer]);
 }
 
 /// A successful reply.

@@ -606,13 +606,16 @@ final class Smb2Pipeline {
   /// throws when it cannot be queued. [done] is never called then.
   ///
   /// The first part goes async. A file it holds whole answers from the
-  /// callback; the rest of a larger one, a link and the rest of a short
-  /// read go on sync, in what [done] hands to [later], as [readRange].
+  /// callback. Of a larger one, or after a short read, [more] gets in the
+  /// callback the buffer, which it takes over, the bytes in it and which
+  /// file it was: the caller reads the rest, and [done] is never called.
+  /// A link goes on sync, in what [done] hands to [later], as [readRange].
   bool readFile(
     String path,
     void Function((int, int)?, Smb2Exception?) done,
-    void Function(void Function() work) later,
-  ) {
+    void Function(void Function() work) later, {
+    required void Function(int address, int n, FileIdentity file) more,
+  }) {
     _client._ensureConnected();
     final first = _compoundRead(_client, firstRead);
     final buf = allocateBytes(first, 'the read', path);
@@ -638,40 +641,77 @@ final class Smb2Pipeline {
         done(null, e);
         return;
       }
-      final size = file!.size;
-      final end = _clamp(first, size);
-      final short = n > 0 && n < end;
-      // Fewer bytes than asked, and not short, are the end of the file.
-      if (!short && (n < first || size <= n)) {
+      // No bytes are the end of the file, whatever its size said.
+      if (n == 0 || file!.size <= n) {
         done(_fitted(buf, n, first), null);
         return;
       }
-      later(
-        () => _settle(done, () {
-          var got = n;
-          if (short) {
-            try {
-              got += _readOnHandle(
-                _client,
-                path,
-                file,
-                buf + got,
-                got,
-                end - got,
-              );
-            } on _Replaced {
-              malloc.free(buf);
-              return readOpenedNative(_client, path, length: _maxLength);
-            } catch (_) {
-              malloc.free(buf);
-              rethrow;
-            }
-          }
-          if (got < first || size <= got) return _fitted(buf, got, first);
-          return _readFileRest(_client, path, buf.address, got, file);
-        }),
-      );
+      more(buf.address, n, file);
     });
+  }
+
+  /// Queues the open of [path] for reading with the read of up to [length]
+  /// bytes of it from [offset] into [buf] (CREATE and READ in a compound,
+  /// the file left open), no more than one request carries ([firstRead]).
+  /// [done] gets the handle, a client's handle as one [Smb2Client.openFile]
+  /// returns, the bytes asked for, those read and the size of the file; or
+  /// the failure, with no file left open; or `link` when the path is a
+  /// symbolic link the compound stops on.
+  ///
+  /// Returns false, with nothing sent, when one request cannot carry it;
+  /// throws when it cannot be queued. [done] is never called then. [buf]
+  /// stays the caller's, and must stay as it is until [done] is called.
+  /// With [shareDelete], other clients may delete or rename the file while
+  /// it is open.
+  bool openReadInto(
+    String path,
+    int offset,
+    Pointer<Uint8> buf,
+    int length,
+    void Function(OpenedInto?, Smb2Exception?, {bool link}) done, {
+    bool shareDelete = false,
+  }) {
+    _client._ensureConnected();
+    final first = _compoundRead(_client, length);
+    return _queue(
+      path,
+      (ctx, status, data) {
+        if (status < 0) {
+          _stoppedOn(ctx, status)
+              ? done(null, null, link: true)
+              : done(null, _replyError(ctx, 'Open failed', status, path));
+          return;
+        }
+        final opened = data.cast<smb2_open_read_cb_data>().ref;
+        if (opened.fh == nullptr) {
+          done(null, _replyError(ctx, 'Open failed', -1, path));
+          return;
+        }
+        final handle = Smb2Handle._(_client, opened.fh, path);
+        _client._handles.add(handle);
+        final size = opened.end_of_file;
+        if (status > first) {
+          _closeQuietly(handle);
+          done(null, _overrun('Read', status, first, path));
+          return;
+        }
+        debugFileCompounds++;
+        done((handle: handle, asked: first, n: status, size: size), null);
+      },
+      (name, id) => smb2_open_read_async(
+        _client._ctx,
+        name,
+        shareDelete ? SMB2_OPEN_SHARE_DELETE : 0,
+        offset,
+        buf,
+        first,
+        _callback.nativeFunction,
+        Pointer<Void>.fromAddress(id),
+      ),
+      _noRelease,
+      'Open failed',
+      decline: true,
+    );
   }
 
   /// Queues the open of [path] for reading with [length] bytes of it from
@@ -703,51 +743,41 @@ final class Smb2Pipeline {
     if (length == 0) return false;
     final first = _compoundRead(_client, length);
     final head = allocateBytes(first, 'the read', path);
-    final queued = _queue(
-      path,
-      (ctx, status, data) {
-        if (status < 0) {
+    var queued = false;
+    try {
+      return queued = openReadInto(path, offset, head, first, (
+        opened,
+        e, {
+        link = false,
+      }) {
+        if (link) {
           malloc.free(head);
-          if (_stoppedOn(ctx, status)) {
-            later(
-              () => _settle(done, () {
-                final (h, address, n, _) = openReadNative(
-                  _client,
-                  path,
-                  offset: offset,
-                  length: length,
-                  compound: false,
-                );
-                return (handle: h, address: address, n: n, want: n);
-              }),
-            );
-          } else {
-            done(null, _replyError(ctx, 'Open failed', status, path));
-          }
+          later(
+            () => _settle(done, () {
+              final (h, address, n, _) = openReadNative(
+                _client,
+                path,
+                offset: offset,
+                length: length,
+                compound: false,
+              );
+              return (handle: h, address: address, n: n, want: n);
+            }),
+          );
           return;
         }
-        final opened = data.cast<smb2_open_read_cb_data>().ref;
-        if (opened.fh == nullptr) {
+        if (opened == null) {
           malloc.free(head);
-          done(null, _replyError(ctx, 'Open failed', -1, path));
+          done(null, e);
           return;
         }
-        final handle = Smb2Handle._(_client, opened.fh, path);
-        _client._handles.add(handle);
-        final size = opened.end_of_file;
-        if (status > first) {
-          malloc.free(head);
-          _closeQuietly(handle);
-          done(null, _overrun('Read', status, first, path));
-          return;
-        }
-        debugFileCompounds++;
+        final (:handle, asked: _, :n, :size) = opened;
         // Fewer bytes than asked are the end of the file only when the size
         // says so: a short read goes on through the handle.
         final want = _clamp(length, size - offset);
-        if (status == 0 || status >= want) {
-          final (address, n) = _fitted(head, status, first);
-          done((handle: handle, address: address, n: n, want: n), null);
+        if (n == 0 || n >= want) {
+          final (address, got) = _fitted(head, n, first);
+          done((handle: handle, address: address, n: got, want: got), null);
           return;
         }
         final Pointer<Uint8> all;
@@ -759,30 +789,13 @@ final class Smb2Pipeline {
           done(null, e);
           return;
         }
-        all.asTypedList(status).setAll(0, head.asTypedList(status));
+        all.asTypedList(n).setAll(0, head.asTypedList(n));
         malloc.free(head);
-        done((
-          handle: handle,
-          address: all.address,
-          n: status,
-          want: want,
-        ), null);
-      },
-      (name, id) => smb2_open_read_async(
-        _client._ctx,
-        name,
-        shareDelete ? SMB2_OPEN_SHARE_DELETE : 0,
-        offset,
-        head,
-        first,
-        _callback.nativeFunction,
-        Pointer<Void>.fromAddress(id),
-      ),
-      () => malloc.free(head),
-      'Open failed',
-      decline: true,
-    );
-    return queued;
+        done((handle: handle, address: all.address, n: n, want: want), null);
+      }, shareDelete: shareDelete);
+    } finally {
+      if (!queued) malloc.free(head);
+    }
   }
 
   /// Waits up to [timeoutMs] milliseconds for the socket or for [wakeFd]
@@ -855,6 +868,10 @@ final class Smb2Pipeline {
 /// and the command's data.
 typedef _Completion =
     void Function(Pointer<smb2_context> ctx, int status, Pointer<Void> data);
+
+/// What [Smb2Pipeline.openReadInto] opened and read.
+@internal
+typedef OpenedInto = ({Smb2Handle handle, int asked, int n, int size});
 
 /// What [Smb2Pipeline.openRead] opened and read.
 @internal

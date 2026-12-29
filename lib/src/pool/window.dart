@@ -169,6 +169,34 @@ final class LinkBoard {
     if (_m[_shortest] == 0 || took < _m[_shortest]) _m[_shortest] = took;
   }
 
+  /// Whether the window of that direction still looks for its size.
+  bool startup({required bool write}) => _m[_startup + _dir(write)] != 0;
+
+  /// [bytes] sent together, with nothing ahead of them on their line, took
+  /// [took] to be there: the link carries as many in what the round trip
+  /// leaves of it. A window that still looks for its size starts from there,
+  /// rather than double from [_firstWindow] a round trip at a time.
+  ///
+  /// It never shrinks for it: a server that has rested sends the first bytes
+  /// in several round trips, which tells of its TCP and not of the link.
+  void carried(int bytes, int took, {required bool write}) {
+    final base = _m[_base], d = _dir(write);
+    if (base == 0 || _m[_startup + d] == 0) return;
+    // The round trip is never known to the last part of it.
+    final rest = max(took - base, max(1, took ~/ 16));
+    final wanted = bytes * (base + _targetFor(base)) ~/ rest;
+    if (wanted > _m[_window + d]) {
+      _m[_window + d] = min(wanted, pipelineMaxWindow);
+    }
+  }
+
+  /// The wait behind the window aimed at, on a link of round trip [base]:
+  /// less than 4 ms on a line of a tenth of one, a loopback or 10 GbE, and
+  /// half the round trip at least, as the window follows an echo sent a
+  /// round trip ago, and a smaller target would have it swing.
+  static int _targetFor(int base) =>
+      max(min(_target, max(1000, 8 * base)), base ~/ 2);
+
   /// When the echo that a line is to send now goes out, for [echoed]; null
   /// when one is in flight, or just was. One lost with its line is given up
   /// after a while.
@@ -212,10 +240,7 @@ final class LinkBoard {
     final d = _dir(write);
     final base = _m[_base];
     final least = min(took, last);
-    // Less than 4 ms on a line of a tenth of one: a loopback, 10 GbE.
-    // Half the round trip at least: the window follows an echo sent a round
-    // trip ago, and a smaller target would have it swing.
-    final target = max(min(_target, max(1000, 8 * base)), base ~/ 2);
+    final target = _targetFor(base);
     final floor = 2 * _minPart * sharers(write: write);
     var w = _m[_window + d].toDouble();
     // The TCP of a server that has only taken bytes so far sends the first

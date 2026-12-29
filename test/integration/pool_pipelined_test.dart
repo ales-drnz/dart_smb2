@@ -28,6 +28,13 @@ Worker worker(Smb2Pool pool) => poolWorkers(pool).single;
 Future<Object?> outcome(Future<Object?> call) =>
     call.then((_) => null, onError: (Object e) => e);
 
+/// A call that ended because its caller gave up.
+final cancelled = isA<Smb2Exception>().having(
+  (e) => e.type,
+  'type',
+  Smb2ErrorType.cancelled,
+);
+
 /// The address space of the process, in KiB: it grows with a buffer that is
 /// never freed even when nothing was written into it.
 int _virtualKib() => int.parse(
@@ -288,6 +295,68 @@ void main() {
       } finally {
         await sync.disconnect();
       }
+    });
+
+    test('a stat does not wait for a whole file, or a long range', () async {
+      final name = scratch.path('large.bin');
+      final data = pattern(40 * 1024 * 1024 + 77, 9);
+      await pool.writeFile(name, data);
+      for (final read in [
+        () => pool.readFile(name),
+        // More than one request carries, and past the end.
+        () => pool.readFileRange(name, offset: 5, length: 50 * 1024 * 1024),
+      ]) {
+        var readDone = false;
+        final reads = Future.wait([
+          for (var i = 0; i < 4; i++) read(),
+        ]).whenComplete(() => readDone = true);
+        // The first request of each is back, and sub-reads of the rest are
+        // out.
+        while (!readDone && await worker.inFlight() <= 4) {}
+        await pool.stat(name);
+        expect(readDone, isFalse, reason: 'the stat waited for the reads');
+        for (final bytes in await reads) {
+          final from = data.length - bytes.length;
+          expect(sameBytes(bytes, data.sublist(from)), isTrue);
+        }
+      }
+      expect(await worker.inFlight(), 0);
+      await pool.deleteFile(name);
+    });
+
+    test('a whole file whose replies come short comes back whole', () async {
+      await worker.shortSubReadsNext(7);
+      expect(sameBytes(await pool.readFile(bigFile), bigData), isTrue);
+      await worker.shortSubReadsNext(7);
+      final range = await pool.readFileRange(bigFile, offset: 9, length: big);
+      expect(sameBytes(range, bigData.sublist(9)), isTrue);
+    });
+
+    test('a cancelled whole-file read stops its sub-reads', () async {
+      for (final read in [
+        (Smb2CancelToken t) => pool.readFile(bigFile, cancelToken: t),
+        (Smb2CancelToken t) =>
+            pool.readFileRange(bigFile, offset: 1, length: big, cancelToken: t),
+      ]) {
+        for (var ms = 0; ms < 12; ms += 2) {
+          final token = Smb2CancelToken();
+          final bytes = outcome(read(token));
+          await Future<void>.delayed(Duration(milliseconds: ms));
+          token.cancel();
+          expect(await bytes, anyOf(isNull, cancelled));
+          await eventually(() async => await worker.inFlight() == 0);
+          expect(worker.load, 0);
+        }
+      }
+      // No handle is left open on the file: it can be replaced.
+      final other = scratch.path('cancelled.bin');
+      await pool.copy(bigFile, other);
+      final token = Smb2CancelToken();
+      final read = outcome(pool.readFile(other, cancelToken: token));
+      token.cancel();
+      await read;
+      await pool.deleteFile(other);
+      expect(await pool.exists(other), isFalse);
     });
 
     test('a cancelled walk leaves nothing', () async {

@@ -2,9 +2,9 @@
 // All rights reserved.
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
-/// The async side of a pipelined worker: reads and writes split into parts
-/// kept in flight within a window; listings, opens for reading, closes,
-/// small whole files, batches, stats, statvfs and echoes sent at once; and
+/// The async side of a pipelined worker: reads and writes, large whole files
+/// among them, split into parts kept in flight within a window; listings,
+/// opens for reading, closes, small whole files, batches, stats, statvfs and echoes sent at once; and
 /// the event loop that completes them between the worker's messages.
 part of 'worker_main.dart';
 
@@ -30,11 +30,11 @@ part of 'worker_main.dart';
 /// once the server has taken every byte.
 ///
 /// The other requests go out at once, [pipelineMaxOps] at most; the next
-/// ones wait their turn, in order. A whole-file read that one request
-/// cannot carry, and what a request cannot finish (a link the compound
-/// stops on, the rest of a short read, the rest of a large file), go on
-/// sync, run outside libsmb2's callbacks ([_ready]): a callback must not
-/// make a sync call.
+/// ones wait their turn, in order. The bytes of a whole file or of a range
+/// that its first request does not bring are read through a handle, in
+/// sub-reads as any other. What a request cannot finish (a link the compound
+/// stops on, the rest of a short range) goes on sync, run outside libsmb2's
+/// callbacks ([_ready]): a callback must not make a sync call.
 ///
 /// The calls on a handle keep their order where it matters ([_HandleIo]):
 /// a [CloseHandle], [FsyncHandle] or [FtruncateHandle] runs once the reads
@@ -180,19 +180,18 @@ final class _Async {
           when c.id != 0 && offset >= 0 && length > 0:
         return _admit(c, () => _openRead(c, path, offset, length, shareDelete));
       case ReadFile(:final path) when c.id != 0:
-        return _admit(
-          c,
-          () => _bytes(c, (done) => pipeline.readFile(path, done, _ready.add)),
-        );
+        return _admit(c, () => _readFile(c, path));
       case ReadRange(:final path, :final offset, :final length)
           when c.id != 0 && offset >= 0 && length > 0:
         return _admit(
           c,
-          () => _bytes(
-            c,
-            (done) =>
-                pipeline.readRange(path, offset, length, done, _ready.add),
-          ),
+          () =>
+              _bytes(
+                c,
+                (done) =>
+                    pipeline.readRange(path, offset, length, done, _ready.add),
+              ) ||
+              _readThrough(c, path, offset, length),
         );
       case final CreateFile r when c.id != 0 && c.buffer != null:
         return _admit(c, () => _create(c, r));
@@ -620,28 +619,270 @@ final class _Async {
     return true;
   });
 
-  /// Queues the whole-file read [c] with [queue], which answers the bytes
-  /// in a buffer of the worker's own, and answers them; false when [queue]
-  /// sent nothing (the read goes sync).
+  /// Queues the read [c] with [queue], which answers the bytes in a buffer
+  /// of the worker's own, and answers them; false when [queue] sent
+  /// nothing.
   bool _bytes(
     Call c,
     bool Function(void Function((int, int)?, Smb2Exception?) done) queue,
-  ) => _inFlight(
-    c,
-    (ended) => queue(
-      (bytes, e) => ended((mine) {
-        if (!mine) {
-          if (bytes case (final address, _) when address != 0) {
-            malloc.free(Pointer<Uint8>.fromAddress(address));
-          }
-        } else if (bytes case (final address, final n)) {
-          server._reply(c, NativeBytes(address, n));
-        } else {
-          server._fail(c, e!);
-        }
+  ) {
+    final came = _burst();
+    return _inFlight(
+      c,
+      (ended) => queue((bytes, e) {
+        if (bytes != null) came(bytes.$2);
+        ended((mine) => _answerBytes(c, mine, bytes, e));
       }),
+    );
+  }
+
+  /// Answers [c], when it is still there to answer ([mine]), with [bytes],
+  /// the address of a buffer and the bytes in it, or with [e].
+  void _answerBytes(Call c, bool mine, (int, int)? bytes, Smb2Exception? e) {
+    if (!mine) {
+      if (bytes case (final address, _)) _free(address);
+    } else if (bytes case (final address, final n)) {
+      server._reply(c, NativeBytes(address, n));
+    } else {
+      server._fail(c, e!);
+    }
+  }
+
+  /// Times a read about to go out: call the function returned with the bytes
+  /// it brought, which tells the window what the link carries.
+  void Function(int n) _burst() {
+    final board = this.board;
+    if (board == null || !_quiet || !board.startup(write: false)) {
+      return _untimed;
+    }
+    final at = board.now;
+    return (n) => board.carried(n, board.now - at, write: false);
+  }
+
+  static void _untimed(int n) {}
+
+  static void _free(int address) {
+    if (address != 0) malloc.free(Pointer<Uint8>.fromAddress(address));
+  }
+
+  // ─── Whole files and long ranges ─────────────────────────────────────────
+
+  /// Queues the whole-file read [c] of [path], as [Smb2Pipeline.readFile].
+  /// What its first request does not bring comes through a handle, in
+  /// sub-reads within the window ([_readOn]): the bytes of a large file in
+  /// one go fill the queues of the link, and every other call, on any line
+  /// of the pool, would wait behind them.
+  bool _readFile(Call c, String path) {
+    final came = _burst();
+    return _inFlight(
+      c,
+      (ended) => pipeline.readFile(
+        path,
+        (bytes, e) {
+          if (bytes != null) came(bytes.$2);
+          ended((mine) => _answerBytes(c, mine, bytes, e));
+        },
+        _ready.add,
+        more: (address, n, file) {
+          came(n);
+          ended((mine) {
+            if (!mine) return _free(address);
+            _guard(c, () => _readOn(c, path, address, n, file));
+          });
+        },
+      ),
+    );
+  }
+
+  /// Reads on the file at [path], which was [file] when its first request
+  /// brought the [n] bytes at [address], for the whole-file read [c]: the
+  /// open brings the next part. Takes the buffer over.
+  void _readOn(Call c, String path, int address, int n, FileIdentity file) {
+    final Pointer<Uint8> all;
+    try {
+      if (c.abandoned) throw _abandoned(path);
+      all = allocateBytes(file.size, 'the read', path);
+      final head = Pointer<Uint8>.fromAddress(address).asTypedList(n);
+      all.asTypedList(n).setAll(0, head);
+    } finally {
+      _free(address);
+    }
+    final came = _burst();
+    var queued = false;
+    try {
+      queued = _inFlight(
+        c,
+        (ended) => pipeline.openReadInto(path, n, all + n, file.size - n, (
+          opened,
+          e, {
+          link = false,
+        }) {
+          if (opened != null) came(opened.n);
+          ended((mine) {
+            if (mine && link) return _openOn(c, path, all.address, n, file);
+            _openedOn(
+              c,
+              mine,
+              opened?.handle,
+              e,
+              all.address,
+              n,
+              file,
+              more: opened?.n,
+            );
+          });
+        }),
+      );
+    } catch (_) {
+      malloc.free(all);
+      rethrow;
+    }
+    if (!queued) _openOn(c, path, all.address, n, file);
+  }
+
+  /// [_readOn] with an open of its own: the path is a link, or one request
+  /// does not carry the open and a read.
+  void _openOn(Call c, String path, int address, int n, FileIdentity file) =>
+      _guard(c, () {
+        try {
+          _inFlight(c, (ended) {
+            pipeline.open(
+              path,
+              (h, e) =>
+                  ended((mine) => _openedOn(c, mine, h, e, address, n, file)),
+            );
+            return true;
+          });
+        } catch (_) {
+          _free(address);
+          rethrow;
+        }
+      });
+
+  /// The file of the whole-file read [c] is open again as [h], or failed to
+  /// with [e]: reads what is left after the [n] bytes at [address] and
+  /// those the open brought, [more] (null when it brought none to look at).
+  void _openedOn(
+    Call c,
+    bool mine,
+    Smb2Handle? h,
+    Smb2Exception? e,
+    int address,
+    int n,
+    FileIdentity file, {
+    int? more,
+  }) {
+    final failure = !mine
+        ? null
+        : _broken ?? e ?? (c.abandoned ? _abandoned(h?.path) : null);
+    if (!mine || failure != null) {
+      _free(address);
+      if (h != null) _closeNative(h);
+      if (failure != null) server._fail(c, failure);
+      return;
+    }
+    if (!file.isStill(identityOf(h!), writing: false)) {
+      // Another file took its place: read whole, from the start.
+      _free(address);
+      _closeNative(h);
+      _ready.add(() => _serveNow(c));
+      return;
+    }
+    final got = n + (more ?? 0);
+    // No bytes: the file ended first.
+    if (more == 0 || got >= file.size) return _closeThen(c, h, address, got);
+    _readRest(c, h, address, 0, got, file.size);
+  }
+
+  /// Queues the read [c] of [length] bytes of [path] from [offset], more
+  /// than one request carries: through a handle, as [_readFile].
+  bool _readThrough(Call c, String path, int offset, int length) {
+    final came = _burst();
+    return _inFlight(
+      c,
+      (ended) => pipeline.openRead(path, offset, length, (opened, e) {
+        if (opened != null) came(opened.n);
+        ended((mine) {
+          final failure = !mine
+              ? null
+              : _broken ?? e ?? (c.abandoned ? _abandoned(path) : null);
+          if (!mine || failure != null) {
+            if (opened != null) {
+              _free(opened.address);
+              _closeNative(opened.handle);
+            }
+            if (failure != null) server._fail(c, failure);
+            return;
+          }
+          final (:handle, :address, :n, :want) = opened!;
+          n >= want
+              ? _closeThen(c, handle, address, n)
+              : _readRest(c, handle, address, offset, n, want);
+        });
+      }, _ready.add),
+    );
+  }
+
+  /// Reads the bytes from [got] to [want] of the buffer at [address],
+  /// which holds those of [h] from [offset], in sub-reads within the
+  /// window, then answers [c].
+  void _readRest(
+    Call c,
+    Smb2Handle h,
+    int address,
+    int offset,
+    int got,
+    int want,
+  ) => _launch(
+    _Transfer(
+      c,
+      // A handle nobody else knows of.
+      -_nextOp++,
+      h,
+      offset + got,
+      want - got,
+      Pointer<Uint8>.fromAddress(address) + got,
+      owned: false,
+      then: (r) {
+        _io.remove(r.handleId);
+        final failure =
+            r.error ?? (r.aborted ? _abandoned(r.handle.path) : null);
+        if (failure == null && !r.answered) {
+          r.answered = true;
+          return _closeThen(c, h, address, got + r.end);
+        }
+        _free(address);
+        if (_broken == null) _closeNative(h);
+        if (r.answered) return;
+        r.answered = true;
+        server._fail(c, failure!);
+      },
     ),
   );
+
+  /// Closes [h] and answers [c] with the [n] bytes at [address] once the
+  /// server has closed it, as a sync read does: a change to the file may
+  /// follow.
+  void _closeThen(Call c, Smb2Handle h, int address, int n) => _guard(c, () {
+    try {
+      _inFlight(c, (ended) {
+        pipeline.close(
+          h,
+          (e) => ended((mine) {
+            if (mine && e != null) {
+              _free(address);
+              return server._fail(c, e);
+            }
+            _answerBytes(c, mine, (address, n), null);
+          }),
+        );
+        return true;
+      });
+    } catch (_) {
+      _free(address);
+      rethrow;
+    }
+  });
 
   /// Queues the [OpenRead] [c], as [Smb2Pipeline.openRead]: answered from
   /// the callback when the compound brought every byte asked for, else
@@ -652,55 +893,59 @@ final class _Async {
     int offset,
     int length,
     bool shareDelete,
-  ) => _inFlight(
-    c,
-    (ended) => pipeline.openRead(
-      path,
-      offset,
-      length,
-      (opened, e) => ended((mine) {
-        if (opened == null) {
-          if (mine) server._fail(c, e!);
-          return;
-        }
-        if (!mine || _broken != null) {
-          // Answered already: nobody else will close the file.
-          if (opened.address != 0) {
-            malloc.free(Pointer<Uint8>.fromAddress(opened.address));
+  ) {
+    final came = _burst();
+    return _inFlight(
+      c,
+      (ended) => pipeline.openRead(
+        path,
+        offset,
+        length,
+        (opened, e) => ended((mine) {
+          if (opened == null) {
+            if (mine) server._fail(c, e!);
+            return;
           }
-          _closeNative(opened.handle);
-          if (mine) server._fail(c, _broken!);
-          return;
-        }
-        final file = server._keep(opened.handle);
-        if (opened.n >= opened.want) {
-          // A short read cuts the bytes the open brought, as on a sync
-          // worker.
-          server._reply(c, (
-            file,
-            NativeBytes(opened.address, server.faults.readLength(opened.n)),
-          ));
-          return;
-        }
-        // The rest through the handle, in sub-reads within the window, as
-        // any read of it.
-        _launch(
-          _Transfer(
-            c,
-            file.id,
-            opened.handle,
-            offset + opened.n,
-            opened.want - opened.n,
-            Pointer<Uint8>.fromAddress(opened.address) + opened.n,
-            owned: false,
-            then: (r) => _opened(r, file, opened),
-          ),
-        );
-      }),
-      _ready.add,
-      shareDelete: shareDelete,
-    ),
-  );
+          came(opened.n);
+          if (!mine || _broken != null) {
+            // Answered already: nobody else will close the file.
+            if (opened.address != 0) {
+              malloc.free(Pointer<Uint8>.fromAddress(opened.address));
+            }
+            _closeNative(opened.handle);
+            if (mine) server._fail(c, _broken!);
+            return;
+          }
+          final file = server._keep(opened.handle);
+          if (opened.n >= opened.want) {
+            // A short read cuts the bytes the open brought, as on a sync
+            // worker.
+            server._reply(c, (
+              file,
+              NativeBytes(opened.address, server.faults.readLength(opened.n)),
+            ));
+            return;
+          }
+          // The rest through the handle, in sub-reads within the window, as
+          // any read of it.
+          _launch(
+            _Transfer(
+              c,
+              file.id,
+              opened.handle,
+              offset + opened.n,
+              opened.want - opened.n,
+              Pointer<Uint8>.fromAddress(opened.address) + opened.n,
+              owned: false,
+              then: (r) => _opened(r, file, opened),
+            ),
+          );
+        }),
+        _ready.add,
+        shareDelete: shareDelete,
+      ),
+    );
+  }
 
   /// Answers the [OpenRead] whose rest [r] read into the buffer of
   /// [opened], kept as [file]: the file and the bytes; or, failed or
@@ -727,8 +972,12 @@ final class _Async {
   /// Stops what was not sent of the call sent as [id], whose caller gave
   /// up: the sub-reads of a read, or the call itself while it waits its
   /// turn or for its handle. A call of one request in flight answers with
-  /// its result, which the pool's isolate frees (an open's file is closed).
+  /// its result, which the pool's isolate frees (an open's file is closed);
+  /// a read of a whole file, of several, sends no more of them.
   void _abort(int id) {
+    for (final op in _ops.values) {
+      if (op.call.id == id) op.call.abandoned = true;
+    }
     final r = _transfers[id];
     if (r != null) {
       r.aborted = true;
@@ -923,6 +1172,7 @@ final class _Async {
 
   /// Sends the sub-read, or the sub-write, of [n] bytes at [start] of [r].
   void _sendPart(_Lane lane, _Transfer r, int start, int n) {
+    final burst = lane.burst(n, board, alone: _quiet);
     r.inFlight++;
     lane.inFlight += n;
     final send = r.write ? pipeline.write : pipeline.read;
@@ -932,7 +1182,13 @@ final class _Async {
         r.buf + start,
         server.faults.subReadLength(n),
         r.offset + start,
-        (got, e) => _landed(lane, r, start, n, got, e),
+        (got, e) {
+          if (burst != null && got == n) {
+            lane.burstAt = null;
+            board!.carried(burst.$1, board!.now - burst.$2, write: r.write);
+          }
+          _landed(lane, r, start, n, got, e);
+        },
       );
     } on Smb2Exception catch (e) {
       _landed(lane, r, start, n, 0, e);
@@ -1142,6 +1398,25 @@ final class _Lane {
 
   bool refilling = false;
   bool again = false;
+
+  /// When the parts of a burst went out, the first with nothing in flight,
+  /// while none of them is back, and their bytes so far.
+  int? burstAt;
+  int _burstBytes = 0;
+
+  /// A part of [n] bytes is about to go out, on a line that has nothing
+  /// else in flight when it is [alone]: the bytes of its burst up to it and
+  /// when that began, which time the link ([LinkBoard.carried]); null when
+  /// it is in none, or the window has its size already.
+  (int, int)? burst(int n, LinkBoard? board, {required bool alone}) {
+    if (board == null || !board.startup(write: window.write)) return null;
+    if (inFlight == 0) {
+      burstAt = alone ? board.now : null;
+      _burstBytes = 0;
+    }
+    final at = burstAt;
+    return at == null ? null : (_burstBytes += n, at);
+  }
 
   _Lane(this.window);
 }
