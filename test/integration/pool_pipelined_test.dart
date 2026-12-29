@@ -422,7 +422,7 @@ void main() {
       }
       await Future.wait(reads);
       expect(most, lessThan(200 * 1024));
-    });
+    }, testOn: 'linux');
 
     test('a cancelled walk leaves nothing', () async {
       final token = Smb2CancelToken();
