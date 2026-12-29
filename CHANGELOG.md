@@ -1,6 +1,9 @@
 ## [0.8.3] - 29-12-2026
 
 **Changed**
+- In a pool with `pipelined`, calls made one after the other, such as reading the covers of a list, are up to twice as fast on a connection with a long round trip.
+- In a pool with `pipelined`, other calls no longer wait behind the `readFile` of a large file or a long `readFileRange`.
+- In a pool with `pipelined`, `readFile` of a large file is faster on a fast connection with a long round trip.
 - libsmb2 is now [libsmb2-r29](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r29).
 
 ## [0.8.2] - 28-12-2026
