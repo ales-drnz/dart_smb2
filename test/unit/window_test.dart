@@ -336,6 +336,21 @@ void main() {
       expect(board.window(write: false), found);
     });
 
+    test('does not double from a size that already fits the transfer', () {
+      board
+        ..quiet(20000)
+        ..active(0, write: true)
+        ..limited(write: true)
+        ..carried(256 * _kib, 21000, of: _mib, write: true);
+      now += 5000;
+      final at = board.takeProbe()!;
+      now += 20000;
+      board
+        ..active(0, write: true)
+        ..echoed(at);
+      expect(board.window(write: true), _mib);
+    });
+
     test('takes no size from a round trip that others make longer', () {
       board.quiet(20000);
       // Traffic of others: the smallest window still waits 200 ms.
