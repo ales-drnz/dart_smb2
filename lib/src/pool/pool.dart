@@ -179,6 +179,11 @@ final class Smb2Pool extends _PoolCore
   ///   opens for reading, the closes, and [readFile] and [readFileRange] of
   ///   what one request carries, the small uploads and the batches of
   ///   [copyTree] and [rmdir]: 32 at most, and the next ones wait their turn.
+  ///   The rest of a larger file or range is read as through a handle, one
+  ///   at a time on each worker.
+  ///
+  /// A call goes to the least busy worker, and among those with nothing to
+  /// do to the one used last: after a rest a connection starts slowly.
   ///
   /// The changes to paths ([mkdir], [rename], [deleteFile], [writeFile],
   /// ...), the opens for writing and the other calls are served in turn, and
