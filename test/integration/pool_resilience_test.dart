@@ -395,7 +395,7 @@ void main() {
       }
     });
 
-    test('a pool of no given size has four workers and one of them', () async {
+    test('a pool of no given size has five workers', () async {
       Future<Smb2Pool> connect({int? workers, bool pipelined = false}) =>
           Smb2Pool.connect(
             host: server.host,
@@ -408,7 +408,7 @@ void main() {
       for (final (pool, count, lanes) in [
         (await connect(), 5, 4),
         (await connect(workers: 1), 1, 1),
-        (await connect(pipelined: true), 4, 4),
+        (await connect(pipelined: true), 5, 5),
       ]) {
         await poolJoined(pool);
         expect(pool.workerCount, count);

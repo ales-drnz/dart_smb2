@@ -132,7 +132,7 @@ final listener = AppLifecycleListener(
 
 The defaults suit most apps. A pool has five workers, and each worker is one connection. Four of them carry transfers, and one is kept free for short calls, so a folder opens at once even while files are downloading.
 
-<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/pool.svg" width="100%" alt="Fourteen short calls, such as stat and listDirectory, go to worker 1 or to a worker in no transfer. Twelve longer ones, such as readFile and copy, go to workers 2 to 5. No arguments give 5 workers, 1 of them interactive; workers: 6 gives 6 and none; pipelined: true gives 4."></picture>
+<picture><img src="https://raw.githubusercontent.com/ales-drnz/dart_smb2/main/imgs/figures/pool.svg" width="100%" alt="Fourteen short calls, such as stat and listDirectory, go to worker 1 or to a worker in no transfer. Twelve longer ones, such as readFile and copy, go to workers 2 to 5. No arguments give 5 workers, 1 of them interactive; workers: 6 gives 6 and none; pipelined: true gives 5 and none."></picture>
 
 These are the settings worth knowing, with the reason to change each one:
 
