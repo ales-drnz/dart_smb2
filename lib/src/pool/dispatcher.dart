@@ -384,7 +384,7 @@ abstract class _PoolCore {
       : _slots.where((s) => !s.interactive).length;
 
   /// The least busy slot that is not reconnecting (among equals, round
-  /// robin, or see [_better]), preferring live workers to ones whose
+  /// robin, or see [_hasReadiest]), preferring live workers to ones whose
   /// reconnect failed; null when every slot is reconnecting.
   ///
   /// With interactive workers, an [Interactive] [request] takes one of
@@ -426,8 +426,30 @@ abstract class _PoolCore {
       if (!serves(slot)) continue;
       if (best == null || _better(slot, best, request)) best = slot;
     }
-    return best;
+    if (best == null || !_hasReadiest(best, request)) return best;
+    // Not one with a file open, whose next read would wait behind the call.
+    final equals = [
+      for (final slot in _slots)
+        if (slot.reconnecting == null &&
+            slot.leftOut == null &&
+            serves(slot) &&
+            slot.worker.isUsable &&
+            slot.load == 0 &&
+            slot.interactive == best.interactive &&
+            slot.files == best.files)
+          slot,
+    ];
+    return equals[readiest([for (final s in equals) s.worker.lastWork])];
   }
+
+  /// Whether [best] is taken for its connection, among the pipelined workers
+  /// with nothing to do ([readiest]). A sync worker is held by each call and
+  /// by the close after it, so there the calls keep going around.
+  bool _hasReadiest(Slot best, Request<Object?>? request) =>
+      _params.pipelined &&
+      best.load == 0 &&
+      best.worker.isUsable &&
+      request is! Echo;
 
   bool _better(Slot a, Slot b, Request<Object?>? request) {
     final aLive = a.worker.isUsable, bLive = b.worker.isUsable;
@@ -437,17 +459,11 @@ abstract class _PoolCore {
     // Among equals an interactive one, which is only ever compared with
     // the others for a short call: they stay free for the transfers.
     if (a.interactive != b.interactive) return a.interactive;
-    // With pipelined workers, then the connection used last: after a rest of
-    // some 200 ms the TCP of the server starts again from a few packets, and
-    // a reply longer than those takes more round trips. Not one with a file
-    // open, whose next read would wait behind the call. A sync worker is
-    // held by each call and by the close after it, so there the calls keep
-    // going around.
     if (!_params.pipelined || a.load != 0) return false;
     // An echo is there to keep a connection alive: the one that needs it.
     if (request is Echo) return a.worker.idleFor > b.worker.idleFor;
-    if (a.files != b.files) return a.files < b.files;
-    return a.worker.idleFor < b.worker.idleFor;
+    // Then see [_hasReadiest].
+    return a.files < b.files;
   }
 
   /// The first slot to finish reconnecting, for [request] as [_pickNow].
