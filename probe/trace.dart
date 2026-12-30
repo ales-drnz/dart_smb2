@@ -388,19 +388,23 @@ Future<void> main(List<String> a) async {
   File('${tmp.path}/s8').writeAsBytesSync(Uint8List.sublistView(data, 0, 8 * mib));
   File('${tmp.path}/s20').writeAsBytesSync(data);
   await Future<void>.delayed(const Duration(milliseconds: 1500));
-  final ws = poolWorkers(p);
-  for (var n = 0; n < 25; n++) {
-    List<int> loads() => [for (final w in poolWorkers(p)) w.load];
-    int went(List<int> before) { final a = loads(); for (var i = 0; i < a.length; i++) { if (a[i] > before[i]) return i; } return -1; }
-    var b = loads(); final sw = Stopwatch()..start();
-    final f = p.listDirectory('$root/big'); await null; final lw = went(b); await f;
-    final list = sw.elapsedMicroseconds / 1e3; sw.reset();
-    final each = <String>[];
-    await Future.wait([for (var i = 0; i < 12; i++) () { b = loads(); final f = p.readFile('$root/album/cover$i.jpg'); final w = went(b); final at = sw.elapsedMicroseconds; return f.then((_) => each.add('$w:${((sw.elapsedMicroseconds - at) / 1e3).round()}')); }()]);
-    stdout.writeln('lista $lw ${list.round()}  copertine ${(sw.elapsedMicroseconds / 1e3).round()}  ${each.join(' ')}');
-    await Future<void>.delayed(settle);
+  final w = poolWorkers(p).first;
+  for (final kind in ['stream', 'whole', 'stream']) {
+    for (var n = 0; n < 9; n++) {
+      final before = await w.readWindow();
+      final k = Smb2CancelToken();
+      final t = (kind == 'whole' ? p.readFile('$root/s${20 * mib}', cancelToken: k).then<void>((_) {}) : p.streamFile('$root/s${20 * mib}', cancelToken: k).drain<void>()).then<void>((_) {}, onError: (_) {});
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      final sw = Stopwatch()..start();
+      await p.stat('$root/s$mib');
+      final ms = sw.elapsedMilliseconds;
+      final after = await w.readWindow();
+      k.cancel();
+      await t;
+      stdout.writeln('$kind stat $ms ms  before ${before!.window ~/ 1024} KiB rtt ${before.subRead}  after ${after!.window ~/ 1024} KiB rtt ${after.subRead}');
+      await Future<void>.delayed(settle);
+    }
   }
-  ws.length;
   if (_h != null) await p.closeHandle(_h!);
   await _idlePool?.disconnect();
   await p.disconnect();
