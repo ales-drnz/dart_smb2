@@ -1150,7 +1150,7 @@ final class _Async {
     _transfers[r.call.id] = r;
     (_io[r.handleId] ??= _HandleIo()).running.add(r);
     lane.toSend.add(r);
-    board?.starting(lane.window.line, write: r.write);
+    board?.starting(lane.window.line, write: r.write, whole: r.long);
     if (board?.roundTrip == 0 && !_seeding && _quiet) _seedRtt();
     _refill(lane);
   }
@@ -1286,7 +1286,7 @@ final class _Async {
   ) {
     r.inFlight--;
     lane.inFlight -= n;
-    board?.active(lane.window.line, write: r.write);
+    board?.active(lane.window.line, write: r.write, whole: r.long);
     _probeQueue();
     if (e != null) {
       r.error ??= e;
