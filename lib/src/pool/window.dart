@@ -156,6 +156,10 @@ final class LinkBoard {
     _m[_slots + 2 * (line % maxLines) + _dir(write)] = t;
   }
 
+  /// Bytes moved that the window does not count, as the first ones of a
+  /// whole file: the link is no more at rest than behind a part of it.
+  void moved() => _m[_activeAt] = now;
+
   /// The lines that moved bytes lately, among which the window is split.
   int sharers({required bool write}) {
     final since = now - max(_lately, 3 * _m[_base]);
