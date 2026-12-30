@@ -12,6 +12,9 @@ on:
       tests:
         description: 'rows: the tests, comma separated'
         default: stat
+      reps:
+        description: 'rows: how many machines for each link'
+        default: '6'
 permissions:
   contents: read
 jobs:
@@ -25,6 +28,7 @@ jobs:
           MODE: ${{ inputs.mode }}
           LINKS: ${{ inputs.links }}
           TESTS: ${{ inputs.tests }}
+          REPS: ${{ inputs.reps }}
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
           import json, os
@@ -38,7 +42,7 @@ jobs:
               J += [job(X, 'loss-4', f'{s}/2') for s in (0, 1)] + [job(A, f'{n}-4', f'{s}/2') for n in ('wifi', 'far', 'lan') for s in (0, 1)]
               J = [j for j in J if j['links'] != 'lan-5']
           else:
-              J = [job(X, l, t=T, n=f'rows {r}') for l in L.split(',') for r in range(1, 7)]
+              J = [job(X, l, t=T, n=f'rows {r}') for l in L.split(',') for r in range(1, int(os.environ['REPS']) + 1)]
           print('matrix=' + json.dumps(dict(include=J)))
           PY
   samba:
@@ -80,7 +84,7 @@ jobs:
           LINKS: ${{ matrix.links }}
           SHARD: ${{ matrix.shard }}
           TESTS: ${{ matrix.tests }}
-          T: 600
+          T: 1800
         run: python3 probe/screen.py run 2
       - name: Rows
         if: always()
