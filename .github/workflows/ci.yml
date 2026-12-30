@@ -47,6 +47,7 @@ jobs:
           PY
   samba:
     needs: plan
+    if: inputs.mode != 'repeat'
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -106,3 +107,35 @@ jobs:
         with:
           name: screen ${{ strategy.job-index }}
           path: probe/out/
+
+  repeat:
+    name: repeat ${{ matrix.os }}
+    if: inputs.mode == 'repeat'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/dart
+      - uses: ./.github/actions/libsmb2-from-run
+        with:
+          run-id: '52574522469'
+          token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
+          pubspecs: pubspec.yaml
+      - if: matrix.os == 'ubuntu-24.04'
+        run: dart run test/integration/bootstrap.dart
+      - if: matrix.os == 'windows-2025'
+        shell: pwsh
+        run: .github/scripts/smb_server_windows.ps1
+      - shell: bash
+        run: |
+          preset=integration; [[ "$RUNNER_OS" == Windows ]] && preset=other-server
+          bad=0
+          for i in $(seq 40); do
+            dart test -P $preset test/integration/pool_reconnect_test.dart test/integration/pool_pipelined_test.dart \
+              --name 'after one connect|echoes go around|stay on the connection used last' > out.txt 2>&1 || { bad=$((bad+1)); tail -n 25 out.txt; }
+          done
+          tail -n 2 out.txt; echo "failed $bad of 40"; [ $bad = 0 ]
