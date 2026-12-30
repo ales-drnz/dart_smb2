@@ -562,6 +562,7 @@ final class _Async {
     var queued = false;
     try {
       return queued = queue((answer) {
+        if (!timed) board?.moved();
         answer(_ops.remove(key) != null);
         _nextTurns();
       });
@@ -675,14 +676,14 @@ final class _Async {
   /// which tells the window what the link carries.
   void Function(int n, int of) _burst() {
     final board = this.board;
-    if (board == null || !_quiet || !board.startup(write: false)) {
-      return _untimed;
-    }
+    if (board == null) return (_, _) {};
+    final timed = _quiet && board.startup(write: false);
     final at = board.now;
-    return (n, of) => board.carried(n, board.now - at, of: of, write: false);
+    return (n, of) {
+      board.moved();
+      if (timed) board.carried(n, board.now - at, of: of, write: false);
+    };
   }
-
-  static void _untimed(int n, int of) {}
 
   static void _free(int address) {
     if (address != 0) malloc.free(Pointer<Uint8>.fromAddress(address));
@@ -705,6 +706,7 @@ final class _Async {
         (bytes, e) => _endLong(l, bytes, e),
         _ready.add,
         more: (address, n, file) {
+          board?.moved();
           l
             ..busy = false
             ..address = address
@@ -758,6 +760,7 @@ final class _Async {
   /// failed ([_break]); frees what it holds, and starts what waited for it.
   void _endLong(_LongRead l, (int, int)? bytes, Smb2Exception? e) {
     final mine = _ops.remove(l.key) != null;
+    board?.moved();
     _free(l.address);
     l.address = 0;
     if (mine && bytes != null) {

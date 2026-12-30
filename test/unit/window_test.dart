@@ -166,6 +166,24 @@ void main() {
     expect(wait, lessThan(10000 + 2 * 6600));
   });
 
+  test('bytes outside the window are no pause of the link', () {
+    final sim = Sim(2.5e6, 10000, lines: 1)..start();
+    sim.run(3000000);
+    // Whole files that one or two requests bring, for longer than the pause
+    // after which the link is measured again: here that would be behind
+    // their bytes.
+    for (var i = 0; i < 8; i++) {
+      sim.now += 2000000;
+      sim.board.moved();
+    }
+    sim.board.starting(0, write: false);
+    expect(sim.board.roundTrip, 10000);
+    // A real one still is.
+    sim.now += 11000000;
+    sim.board.starting(0, write: false);
+    expect(sim.board.roundTrip, 0);
+  });
+
   test('a link that gets slower shrinks the window, and back', () {
     final sim = Sim(120e6, 500)..start();
     sim.run(2000000);
