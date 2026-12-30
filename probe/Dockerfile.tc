@@ -1,0 +1,5 @@
+# The tools of rig.sh, for the machine it runs on: tc (netem), ss and ethtool. Nothing is taken from the host.
+FROM alpine:3.22
+RUN apk add --no-cache iproute2 ethtool
+ENTRYPOINT ["sleep"]
+CMD ["1000000"]
