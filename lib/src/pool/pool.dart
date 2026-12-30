@@ -184,6 +184,7 @@ final class Smb2Pool extends _PoolCore
   ///
   /// A call goes to the least busy worker, and among those with nothing to
   /// do to the one used last: after a rest a connection starts slowly.
+  /// The writes go around instead.
   ///
   /// The changes to paths ([mkdir], [rename], [deleteFile], [writeFile],
   /// ...), the opens for writing and the other calls are served in turn, and
