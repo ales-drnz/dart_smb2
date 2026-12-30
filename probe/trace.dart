@@ -390,7 +390,7 @@ Future<void> main(List<String> a) async {
   await Future<void>.delayed(const Duration(milliseconds: 1500));
   final w = poolWorkers(p).first;
   for (final kind in ['stream', 'whole', 'stream']) {
-    for (var n = 0; n < 9; n++) {
+    for (var n = 0; n < (kind == 'whole' ? 24 : 9); n++) {
       final before = await w.readWindow();
       final k = Smb2CancelToken();
       final t = (kind == 'whole' ? p.readFile('$root/s${20 * mib}', cancelToken: k).then<void>((_) {}) : p.streamFile('$root/s${20 * mib}', cancelToken: k).drain<void>()).then<void>((_) {}, onError: (_) {});

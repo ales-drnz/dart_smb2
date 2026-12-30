@@ -82,7 +82,7 @@ jobs:
       - name: Trace
         if: inputs.mode == 'trace'
         run: |
-          mkdir ../mid ../cur; git archive 0e13225 lib hook pubspec.yaml | tar -x -C ../mid; cp -r lib hook pubspec.yaml ../cur/
+          mkdir ../mid ../cur; git archive bfd97fc lib hook pubspec.yaml | tar -x -C ../mid; cp -r lib hook pubspec.yaml ../cur/
           sed -i '/^  flutter: .*[0-9]/d' ../mid/pubspec.yaml
           for v in v82 mid cur; do sed -i 's/window: room.window, subRead: room.part)/window: room.window, subRead: server.async!.board!.roundTrip)/' ../$v/lib/src/pool/worker_faults.dart; grep -c roundTrip ../$v/lib/src/pool/worker_faults.dart; done
           export PROGS=trace; probe/build.sh v82 ../v82; probe/build.sh mid ../mid "$RUNNER_TEMP/libsmb2"; probe/build.sh cur ../cur
