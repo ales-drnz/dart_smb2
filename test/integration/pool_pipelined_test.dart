@@ -505,6 +505,9 @@ void main() {
       await poolJoined(pool);
       await Future<void>.delayed(const Duration(milliseconds: 100));
       final since = Stopwatch()..start();
+      // Further than the clock of the workers, which on Windows moves by
+      // steps, or the first echo passes for one before the start.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
       for (var i = 0; i < 4; i++) {
         await pool.echo();
         await pool.stat(bigFile);
