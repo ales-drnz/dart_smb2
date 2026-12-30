@@ -394,7 +394,7 @@ void main() {
         proxy
           ..mode = ProxyMode.blackhole
           ..drop();
-        final clock = Stopwatch()..start();
+        final spawns = Worker.debugSpawns;
         await expectLater(
           pool.mkdir(scratch.path('dead_mkdir')),
           throwsA(
@@ -402,8 +402,10 @@ void main() {
           ),
         );
         // The reconnect that failed is the only one: no worker is left to
-        // look at the share with, so the call does not try another.
-        expect(clock.elapsed, lessThan(connect * 1.75));
+        // look at the share with, so the call does not try another. Counted
+        // and not timed: libsmb2 keeps its timeouts in whole seconds, and one
+        // of two may take four.
+        expect(Worker.debugSpawns - spawns, 1);
       } finally {
         proxy.mode = ProxyMode.forward;
         await pool.disconnect();
