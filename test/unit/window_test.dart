@@ -25,6 +25,9 @@ final class Sim {
   int rtt;
   final int lines;
 
+  /// Whether they read whole files.
+  bool whole;
+
   int now = 1000000;
   late final int address = LinkBoard.allocate(lines);
   late final LinkBoard board = LinkBoard(address, clock: () => now);
@@ -43,7 +46,7 @@ final class Sim {
   /// What each echo took.
   final List<int> echoes = [];
 
-  Sim(this.bytesPerSecond, this.rtt, {this.lines = 4});
+  Sim(this.bytesPerSecond, this.rtt, {this.lines = 4, this.whole = false});
 
   void _send(int bytes, void Function() back) {
     final start = max(now + rtt ~/ 2, _free);
@@ -63,7 +66,7 @@ final class Sim {
       _send(n, () {
         inFlight[i] -= n;
         delivered += n;
-        board.active(i, write: false);
+        board.active(i, write: false, whole: whole);
         _probe();
         _refill(i);
       });
@@ -82,7 +85,7 @@ final class Sim {
   void start() {
     board.quiet(rtt);
     for (var i = 0; i < lines; i++) {
-      board.starting(i, write: false);
+      board.starting(i, write: false, whole: whole);
       _refill(i);
     }
   }
@@ -141,6 +144,26 @@ void main() {
     // The smallest, 128 KiB, is 52 ms of this link: twice that at most.
     expect(sim.board.window(write: false), lessThan(256 * _kib));
     expect(wait, lessThan(105000));
+  });
+
+  for (final lines in const [1, 4]) {
+    test('whole files fill a slow link, $lines at once', () {
+      final sim = Sim(2.5e6, 10000, lines: lines, whole: true)..start();
+      sim.run(3000000);
+      final (filled, wait) = sim.run(3000000);
+      expect(filled, greaterThan(0.99));
+      // The smallest part takes 6.6 ms there.
+      if (lines == 1) expect(wait, lessThan(10000 + 3 * 6600));
+    });
+  }
+
+  test('a stream next to whole files has the short wait back', () {
+    final sim = Sim(2.5e6, 10000, lines: 1, whole: true)..start();
+    sim.run(3000000);
+    sim.whole = false;
+    sim.run(1000000);
+    final (_, wait) = sim.run(3000000);
+    expect(wait, lessThan(10000 + 2 * 6600));
   });
 
   test('a link that gets slower shrinks the window, and back', () {
