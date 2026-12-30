@@ -31,6 +31,37 @@ Duration debugClockAhead = Duration.zero;
 
 DateTime _now() => DateTime.now().add(debugClockAhead);
 
+/// A time a worker had something to do.
+@internal
+typedef WorkSpan = ({DateTime from, DateTime to});
+
+/// Which of the workers whose last times at work are [spans], all with
+/// nothing to do now, has the connection to use next.
+///
+/// The one used last: after a rest of some 200 ms the TCP of the server
+/// starts again from a few packets, and a reply longer than those takes more
+/// round trips. When others worked next to it, at least half as long, the
+/// first of them to end: they shared a burst, as the covers of a folder, and
+/// the last to end is the one whose TCP sends the least at once.
+@internal
+int readiest(List<WorkSpan> spans) {
+  var last = 0;
+  for (var i = 1; i < spans.length; i++) {
+    if (spans[i].to.isAfter(spans[last].to)) last = i;
+  }
+  final (:from, :to) = spans[last];
+  var first = last;
+  for (var i = 0; i < spans.length; i++) {
+    final s = spans[i];
+    if (s.to.isAfter(from) &&
+        s.to.difference(s.from) * 2 >= to.difference(from) &&
+        s.to.isBefore(spans[first].to)) {
+      first = i;
+    }
+  }
+  return first;
+}
+
 /// One worker isolate: its connection, the requests it is serving, and
 /// the replies nobody waits for any more.
 ///
@@ -82,6 +113,12 @@ final class Worker {
   /// clock, which goes on while the device sleeps, as a monotonic clock
   /// does not on every platform (Android, iOS).
   DateTime _active = _now();
+
+  /// When it last went from nothing to do to a request.
+  DateTime _busyFrom = _now();
+
+  /// Its last time at work, over once it has nothing to do.
+  WorkSpan get lastWork => (from: _busyFrom, to: _active);
 
   /// When the worker last answered, or was given a request with none before
   /// it.
@@ -522,7 +559,7 @@ final class Worker {
     }
     final id = _nextId++;
     _active = _now();
-    if (load == 0) _heard = _active;
+    if (load == 0) _heard = _busyFrom = _active;
     final pending = _Pending<T>(id, request, path, chunk);
     _pending[id] = pending;
     if (cancelToken != null) {
