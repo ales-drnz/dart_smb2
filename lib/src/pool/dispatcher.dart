@@ -444,12 +444,16 @@ abstract class _PoolCore {
 
   /// Whether [best] is taken for its connection, among the pipelined workers
   /// with nothing to do ([readiest]). A sync worker is held by each call and
-  /// by the close after it, so there the calls keep going around.
+  /// by the close after it, so there the calls keep going around. So do the
+  /// writes everywhere: on a line that loses packets a connection sends less
+  /// after each loss, and one that carried them all would be the slowest.
   bool _hasReadiest(Slot best, Request<Object?>? request) =>
       _params.pipelined &&
       best.load == 0 &&
       best.worker.isUsable &&
-      request is! Echo;
+      request is! Echo &&
+      request is! Write &&
+      request is! OpenWrite;
 
   bool _better(Slot a, Slot b, Request<Object?>? request) {
     final aLive = a.worker.isUsable, bLive = b.worker.isUsable;
