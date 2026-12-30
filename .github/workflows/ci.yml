@@ -69,7 +69,7 @@ jobs:
           mkdir ../v82; git archive 38a468f lib hook pubspec.yaml | tar -x -C ../v82
           sed -i '/^  flutter: .*[0-9]/d' ../v82/pubspec.yaml
           if [ "${{ inputs.mode }}" = nohot ]; then
-            rm -r ../v82/lib; cp -r lib ../v82/lib
+            rm -r ../v82; mkdir ../v82; cp -r lib hook pubspec.yaml ../v82/
             sed -i 's/      _params.pipelined &&$/      false \&\& _params.pipelined \&\&/' ../v82/lib/src/pool/dispatcher.dart
             diff -r lib ../v82/lib && exit 1
           fi
