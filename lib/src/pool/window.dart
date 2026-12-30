@@ -31,6 +31,8 @@ import 'protocol.dart';
 /// - over it on two echoes in a row (one alone may have waited for a packet
 ///   sent again), it shrinks, by 40% at most, unless it still doubles and
 ///   the wait is getting shorter by itself;
+/// - reads of whole files alone may wait for two of the smallest parts,
+///   which on a slow link is more than the target;
 /// - over it at the smallest window, the wait is not the pool's: the route
 ///   is longer now, or others use the link. It counts as the round trip for
 ///   the next 30 seconds, and is then looked at again.
@@ -111,8 +113,11 @@ final class LinkBoard {
   /// nothing of the reads that follow.
   static const _last = 16;
 
+  /// When a line last moved bytes of a read that is no part of a whole one.
+  static const _apart = 18;
+
   /// When each line last moved bytes, two words for each.
-  static const _slots = 18;
+  static const _slots = 19;
 
   /// The clock, in microseconds.
   int get now => _clock();
@@ -137,14 +142,16 @@ final class LinkBoard {
   /// [line] is about to move bytes. After a long pause of every line the
   /// link may be another one (a phone that left the Wi-Fi): what was learned
   /// of it is forgotten.
-  void starting(int line, {required bool write}) {
+  void starting(int line, {required bool write, bool whole = false}) {
     if (_m[_activeAt] != 0 && now - _m[_activeAt] > _idleReset) _restart();
-    active(line, write: write);
+    active(line, write: write, whole: whole);
   }
 
-  /// [line] moves bytes.
-  void active(int line, {required bool write}) {
+  /// [line] moves bytes, [whole] when they are of a file or a range that is
+  /// read in one call.
+  void active(int line, {required bool write, bool whole = false}) {
     final t = now;
+    if (!write && !whole) _m[_apart] = t;
     _m[_activeAt] = t;
     _m[_slots + 2 * (line % maxLines) + _dir(write)] = t;
   }
@@ -248,7 +255,14 @@ final class LinkBoard {
     final d = _dir(write);
     final base = _m[_base];
     final least = min(took, last);
-    final target = _targetFor(base);
+    var target = _targetFor(base);
+    if (!write && now - _m[_apart] > _lately) {
+      // Only whole files on the way. On a slow link the smallest part takes
+      // longer than the wait aimed at: with two of them in flight the link
+      // rests between one and the next. The wait makes room for two more,
+      // at the pace that the echo tells; next to a stream it stays short.
+      target = max(target, 2 * _minPart * least ~/ max(1, _m[_window + d]));
+    }
     final floor = 2 * _minPart * sharers(write: write);
     var w = _m[_window + d].toDouble();
     // The TCP of a server that has only taken bytes so far sends the first
