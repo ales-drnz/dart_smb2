@@ -316,6 +316,8 @@ late final Map<String, T> tests = {
   // busy: short calls while another one transfers
   'stat_during_sf': during((x) => p.stat('$root/s$mib')),
   'ls_during_sf': during((x) => p.listDirectory('$root/album')),
+  'stat_during_sf_500': during((x) => p.stat('$root/s$mib'), wait: 500),
+  'stat_during_sf_1s': during((x) => p.stat('$root/s$mib'), wait: 1000),
   'ls_during_sf_500': during((x) => p.listDirectory('$root/album'), wait: 500),
   'ls_during_sf_1s': during((x) => p.listDirectory('$root/album'), wait: 1000),
   // the first 3 MiB of a stream
