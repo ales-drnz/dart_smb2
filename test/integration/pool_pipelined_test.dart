@@ -761,9 +761,8 @@ void main() {
     });
 
     test('nor when another call comes before the cancellation', () async {
-      final path = scratch.path('not_deleted'), link = scratch.path('a_link');
+      final path = scratch.path('not_deleted');
       await pool.writeFile(path, pattern(100000, 1));
-      await pool.symlink('x', link);
       proxy.holdReplies();
       final bytes = pool.readFile(path);
       await eventually(() async => await inFlight() >= 1);
@@ -773,12 +772,12 @@ void main() {
       // The worker serves the readlink, sync, before it reads that the
       // delete was cancelled, and the read ends meanwhile.
       poolWorkers(pool).single.busy(100);
-      final target = pool.readlink(link);
+      final other = outcome(pool.readlink(bigFile));
       token.cancel();
       await cancelled;
       await Future<void>.delayed(const Duration(milliseconds: 200));
       proxy.releaseReplies();
-      await (bytes, target).wait;
+      await (bytes, other).wait;
       await pool.echo();
       expect(await pool.exists(path), isTrue);
     });
