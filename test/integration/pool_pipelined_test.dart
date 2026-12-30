@@ -462,13 +462,14 @@ void main() {
     });
   });
 
-  /// How many workers of [pool] six calls one after the other go to.
-  Future<int> usedBy(Smb2Pool pool) async {
+  /// How many workers of [pool] six calls one after the other go to: reads,
+  /// or [call].
+  Future<int> usedBy(Smb2Pool pool, [Future<void> Function()? call]) async {
     await poolJoined(pool);
     await Future<void>.delayed(const Duration(milliseconds: 400));
     final since = Stopwatch()..start();
     for (var i = 0; i < 6; i++) {
-      await pool.readFileRange(bigFile, length: 100);
+      await (call?.call() ?? pool.readFileRange(bigFile, length: 100));
     }
     return poolWorkers(pool).where((w) => w.idleFor < since.elapsed).length;
   }
@@ -494,6 +495,21 @@ void main() {
       // Two at once still take two.
       expect(poolFiles(pool), everyElement(0));
       await Future.wait([pool.stat(bigFile), pool.stat(bigFile)]);
+    } finally {
+      await pool.disconnect();
+    }
+  });
+
+  test('writes one after the other go around the workers', () async {
+    final pool = await connectPool(workers: 4, pipelined: true);
+    final path = scratch.path('around');
+    final bytes = Uint8List(100);
+    try {
+      expect(await usedBy(pool, () => pool.writeFile(path, bytes)), 4);
+      expect(
+        await usedBy(pool, () => pool.streamWrite(path, Stream.value(bytes))),
+        4,
+      );
     } finally {
       await pool.disconnect();
     }
