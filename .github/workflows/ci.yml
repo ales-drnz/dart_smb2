@@ -68,6 +68,11 @@ jobs:
         run: |
           mkdir ../v82; git archive 38a468f lib hook pubspec.yaml | tar -x -C ../v82
           sed -i '/^  flutter: .*[0-9]/d' ../v82/pubspec.yaml
+          if [ "${{ inputs.mode }}" = nohot ]; then
+            rm -r ../v82/lib; cp -r lib ../v82/lib
+            sed -i 's/      _params.pipelined &&$/      false \&\& _params.pipelined \&\&/' ../v82/lib/src/pool/dispatcher.dart
+            diff -r lib ../v82/lib && exit 1
+          fi
           export PROGS=perf; probe/build.sh v82 ../v82; probe/build.sh new "$PWD"
           sha256sum probe/{v82,new}/bundle/{bin/perf,lib/*}
       - name: The link
