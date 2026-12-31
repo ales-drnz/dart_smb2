@@ -117,14 +117,19 @@ jobs:
           path: probe/out/
 
   repeat:
-    name: repeat ${{ matrix.os }}
+    name: ${{ matrix.what }} ${{ matrix.pipelined && 'pipelined' || 'sync' }} ${{ matrix.os }}
     if: inputs.mode == 'repeat'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: 6
       matrix:
         os: [ubuntu-24.04, windows-2025]
+        pipelined: ['', '1']
+        what: ${{ fromJSON(inputs.tests == 'all' && '["suites"]' || '["race"]') }}
+    env:
+      SMB2_TEST_PIPELINED: ${{ matrix.pipelined }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/dart
@@ -138,19 +143,9 @@ jobs:
       - if: matrix.os == 'windows-2025'
         shell: pwsh
         run: .github/scripts/smb_server_windows.ps1
-      - shell: bash
+      - name: Race
+        if: matrix.what == 'race'
+        shell: bash
         run: |
-          preset=integration; [[ "$RUNNER_OS" == Windows ]] && preset=other-server
-          D=lib/src/pool/dispatcher.dart; cp $D ../d.dart
-          python3 - <<'PY'
-          p='lib/src/pool/dispatcher.dart'; t=open(p).read(); a=" &&\n      request is! Write &&\n      request is! OpenWrite;"
-          t=t.replace("\r\n","\n"); assert t.count(a)==1; open(p,'w').write(t.replace(a,';'))
-          PY
-          if dart test -P $preset test/integration/pool_pipelined_test.dart --name 'writes one after the other' > old.txt 2>&1; then echo "passes without the fix"; exit 1; fi
-          grep -E 'Expected|Actual' old.txt; cp ../d.dart $D
-          bad=0
-          for i in $(seq 40); do
-            dart test -P $preset test/integration/pool_reconnect_test.dart test/integration/pool_pipelined_test.dart \
-              --name 'after one connect|echoes go around|stay on the connection used last|writes one after the other' > out.txt 2>&1 || { bad=$((bad+1)); tail -n 25 out.txt; }
-          done
-          tail -n 2 out.txt; echo "failed $bad of 40"; [ $bad = 0 ]
+          set -o pipefail
+          dart run probe/race.dart 6 2>&1 | grep -v 'Running build'
