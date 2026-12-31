@@ -466,8 +466,11 @@ abstract class _PoolCore {
     if (!_params.pipelined || a.load != 0) return false;
     // An echo is there to keep a connection alive: the one that needs it.
     if (request is Echo) return a.worker.idleFor > b.worker.idleFor;
-    // Then see [_hasReadiest].
-    return a.files < b.files;
+    if (a.files != b.files) return a.files < b.files;
+    // The writes go around by themselves, whatever calls come between them.
+    // For the others see [_hasReadiest].
+    return (request is Write || request is OpenWrite) &&
+        a.worker.idleFor > b.worker.idleFor;
   }
 
   /// The first slot to finish reconnecting, for [request] as [_pickNow].
