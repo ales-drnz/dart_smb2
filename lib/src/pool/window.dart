@@ -116,8 +116,13 @@ final class LinkBoard {
   /// When a line last moved bytes of a read that is no part of a whole one.
   static const _apart = 18;
 
+  /// The least time a byte of the reads has taken at a full window, in
+  /// millionths of a microsecond; 0 before one is known. What the link
+  /// carries: a wait that is longer than it says is not of the bytes.
+  static const _pace = 19;
+
   /// When each line last moved bytes, two words for each.
-  static const _slots = 19;
+  static const _slots = 20;
 
   /// The clock, in microseconds.
   int get now => _clock();
@@ -131,7 +136,7 @@ final class LinkBoard {
   static int _dir(bool write) => write ? 1 : 0;
 
   void _restart() {
-    _m[_base] = _m[_shortest] = _m[_changedAt] = 0;
+    _m[_base] = _m[_shortest] = _m[_changedAt] = _m[_pace] = 0;
     for (var d = 0; d < 2; d++) {
       _m[_window + d] = _firstWindow;
       _m[_startup + d] = 1;
@@ -143,7 +148,7 @@ final class LinkBoard {
   /// link may be another one (a phone that left the Wi-Fi): what was learned
   /// of it is forgotten.
   void starting(int line, {required bool write, bool whole = false}) {
-    if (_m[_activeAt] != 0 && now - _m[_activeAt] > _idleReset) _restart();
+    moved();
     active(line, write: write, whole: whole);
   }
 
@@ -158,7 +163,11 @@ final class LinkBoard {
 
   /// Bytes moved that the window does not count, as the first ones of a
   /// whole file: the link is no more at rest than behind a part of it.
-  void moved() => _m[_activeAt] = now;
+  void moved() {
+    final t = now, at = _m[_activeAt];
+    if (at != 0 && t - at > _idleReset) _restart();
+    _m[_activeAt] = t;
+  }
 
   /// The lines that moved bytes lately, among which the window is split.
   int sharers({required bool write}) {
@@ -260,12 +269,19 @@ final class LinkBoard {
     final base = _m[_base];
     final least = min(took, last);
     var target = _targetFor(base);
+    if (!write && last != 0 && _m[_limited + d] != 0 && _m[_startup + d] == 0) {
+      // The echo goes out as a part has come back, before the next one.
+      final whole = _m[_window + d];
+      final part = max(_minPart, _pow2Floor(whole ~/ _partsPerWindow));
+      final pace = least * 1000000 ~/ max(_minPart, whole - part);
+      if (_m[_pace] == 0 || pace < _m[_pace]) _m[_pace] = pace;
+    }
     if (!write && now - _m[_apart] > _lately) {
       // Only whole files on the way. On a slow link the smallest part takes
       // longer than the wait aimed at: with two of them in flight the link
       // rests between one and the next. The wait makes room for two more,
       // at the pace that the echo tells; next to a stream it stays short.
-      target = max(target, 2 * _minPart * least ~/ max(1, _m[_window + d]));
+      target = max(target, 5 * _minPart ~/ 2 * _m[_pace] ~/ 1000000);
     }
     final floor = 2 * _minPart * sharers(write: write);
     var w = _m[_window + d].toDouble();
@@ -281,6 +297,7 @@ final class LinkBoard {
       if (smallest && _m[_smallest + d] != 0) {
         _m[_base] = least;
         _m[_raisedAt] = now;
+        if (!write) _m[_pace] = 0;
         // From there it has to find its size anew.
         _m[_startup + d] = 1;
       }
