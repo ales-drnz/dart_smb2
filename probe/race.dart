@@ -62,6 +62,7 @@ Future<void> main(List<String> args) async {
         host: delay == 0 ? null : proxy.host,
       );
       for (final kind in ['awaited', 'sameTurn', 'notCancelled']) {
+        if (only == 'kept') continue;
         if (only == 'cancelled' ? kind == 'notCancelled' : only != null && kind != only) continue;
         for (final r in reads.entries) {
           final row = <String>[];
