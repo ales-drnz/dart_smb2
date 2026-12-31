@@ -2,7 +2,7 @@
 // All rights reserved.
 // Use of this source code is governed by BSD 3-Clause license that can be found in the LICENSE file.
 
-/// A change to a path right after a read of it that was cancelled: it goes to
+/// A change to a path right after a call on it that was cancelled: it goes to
 /// another worker, and must not find the file still open.
 @Tags(['integration'])
 library;
@@ -18,7 +18,7 @@ import 'package:test/test.dart';
 
 import '_fixture.dart';
 
-typedef _Read =
+typedef _Call =
     Future<Object?> Function(Smb2Pool pool, String path, Smb2CancelToken token);
 
 void main() {
@@ -36,7 +36,7 @@ void main() {
   });
   proxyPerTest((p) => proxy = p);
 
-  final reads = <String, _Read>{
+  final calls = <String, _Call>{
     'readFile': (pool, path, token) => pool.readFile(path, cancelToken: token),
     'readFileRange': (pool, path, token) =>
         pool.readFileRange(path, offset: 10, length: chunk, cancelToken: token),
@@ -64,6 +64,13 @@ void main() {
         await file.read(offset: at, length: chunk);
       }
     }, cancelToken: token),
+    'openFileWrite': (pool, path, token) async =>
+        (await pool.openFileWrite(path, cancelToken: token)).close(),
+    'streamWrite': (pool, path, token) => pool.streamWrite(
+      path,
+      Stream.fromIterable([for (var i = 0; i < 8; i++) Uint8List(chunk)]),
+      cancelToken: token,
+    ),
   };
 
   final changes = <String, Future<void> Function(Smb2Pool pool, String path)>{
@@ -72,10 +79,10 @@ void main() {
     'replace': (pool, path) => pool.rename('$path.new', path, overwrite: true),
   };
 
-  /// Cancels [read] at one moment after the other of its first round trips,
+  /// Cancels [call] at one moment after the other of its first round trips,
   /// each time with one of the [changes] to its file right after: once it has
   /// ended with [awaited], else at once.
-  Future<void> changesAfter(_Read read, {required bool awaited}) async {
+  Future<void> changesAfter(_Call call, {required bool awaited}) async {
     proxy.requestDelay = const Duration(milliseconds: 10);
     final pool = await connectPool(workers: 3, host: proxy.host);
     final direct = await connectPool(workers: 1);
@@ -87,20 +94,20 @@ void main() {
           await direct.writeFile(path, Uint8List(size));
           await direct.writeFile('$path.new', Uint8List(16));
           final token = Smb2CancelToken();
-          final reading = read(
+          final running = call(
             pool,
             path,
             token,
           ).then<void>((_) {}, onError: (Object _) {});
           await Future<void>.delayed(Duration(milliseconds: ms));
           token.cancel();
-          if (awaited) await reading;
+          if (awaited) await running;
           try {
             await change(pool, path);
           } on Smb2Exception catch (e) {
             failed.add('$name at $ms ms: ${e.type}');
           }
-          await reading;
+          await running;
         }
       }
     } finally {
@@ -120,7 +127,7 @@ void main() {
       : null;
 
   group('a change right after', () {
-    for (final MapEntry(key: name, value: read) in reads.entries) {
+    for (final MapEntry(key: name, value: read) in calls.entries) {
       test('$name that was cancelled', () async {
         await changesAfter(read, awaited: true);
       }, skip: keptOpen(name));

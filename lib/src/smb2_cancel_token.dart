@@ -21,8 +21,8 @@ import 'smb2_exception.dart';
 /// progress, so a cancelled write may leave part of its data written; a
 /// change of the tree and a close run to their end. On a pipelined worker
 /// a request already sent finishes on the server and its result is
-/// dropped. A file a cancelled call opened is closed, and a delete, a rename
-/// or a write of it that follows through the same pool waits for that.
+/// dropped. A file a cancelled call opened is closed: a delete, a rename or a
+/// write of it through the same pool waits for that, once the call has ended.
 ///
 /// One token can cancel any number of calls, but only once: after
 /// [cancel], every call that uses it fails immediately. Make a new token
