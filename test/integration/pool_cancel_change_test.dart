@@ -27,6 +27,7 @@ void main() {
   final scratch = Scratch('cancel_change');
   final local = Directory.systemTemp.createTempSync('dart_smb2_');
   late TcpProxy proxy;
+  var files = 0;
 
   setUpAll(scratch.create);
   tearDownAll(() {
@@ -82,7 +83,7 @@ void main() {
     try {
       for (var ms = 0; ms < 60; ms += 6) {
         for (final MapEntry(key: name, value: change) in changes.entries) {
-          final path = scratch.path('changed_$ms $name.bin');
+          final path = scratch.path('changed_${files++}.bin');
           await direct.writeFile(path, Uint8List(size));
           await direct.writeFile('$path.new', Uint8List(16));
           final token = Smb2CancelToken();
