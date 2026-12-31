@@ -110,23 +110,14 @@ void main() {
     expect(failed, isEmpty);
   }
 
-  // libsmb2 cancels each part of the one request that opens, reads and closes
-  // the file: Windows then opens it and does not close it.
-  String? keptOpen(String name) =>
-      server.kind == ServerKind.windows &&
-          !pipelinedRun &&
-          name.startsWith('readFile')
-      ? 'Windows keeps the file open after the cancel of its compound read'
-      : null;
-
   group('a change right after', () {
     for (final MapEntry(key: name, value: read) in reads.entries) {
       test('$name that was cancelled', () async {
         await changesAfter(read, awaited: true);
-      }, skip: keptOpen(name));
+      });
       test('the cancel of $name, not waited for', () async {
         await changesAfter(read, awaited: false);
-      }, skip: keptOpen(name));
+      });
     }
 
     test('a cancelled listing of the directory', () async {
