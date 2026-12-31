@@ -91,14 +91,14 @@ jobs:
       - name: Trace
         if: inputs.mode == 'trace'
         run: |
-          mkdir ../mid ../cur; git archive bfd97fc lib hook pubspec.yaml | tar -x -C ../mid; cp -r lib hook pubspec.yaml ../cur/
-          sed -i '/^  flutter: .*[0-9]/d' ../mid/pubspec.yaml
-          for v in v82 mid cur; do sed -i 's/window: room.window, subRead: room.part)/window: room.window, subRead: server.async!.board!.roundTrip)/' ../$v/lib/src/pool/worker_faults.dart; grep -c roundTrip ../$v/lib/src/pool/worker_faults.dart; done
-          export PROGS=trace; probe/build.sh v82 ../v82; probe/build.sh mid ../mid "$RUNNER_TEMP/libsmb2"; probe/build.sh cur ../cur
-          cd probe; mkdir -p out; W=${{ matrix.links }}
-          one() { export RIG=smb83-t$1; ./rig.sh up >/dev/null; sleep 4; QL=256 ./rig.sh shape 10 20mbit; H=$(./rig.sh ip)
-            timeout 120 ./rig.sh run /w/$1/bundle/bin/trace $H $H ${W#slow-} 1 300 /tmp > out/trace-$1.txt 2>&1; ./rig.sh down; }
-          one v82 & one mid & one cur & wait; tail -n 30 out/trace-*.txt
+          mkdir ../cur; cp -r lib hook pubspec.yaml ../cur/
+          for v in v82 cur; do sed -i 's/^  final int _board;$/  final int _board;\n  int get boardForTest => _board;/' ../$v/lib/src/pool/dispatcher.dart; grep -c boardForTest ../$v/lib/src/pool/dispatcher.dart; done
+          export PROGS=trace; probe/build.sh v82 ../v82; probe/build.sh cur ../cur
+          cd probe; mkdir -p out; L=${{ matrix.links }}; W=${L#far-}
+          one() { export RIG=smb83-t$1; ./rig.sh up >/dev/null; sleep 4; QL=1000 ./rig.sh shape 20 100mbit; H=$(./rig.sh ip)
+            docker cp sample.sh $RIG-tc-smb:/sample.sh; docker exec $RIG-tc-smb timeout 110 sh /sample.sh > out/sample-$1.txt & S=$!
+            timeout 120 ./rig.sh run /w/$1/bundle/bin/trace $H $H $W 1 300 /tmp > out/trace-$1.txt 2>&1; docker exec $RIG-tc-smb pkill -f sample.sh || true; wait $S || true; ./rig.sh down; }
+          one v82; one cur; grep ' T ' out/trace-*.txt | head -100; head -n 3 out/sample-*.txt | cut -c1-600
       - name: Measure
         if: inputs.mode != 'trace'
         env:

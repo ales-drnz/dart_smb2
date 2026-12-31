@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
 import 'package:dart_smb2/src/pool/test_hooks.dart';
+import 'package:dart_smb2/src/pool/window.dart';
 import 'package:ffi/ffi.dart';
 
 const kib = 1024, mib = 1024 * 1024;
@@ -388,23 +389,33 @@ Future<void> main(List<String> a) async {
   File('${tmp.path}/s8').writeAsBytesSync(Uint8List.sublistView(data, 0, 8 * mib));
   File('${tmp.path}/s20').writeAsBytesSync(data);
   await Future<void>.delayed(const Duration(milliseconds: 1500));
-  final w = poolWorkers(p).first;
-  for (final kind in ['stream', 'whole', 'stream']) {
-    for (var n = 0; n < (kind == 'whole' ? 24 : 9); n++) {
-      final before = await w.readWindow();
+  // One line for each event, on the clock of the machine, as sample.sh's.
+  final board = LinkBoard(p.boardForTest);
+  final log = StringBuffer();
+  int us() => DateTime.now().microsecondsSinceEpoch;
+  var last = '';
+  final sampler = Timer.periodic(const Duration(milliseconds: 2), (_) {
+    final x = '${board.window(write: false) ~/ 1024} ${board.sharers(write: false)} ${board.roundTrip} ${poolWorkers(p).map((w) => w.load).join(',')}';
+    if (x != last) log.writeln('${us()} W ${last = x}');
+  });
+  for (var round = 0; round < 12; round++) {
+    for (var n = 0; n < 4; n++) {
       final k = Smb2CancelToken();
-      final t = (kind == 'whole' ? p.readFile('$root/s${20 * mib}', cancelToken: k).then<void>((_) {}) : p.streamFile('$root/s${20 * mib}', cancelToken: k).drain<void>()).then<void>((_) {}, onError: (_) {});
+      log.writeln('${us()} S $round $n');
+      final t = p.streamFile('$root/s${20 * mib}', cancelToken: k).drain<void>().then<void>((_) {}, onError: (_) {});
       await Future<void>.delayed(const Duration(milliseconds: 250));
-      final sw = Stopwatch()..start();
+      final at = us();
       await p.stat('$root/s$mib');
-      final ms = sw.elapsedMilliseconds;
-      final after = await w.readWindow();
+      log.writeln('$at T $round $n ${us() - at}');
+      await Future<void>.delayed(settle);
       k.cancel();
       await t;
-      stdout.writeln('$kind stat $ms ms  before ${before!.window ~/ 1024} KiB rtt ${before.subRead}  after ${after!.window ~/ 1024} KiB rtt ${after.subRead}');
-      await Future<void>.delayed(settle);
+      log.writeln('${us()} E $round $n');
     }
+    await Future<void>.delayed(const Duration(milliseconds: 2500));
   }
+  sampler.cancel();
+  stdout.write(log);
   if (_h != null) await p.closeHandle(_h!);
   await _idlePool?.disconnect();
   await p.disconnect();
