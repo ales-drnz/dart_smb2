@@ -49,6 +49,10 @@ class Proxy {
   Duration gap = Duration.zero;
   Call? call;
 
+  /// Set: nothing is held or dropped, and this cancels the call once its
+  /// compound has gone to the server.
+  void Function()? cancelNow;
+
   Future<void> start() async {
     listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     listener.listen((client) async {
@@ -91,12 +95,25 @@ class Proxy {
             final name = String.fromCharCodes([for (var i = 0; i < len; i += 2) d.getUint16(off + i, Endian.little)]);
             if (name.replaceAll(r'\', '/') == target && call == null) {
               final here = call = Call(target, [for (final (_, e) in list) Member(names[e.getUint16(12, Endian.little)], e.getInt64(24, Endian.little))]);
+              if (cancelNow case final cancel?) {
+                here.log.add('${clock.elapsedMicroseconds} > ${here.members.map((m) => '${m.cmd}#${m.mid}').join('+')}');
+                up.add(f);
+                gap == Duration.zero ? cancel() : Timer(gap, cancel);
+                return;
+              }
               held = f;
               Timer(const Duration(milliseconds: 60), () {
                 if (held != null && identical(call, here)) unawaited(release());
               });
               return;
             }
+          }
+          if (cancelNow != null && cmd == 12) {
+            final mid = d.getInt64(24, Endian.little);
+            for (final m in call?.members ?? <Member>[]) {
+              if (m.mid == mid) m.cancel = 'yes';
+            }
+            call?.log.add('${clock.elapsedMicroseconds} > CANCEL#$mid');
           }
           if (held != null) {
             cancels.add(f);
@@ -167,6 +184,7 @@ Future<void> main(List<String> args) async {
   await proxy.start();
   var n = 0;
   final filters = <String, bool Function(int, int)>{
+    'natural': (_, _) => true,
     'all': (_, _) => true,
     'none': (_, _) => false,
     'first only': (i, _) => i == 0,
@@ -181,19 +199,21 @@ Future<void> main(List<String> args) async {
     for (final MapEntry(key: name, value: op) in ops.entries) {
       for (final gap in [0, 50, 200, 1000]) {
         proxy.gap = Duration(microseconds: gap);
-        for (var i = 0; i < reps; i++) {
+        final natural = filter == 'natural';
+        for (var i = 0; i < (natural ? 5 * reps : reps); i++) {
           final f = scratch.path('c${n++}');
           name == 'list' ? direct.mkdir(f) : direct.writeFile(f, Uint8List(name == 'read16K' ? 16384 : 6 << 20));
           proxy
             ..call = null
             ..target = f;
           final t = Smb2CancelToken();
+          proxy.cancelNow = natural ? t.cancel : null;
           final o = op(pool, f, t).then<void>((_) {}, onError: (Object _) {});
           final from = clock.elapsedMilliseconds;
           while (proxy.call == null && clock.elapsedMilliseconds < from + 500) {
             await Future<void>.delayed(const Duration(milliseconds: 1));
           }
-          t.cancel();
+          if (!natural) t.cancel();
           await o;
           await Future<void>.delayed(const Duration(milliseconds: 5));
           final c = proxy.call;
