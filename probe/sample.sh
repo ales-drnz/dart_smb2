@@ -1,5 +1,5 @@
 #!/bin/sh
-# In the tc container of the server, every few ms: the clock, the bytes waiting in netem, and for each connection its port, cwnd, ssthresh, bytes sent, not sent and in flight.
+# In the network of the server, every few ms: the clock, the bytes waiting in netem, and for each connection its port, cwnd, ssthresh, bytes sent, not sent and in flight.
 while :; do
   echo "$(date +%s%N) $(tc -s qdisc show dev eth0 | awk '/backlog/{print $2,$3}') | $(ss -tinH state established sport = :445 | awk '
     /^[^ \t]/{port=$4; sub(/.*:/,"",port); q=$2; next}
