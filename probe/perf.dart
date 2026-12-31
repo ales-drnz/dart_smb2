@@ -122,13 +122,13 @@ Future<void> fails(Future<void> f) async {
 }
 
 /// [call] timed behind a transfer of 20 MiB that has been going for a while.
-T during(Future<void> Function(String x) call, {bool up = false, bool file = false, int wait = 250}) {
+T during(Future<void> Function(String x) call, {bool up = false, bool file = false, int wait = 250, Future<void> Function(Smb2CancelToken k)? behind}) {
   Future<void>? t;
   final stop = <Smb2CancelToken>[];
   return T((x) => call(x), pre: (x) async {
     final k = Smb2CancelToken();
     stop.add(k);
-    t = (up ? p.uploadFile('${tmp.path}/s20', '$x.up', cancelToken: k) : file ? p.readFile('$root/s${20 * mib}', cancelToken: k).then<void>((_) {}) : p.streamFile('$root/s${20 * mib}', cancelToken: k).drain<void>()).then<void>((_) {}, onError: (_) {});
+    t = (behind != null ? behind(k) : up ? p.uploadFile('${tmp.path}/s20', '$x.up', cancelToken: k) : file ? p.readFile('$root/s${20 * mib}', cancelToken: k).then<void>((_) {}) : p.streamFile('$root/s${20 * mib}', cancelToken: k).drain<void>()).then<void>((_) {}, onError: (_) {});
     await Future<void>.delayed(Duration(milliseconds: wait));
   }, post: (x) async {
     stop.removeLast().cancel();
@@ -316,6 +316,18 @@ late final Map<String, T> tests = {
   // busy: short calls while another one transfers
   'stat_during_sf': during((x) => p.stat('$root/s$mib')),
   'ls_during_sf': during((x) => p.listDirectory('$root/album')),
+  // behind a download, and behind a file read one MiB after the other through a handle
+  'stat_during_dl': during((x) => p.stat('$root/s$mib'), behind: (k) => p.downloadToFile('$root/s${20 * mib}', '${tmp.path}/d', cancelToken: k)),
+  'stat_during_h': during((x) => p.stat('$root/s$mib'), behind: (k) => p.withFile('$root/s${20 * mib}', (h) async {
+    for (var at = 0; at < 20 * mib && !k.isCancelled; at += mib) {
+      await h.read(offset: at, length: mib);
+    }
+  })),
+  'dl_60k_x4': T((x) async {
+    for (var i = 0; i < 4; i++) {
+      await p.downloadToFile('$root/album/cover$i.jpg', '${tmp.path}/d');
+    }
+  }, inner: 3),
   'stat_during_sf_500': during((x) => p.stat('$root/s$mib'), wait: 500),
   'stat_during_sf_1s': during((x) => p.stat('$root/s$mib'), wait: 1000),
   'ls_during_sf_500': during((x) => p.listDirectory('$root/album'), wait: 500),
