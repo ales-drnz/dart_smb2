@@ -515,6 +515,36 @@ void main() {
     }
   });
 
+  test('reads stay on their connection with writes between them', () async {
+    final pool = await connectPool(workers: 4, pipelined: true);
+    final path = scratch.path('between');
+    try {
+      await poolJoined(pool);
+      final reads = <int>{}, writes = <int>{};
+      // The worker each call went to: the one that has answered since.
+      Future<int> workerOf(Future<void> Function() call) async {
+        final before = [for (final w in poolWorkers(pool)) w.answers];
+        await call();
+        final after = [for (final w in poolWorkers(pool)) w.answers];
+        return [
+          for (var i = 0; i < after.length; i++)
+            if (after[i] != before[i]) i,
+        ].single;
+      }
+
+      for (var i = 0; i < 8; i++) {
+        reads.add(
+          await workerOf(() => pool.readFileRange(bigFile, length: 100)),
+        );
+        writes.add(await workerOf(() => pool.writeFile(path, Uint8List(100))));
+      }
+      expect(reads, hasLength(1));
+      expect(writes, hasLength(4));
+    } finally {
+      await pool.disconnect();
+    }
+  });
+
   test('echoes go around the workers, as a keepalive has to', () async {
     final pool = await connectPool(workers: 4, pipelined: true);
     try {
