@@ -159,7 +159,7 @@ void main() {
 
   test('a file left open by an idle worker is closed for a change', () async {
     // A sync worker cut short in the middle of an open reads the reply, and
-    // closes the file, with its next call: here nothing makes it one.
+    // closes the file, with its next call: here nothing has made it one yet.
     proxy.requestDelay = const Duration(milliseconds: 20);
     final pool = await connectPool(interactiveWorkers: 1, host: proxy.host);
     try {
@@ -170,9 +170,50 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 10));
       token.cancel();
       await expectLater(opening, throwsType(Smb2ErrorType.cancelled));
-      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
       await pool.deleteFile(path);
       expect(await pool.exists(path), isFalse);
+    } finally {
+      await pool.disconnect();
+    }
+  });
+
+  test('a file left open by an idle worker is closed for others', () async {
+    proxy.requestDelay = const Duration(milliseconds: 20);
+    final pool = await connectPool(workers: 1, host: proxy.host);
+    final other = connectClient();
+    try {
+      final path = scratch.path('left_open_others.bin');
+      other.writeFile(path, Uint8List(1024));
+      final token = Smb2CancelToken();
+      final opening = pool.openFile(path, cancelToken: token)..ignore();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      token.cancel();
+      await expectLater(opening, throwsType(Smb2ErrorType.cancelled));
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      other.deleteFile(path);
+    } finally {
+      other.disconnect();
+      await pool.disconnect();
+    }
+  });
+
+  test('a call right after a cancelled read has no echo before it', () async {
+    proxy.requestDelay = const Duration(milliseconds: 20);
+    final pool = await connectPool(workers: 1, host: proxy.host);
+    try {
+      final path = scratch.path('no_echo.bin');
+      await pool.writeFile(path, Uint8List(1024));
+      final probes = Smb2Pool.debugProbes;
+      for (var i = 0; i < 5; i++) {
+        final token = Smb2CancelToken();
+        final opening = pool.openFile(path, cancelToken: token)..ignore();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        token.cancel();
+        await expectLater(opening, throwsType(Smb2ErrorType.cancelled));
+        await pool.stat(path);
+      }
+      expect(Smb2Pool.debugProbes, probes);
     } finally {
       await pool.disconnect();
     }
