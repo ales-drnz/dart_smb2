@@ -1026,11 +1026,19 @@ final class _Async {
     final failure = r.error ?? (r.aborted ? _abandoned(r.handle.path) : null);
     if (failure != null || r.answered) {
       malloc.free(Pointer<Uint8>.fromAddress(opened.address));
-      final answered = r.answered;
+      if (r.answered) return _closeQuietly(file.id, _nothing);
       r.answered = true;
-      // Answered once the file is closed: a change to it may follow.
-      _closeQuietly(file.id, () {
-        if (!answered) server._fail(r.call, failure!);
+      // Answered once the file is closed: a change to it may follow. In
+      // flight until then, or a connection that breaks meanwhile would leave
+      // it without an answer.
+      _inFlight(r.call, (ended) {
+        _closeQuietly(
+          file.id,
+          () => ended((mine) {
+            if (mine) server._fail(r.call, failure!);
+          }),
+        );
+        return true;
       });
       return;
     }

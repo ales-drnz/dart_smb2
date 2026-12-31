@@ -96,8 +96,7 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           reads,
         );
         handle = opened;
-        // At the cancel itself: a change of the file that follows it waits
-        // for the close.
+        // At the cancel itself: a change of the file waits for the close.
         reads.register(() => _closeLater(opened));
         var received = 0;
         var head = first.isEmpty ? null : first;
