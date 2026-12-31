@@ -55,12 +55,16 @@ int readiest(List<WorkSpan> spans) {
     final s = spans[i];
     if (s.to.isAfter(from) &&
         s.to.difference(s.from) * 2 >= to.difference(from) &&
+        to.difference(s.to) < _rest &&
         s.to.isBefore(spans[first].to)) {
       first = i;
     }
   }
   return first;
 }
+
+/// After how long a rest the TCP of a server starts again from a few packets.
+const Duration _rest = Duration(milliseconds: 200);
 
 /// One worker isolate: its connection, the requests it is serving, and
 /// the replies nobody waits for any more.
@@ -114,11 +118,26 @@ final class Worker {
   /// does not on every platform (Android, iOS).
   DateTime _active = _now();
 
-  /// When it last went from nothing to do to a request.
-  DateTime _busyFrom = _now();
+  /// The last time the server sent it data: reads and listings alone, as an
+  /// echo or a write leaves the TCP of the server as it was.
+  WorkSpan get lastWork => (from: _dataFrom, to: _dataTo);
+  DateTime _dataFrom = _now();
+  DateTime _dataTo = _now();
 
-  /// Its last time at work, over once it has nothing to do.
-  WorkSpan get lastWork => (from: _busyFrom, to: _active);
+  /// Whether the server has sent it no data for so long that its TCP has
+  /// begun to slow down ([_rest]).
+  bool get hasRested => _now().difference(_dataTo) >= _rest;
+
+  static bool _bringsData(Request<Object?> r) => switch (r) {
+    ReadFile() ||
+    ReadRange() ||
+    OpenRead() ||
+    ReadHandle() ||
+    ReadHandleInto() ||
+    ListDirectory() ||
+    ListDirectoryIds() => true,
+    _ => false,
+  };
 
   /// When the worker last answered, or was given a request with none before
   /// it.
@@ -564,7 +583,11 @@ final class Worker {
     }
     final id = _nextId++;
     _active = _now();
-    if (load == 0) _heard = _busyFrom = _active;
+    if (load == 0) _heard = _active;
+    if (_bringsData(request) &&
+        !_pending.values.any((p) => _bringsData(p.request))) {
+      _dataFrom = _active;
+    }
     final pending = _Pending<T>(id, request, path, chunk);
     _pending[id] = pending;
     if (cancelToken != null) {
@@ -622,6 +645,7 @@ final class Worker {
           return;
         }
         _interrupted = false;
+        if (_bringsData(pending.request)) _dataTo = _active;
         pending.unregister?.call();
         if (_dead) {
           pending.chunk?.release();
