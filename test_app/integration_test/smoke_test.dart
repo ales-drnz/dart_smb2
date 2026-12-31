@@ -29,6 +29,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
@@ -52,6 +53,26 @@ const _seedSize = 1024 * 1024;
 
 Matcher _failsWith(bool Function(Smb2Exception e) test, String what) =>
     throwsA(isA<Smb2Exception>().having(test, what, isTrue));
+
+/// The shares of the server. Samba on macOS loses the pipe of a listing now
+/// and then: it passes the socket to its RPC service and closes its own copy
+/// at once, and the kernel may shut a socket down while it is on the way. The
+/// listing then fails with STATUS_PIPE_DISCONNECTED, and is made again.
+Future<List<Smb2ShareInfo>> _listShares() async {
+  for (var tries = 1; ; tries++) {
+    try {
+      return await Smb2Pool.listSharesOn(
+        host: _host,
+        user: _user,
+        password: _pass,
+      );
+    } on Smb2Exception catch (e) {
+      if (e.ntStatus != 0xC00000B0 || tries == 5) rethrow;
+      debugPrint('Listing $tries lost its pipe: $e');
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+  }
+}
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -151,11 +172,7 @@ void _serverGroup({required bool pipelined}) {
     });
 
     testWidgets('lists the shares and the share', (_) async {
-      final shares = await Smb2Pool.listSharesOn(
-        host: _host,
-        user: _user,
-        password: _pass,
-      );
+      final shares = await _listShares();
       expect(shares.map((s) => s.name), contains(_share));
       final names = (await pool.listDirectory('')).map((e) => e.name);
       expect(names, contains(_seed));

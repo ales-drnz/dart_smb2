@@ -561,7 +561,9 @@ void main() {
         writes.add(await workerOf(() => pool.writeFile(path, Uint8List(100))));
       }
       expect(reads, hasLength(1));
-      expect(writes, hasLength(4));
+      // Around the others: that of the reads is never the one idle longest.
+      expect(writes, hasLength(3));
+      expect(writes, isNot(contains(reads.single)));
     } finally {
       await pool.disconnect();
     }
