@@ -253,7 +253,7 @@ final class Worker {
   void Function()? onLost;
 
   /// Called when a caller gives up on a request that changes the share or
-  /// opens a file to read it, with what completes once the worker is done
+  /// opens a file, with what completes once the worker is done
   /// with it, or gone.
   void Function(Request<Object?> request, Future<void> ended)? onAbandoned;
 
@@ -601,7 +601,7 @@ final class Worker {
         }
         if (_pending.remove(id) == null) return;
         final abandoned = _abandoned[id] = _Abandoned(request, chunk);
-        if (request is Mutation || request.readsFrom != null) {
+        if (request is Mutation || request.opens != null) {
           onAbandoned?.call(request, abandoned.ended.future);
         }
         // The worker skips the call if it has not started it; a sync one

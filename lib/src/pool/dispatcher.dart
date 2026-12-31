@@ -33,7 +33,7 @@ abstract class _PoolCore {
   /// would conflict with one waits for it (see [Mutation]).
   final Map<String, Future<void>> _heldPaths = {};
 
-  /// The reads whose caller gave up and whose file the server may still have
+  /// The calls whose caller gave up and whose file the server may still have
   /// open: see [_LeftOpen].
   final List<_LeftOpen> _leftOpen = [];
 
@@ -138,7 +138,7 @@ abstract class _PoolCore {
       if (!_closed) _reconnect(slot, worker).ignore();
     };
     worker.onAbandoned = (request, ended) {
-      if (request.readsFrom case final path?) {
+      if (request.opens case final path?) {
         _leftOpen
           ..removeWhere((left) => left.isOver)
           ..add(_LeftOpen(this, slot, worker, path, ended));
@@ -1281,7 +1281,7 @@ abstract class _PoolCore {
   }
 }
 
-/// A read of a path whose caller gave up. A pipelined worker is done with it
+/// A call that opened a path and whose caller gave up. A pipelined worker is done with it
 /// once the file is closed. A sync one that was cut short in the middle of the
 /// open has not read the reply: it does with its next call, and sends the
 /// close, which the server has answered by the end of the one after.

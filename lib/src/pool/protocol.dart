@@ -50,15 +50,16 @@ extension RequestKind on Request<Object?> {
     _ => false,
   };
 
-  /// The file or directory it opens to read, which the server may still have
-  /// open when the caller has given up; null for none.
-  String? get readsFrom => switch (this) {
+  /// The file or directory it opens, which the server may still have open when
+  /// the caller has given up; null for none.
+  String? get opens => switch (this) {
     ListDirectory(:final path) ||
     ListDirectoryIds(:final path) ||
     ReadFile(:final path) ||
     ReadRange(:final path) ||
     Open(:final path) ||
     OpenRead(:final path) ||
+    OpenWrite(:final path) ||
     OpenCopy(source: final path) => path,
     _ => null,
   };

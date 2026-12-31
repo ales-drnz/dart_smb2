@@ -1509,6 +1509,24 @@ void main() {
       }
     });
 
+    test('a write cancelled by its last progress is cancelled', () async {
+      final pool = await connectPool();
+      try {
+        final token = Smb2CancelToken();
+        await expectLater(
+          pool.streamWrite(
+            scratch.path('wlast'),
+            Stream.value(pattern(1000)),
+            cancelToken: token,
+            onProgress: (_, _) => token.cancel(),
+          ),
+          throwsType(Smb2ErrorType.cancelled),
+        );
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
     test('a cancelled upload leaves no temporary file', () async {
       final pool = await connectPool();
       try {
