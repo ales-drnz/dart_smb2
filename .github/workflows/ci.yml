@@ -150,6 +150,6 @@ jobs:
           bad=0
           for i in $(seq 40); do
             dart test -P $preset test/integration/pool_reconnect_test.dart test/integration/pool_pipelined_test.dart \
-              --name 'after one connect|echoes go around|stay on the connection used last|writes one after the other|with writes between them' > out.txt 2>&1 || { bad=$((bad+1)); tail -n 25 out.txt; }
+              --name 'after one connect|echoes go around|stay on the connection used last|writes one after the other|with writes between them|opened after a rest' > out.txt 2>&1 || { bad=$((bad+1)); tail -n 25 out.txt; }
           done
           tail -n 2 out.txt; echo "failed $bad of 40"; [ $bad = 0 ]
