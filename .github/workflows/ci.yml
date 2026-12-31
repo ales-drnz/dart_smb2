@@ -24,6 +24,12 @@ on:
       at:
         description: 'the commit to compare with 0.8.2, or nothing for this one'
         default: ''
+      rmem:
+        description: 'ksmbd: the receive buffer a connection starts with, in bytes, or nothing'
+        default: ''
+      pcap:
+        description: 'ksmbd: true keeps the headers of the packets'
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -91,6 +97,7 @@ jobs:
         env:
           LINK: ${{ matrix.link }}
         run: |
+          if [[ -n "${{ inputs.rmem }}" ]]; then sudo sysctl -w net.ipv4.tcp_rmem="4096 ${{ inputs.rmem }} ${{ inputs.rmem }}"; fi
           .github/scripts/smb_server_ksmbd.sh
           case $LINK in
             lo) sudo tc qdisc add dev lo root netem delay 10ms limit 100000;;
@@ -113,7 +120,12 @@ jobs:
             mkdir ../proxy; cp probe/proxy.dart ../proxy/; (cd ../proxy; dart compile exe proxy.dart -o "$GITHUB_WORKSPACE/proxy.exe")
             ./proxy.exe ${{ matrix.link == 'far' && '100' || '' }} & sleep 3; export PERF_HOST=127.0.0.1:1445
           fi
+          if [[ -n "${{ inputs.pcap }}" ]]; then
+            mkdir -p probe/out; sudo tcpdump -i lo -s 400 -B 65536 -w probe/out/lo.pcap port 445 >/dev/null 2>&1 & sleep 1
+          fi
           python3 probe/servers.py ${{ matrix.server }}_${{ matrix.link }} ${{ matrix.config }} '${{ matrix.tests }}' '${{ inputs.orders }}' ${{ inputs.rounds }}
+      - if: always() && inputs.pcap != ''
+        run: sudo pkill tcpdump || true; sleep 1; sudo chmod a+r probe/out/lo.pcap
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
