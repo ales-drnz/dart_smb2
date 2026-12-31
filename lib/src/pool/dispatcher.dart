@@ -148,11 +148,11 @@ abstract class _PoolCore {
     };
   }
 
-  /// Has a sync [worker] close the file that a read cut short may have left
+  /// Has a sync [worker] close the file that a call cut short may have left
   /// open, when it gets no call that does: it reads the reply to the open
   /// with its next one, and other clients find the file in use till then. An
-  /// echo is enough. It waits [_restAfterCancel], as most cancelled reads have
-  /// a call behind them, which would wait for the echo.
+  /// echo is enough. It waits [_restAfterCancel], as most cancelled calls have
+  /// another behind them, which would wait for the echo.
   Future<void> _echoAfter(Slot slot, Worker worker, Future<void> ended) async {
     await ended;
     final completed = worker.completed;
@@ -1391,8 +1391,8 @@ Worker _workerOf(Object outcome) => outcome is Worker
 /// long as a [Probe] for its echo.
 const Duration _settleLimit = Duration(seconds: 5);
 
-/// How long a worker has nothing to do after a cancelled read before it gets
-/// an echo.
+/// How long a worker has nothing to do after a cancelled call that opens a file
+/// before it gets an echo.
 const Duration _restAfterCancel = Duration(milliseconds: 200);
 
 /// How long a disconnect waits for the uploads and copies it cuts short to
