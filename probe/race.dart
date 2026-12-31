@@ -62,7 +62,7 @@ Future<void> main(List<String> args) async {
         host: delay == 0 ? null : proxy.host,
       );
       for (final kind in ['awaited', 'sameTurn', 'notCancelled']) {
-        if (only != null && kind != only) continue;
+        if (only == 'cancelled' ? kind == 'notCancelled' : only != null && kind != only) continue;
         for (final r in reads.entries) {
           final row = <String>[];
           for (final c in changes.entries) {
@@ -125,12 +125,12 @@ Future<void> main(List<String> args) async {
           while (true) {
             try { client.deleteFile(f); break; } on Smb2Exception catch (e) {
               if (e.isNotFound) break;
-              if (clock.elapsedMilliseconds > 8000) { open.add('$i:for ever'); break; }
+              if (clock.elapsedMilliseconds > 3000) { open.add('$i:3s+'); break; }
               await Future<void>.delayed(const Duration(milliseconds: 100));
               await Future.wait([for (var q = 0; q < 10; q++) pool.stat('')]);
             }
           }
-          if (clock.elapsedMilliseconds > 150 && clock.elapsedMilliseconds < 8000) open.add('$i:${clock.elapsedMilliseconds}ms');
+          if (clock.elapsedMilliseconds > 150 && clock.elapsedMilliseconds < 3000) open.add('$i:${clock.elapsedMilliseconds}ms');
         }
         stdout.writeln('RACE pipe=$pipelinedRun rtt=$delay w=${pool.workerCount} kept open after a cancelled ${r.key}, though the pool goes on: $open');
       }

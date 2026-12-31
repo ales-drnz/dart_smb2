@@ -152,10 +152,6 @@ jobs:
           preset=integration; [[ "$RUNNER_OS" == Windows ]] && preset=other-server
           mv lib ../new; git archive 9e8a184 lib | tar -x
           dart test -P $preset test/integration/pool_cancel_change_test.dart 2>&1 | grep -vE '^ +(package|dart|test)' | tail -n 150 || true
-      - name: The race without the fix
-        if: matrix.what == 'race'
-        shell: bash
-        run: dart run probe/race.dart 6 2>&1 | grep -E 'RACE|LEFT|xception'
       - name: The tests with the fix
         if: matrix.what == 'race' && !cancelled()
         shell: bash
@@ -166,7 +162,7 @@ jobs:
       - name: The race with the fix
         if: matrix.what == 'race' && !cancelled()
         shell: bash
-        run: dart run probe/race.dart 6 2>&1 | grep -E 'RACE|LEFT|xception'
+        run: dart run probe/race.dart 12 cancelled 2>&1 | grep -E 'RACE|LEFT|xception'
       - name: The suites
         if: matrix.what == 'suites'
         shell: bash
