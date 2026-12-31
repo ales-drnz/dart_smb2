@@ -515,6 +515,29 @@ void main() {
     }
   });
 
+  test('files opened after a rest go around the workers', () async {
+    final pool = await connectPool(workers: 4, pipelined: true);
+    Future<void> rested(Future<void> Function() call) async {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await call();
+    }
+
+    try {
+      Future<void> stream() => pool.streamFile(smallFile).drain<void>();
+      Future<void> handle() =>
+          pool.withFile(smallFile, (h) => h.read(length: 100));
+      Future<void> read() => pool.readFileRange(bigFile, length: 100);
+      expect(await usedBy(pool, () => rested(stream)), 4);
+      expect(await usedBy(pool, () => rested(handle)), 4);
+      expect(await usedBy(pool, () => rested(read)), 1);
+      // One after the other they take the warm ones: the close of the file
+      // before may still be on its way, and then it is another one's turn.
+      expect(await usedBy(pool, stream), lessThan(4));
+    } finally {
+      await pool.disconnect();
+    }
+  });
+
   test('reads stay on their connection with writes between them', () async {
     final pool = await connectPool(workers: 4, pipelined: true);
     final path = scratch.path('between');
@@ -523,6 +546,9 @@ void main() {
       final reads = <int>{}, writes = <int>{};
       // The worker each call went to: the one that has answered since.
       Future<int> workerOf(Future<void> Function() call) async {
+        // Further apart than the steps of the Windows clock, or the workers
+        // seem idle for as long as each other.
+        await Future<void>.delayed(const Duration(milliseconds: 30));
         final before = [for (final w in poolWorkers(pool)) w.answers];
         await call();
         final after = [for (final w in poolWorkers(pool)) w.answers];
@@ -539,7 +565,9 @@ void main() {
         writes.add(await workerOf(() => pool.writeFile(path, Uint8List(100))));
       }
       expect(reads, hasLength(1));
-      expect(writes, hasLength(4));
+      // Around the others: that of the reads is never the one idle longest.
+      expect(writes, hasLength(3));
+      expect(writes, isNot(contains(reads.single)));
     } finally {
       await pool.disconnect();
     }

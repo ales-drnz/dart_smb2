@@ -184,7 +184,7 @@ final class Smb2Pool extends _PoolCore
   ///
   /// A call goes to the least busy worker, and among those with nothing to
   /// do to the one used last: after a rest a connection starts slowly.
-  /// The writes go around instead.
+  /// The writes go around instead, and so do the files opened after a rest.
   ///
   /// The changes to paths ([mkdir], [rename], [deleteFile], [writeFile],
   /// ...), the opens for writing and the other calls are served in turn, and
@@ -418,12 +418,17 @@ final class Smb2Pool extends _PoolCore
     } else {
       (handle, size) = await openFileWithSize(path, cancelToken: cancelToken);
     }
+    // At the cancel itself, which fails the reads that follow it: a change of
+    // the file waits for the close.
+    final unlink = cancelToken?.register(() => _closeLater(handle)) ?? _noop;
     final T result;
     try {
       result = await body(Smb2File(this, handle, size, cancelToken, first));
     } catch (_) {
       _closeLater(handle);
       rethrow;
+    } finally {
+      unlink();
     }
     if (first != null) {
       _closeLater(handle);
