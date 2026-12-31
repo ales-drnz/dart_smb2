@@ -122,7 +122,7 @@ jobs:
           export PERF_HOST=127.0.0.1:445 PYTHONUTF8=1
           if [[ ${{ matrix.server }} == windows ]]; then
             mkdir ../proxy; cp probe/proxy.dart ../proxy/; (cd ../proxy; dart compile exe proxy.dart -o "$GITHUB_WORKSPACE/proxy.exe")
-            ./proxy.exe ${{ matrix.link == 'far' && '100' || '' }} & sleep 3; export PERF_HOST=127.0.0.1:1445
+            ./proxy.exe ${{ matrix.link == 'far' && '100 120' || matrix.link == 'deep' && '100' || '' }} & sleep 3; export PERF_HOST=127.0.0.1:1445
           fi
           if [[ -n "${{ inputs.pcap }}" ]]; then
             mkdir -p probe/out; sudo tcpdump -i lo -s 400 -B 65536 -w probe/out/lo.pcap port 445 >/dev/null 2>&1 & sleep 1
