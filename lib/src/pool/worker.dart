@@ -124,6 +124,10 @@ final class Worker {
   DateTime _dataFrom = _now();
   DateTime _dataTo = _now();
 
+  /// Whether the server has sent it no data for so long that its TCP has
+  /// begun to slow down ([_rest]).
+  bool get hasRested => _now().difference(_dataTo) >= _rest;
+
   static bool _bringsData(Request<Object?> r) => switch (r) {
     ReadFile() ||
     ReadRange() ||
