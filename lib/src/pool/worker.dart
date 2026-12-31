@@ -121,6 +121,10 @@ final class Worker {
   /// The last time the server sent it data: reads and listings alone, as an
   /// echo or a write leaves the TCP of the server as it was.
   WorkSpan get lastWork => (from: _dataFrom, to: _dataTo);
+
+  /// Whether the server has sent it no data for long enough to start again
+  /// from a few packets.
+  bool get hasRested => _now().difference(_dataTo) >= _rest;
   DateTime _dataFrom = _now();
   DateTime _dataTo = _now();
 

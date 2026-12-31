@@ -439,7 +439,8 @@ abstract class _PoolCore {
             slot.files == best.files)
           slot,
     ];
-    return equals[readiest([for (final s in equals) s.worker.lastWork])];
+    final ready = equals[readiest([for (final s in equals) s.worker.lastWork])];
+    return request is OpensHandle && ready.worker.hasRested ? best : ready;
   }
 
   /// Whether [best] is taken for its connection, among the pipelined workers
@@ -453,8 +454,7 @@ abstract class _PoolCore {
       best.worker.isUsable &&
       request is! Echo &&
       request is! Write &&
-      request is! OpenWrite &&
-      request is! OpenRead;
+      request is! OpenWrite;
 
   bool _better(Slot a, Slot b, Request<Object?>? request) {
     final aLive = a.worker.isUsable, bLive = b.worker.isUsable;

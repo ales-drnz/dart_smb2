@@ -141,6 +141,8 @@ T during(Future<void> Function(String x) call, {bool up = false, bool file = fal
   }, inner: 4);
 }
 
+late Smb2CancelToken _behind;
+late Future<void> _behindDone;
 Smb2Pool? _spare;
 Smb2PoolHandle? _h;
 Future<void> whole(String path, int size) async {
@@ -323,6 +325,29 @@ late final Map<String, T> tests = {
       await h.read(offset: at, length: mib);
     }
   })),
+  // the same through openFile, and a stream that starts right behind another read
+  'stat_during_oh': during((x) => p.stat('$root/s$mib'), behind: (k) async {
+    final h = await p.openFile('$root/s${20 * mib}');
+    for (var at = 0; at < 20 * mib && !k.isCancelled; at += mib) {
+      await p.readFromHandle(h, offset: at, length: mib);
+    }
+    await p.closeHandle(h);
+  }),
+  for (final (name, first) in [
+    ('stat_sf_after_rf', () => p.readFile('$root/s${5 * mib}').then<void>((_) {})),
+    ('stat_sf_after_ls', () => p.listDirectory('$root/big').then<void>((_) {})),
+    ('stat_sf_after_sf', () => drain('$root/s$mib', mib)),
+  ])
+    name: T((x) => p.stat('$root/s$mib'), pre: (x) async {
+      await Future<void>.delayed(const Duration(milliseconds: 1000));
+      await first();
+      final k = _behind = Smb2CancelToken();
+      _behindDone = p.streamFile('$root/s${20 * mib}', cancelToken: k).drain<void>().then<void>((_) {}, onError: (_) {});
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }, post: (x) async {
+      _behind.cancel();
+      await _behindDone;
+    }, inner: 4),
   'dl_60k_x4': T((x) async {
     for (var i = 0; i < 4; i++) {
       await p.downloadToFile('$root/album/cover$i.jpg', '${tmp.path}/d');

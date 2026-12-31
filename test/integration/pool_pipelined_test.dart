@@ -515,6 +515,18 @@ void main() {
     }
   });
 
+  test('streams one after the other go around the workers', () async {
+    final pool = await connectPool(workers: 4, pipelined: true);
+    try {
+      expect(
+        await usedBy(pool, () => pool.streamFile(smallFile).drain<void>()),
+        4,
+      );
+    } finally {
+      await pool.disconnect();
+    }
+  });
+
   test('reads stay on their connection with writes between them', () async {
     final pool = await connectPool(workers: 4, pipelined: true);
     final path = scratch.path('between');
