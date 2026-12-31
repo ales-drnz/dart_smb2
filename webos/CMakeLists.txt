@@ -21,7 +21,7 @@ cmake_minimum_required(VERSION 3.10)
 project(dart_smb2 LANGUAGES NONE)
 
 set(DART_SMB2_RELEASE "libsmb2-r29")
-set(DART_SMB2_SHA256 "9a5b2ead8477ba5d134a1d4a8b55b4f4208a06bf6655af86999cb1fe72da88ec")
+set(DART_SMB2_SHA256 "046d9f1675f4d5f2a65e645ff8be81a4dfc791c77453cbed1f5c0abc02285d52")
 
 # flutter-webos names its target here: arm, the TVs, or arm64 with
 # --target-arch arm64, which has no libsmb2. Failing now beats an app that
