@@ -22,7 +22,7 @@ final reads = <String, Read>{
   'streamToken': (p, f, t) => p.streamFile(f, chunkSize: 1 << 20, cancelToken: t).drain<void>(),
   'streamSub': (p, f, t) {
     final done = Completer<void>();
-    final sub = p.streamFile(f, chunkSize: 1 << 20).listen((_) {}, onDone: done.complete, onError: done.completeError);
+    final sub = p.streamFile(f, chunkSize: 1 << 20).listen((_) {}, onDone: () { if (!done.isCompleted) done.complete(); }, onError: (Object e) { if (!done.isCompleted) done.completeError(e); });
     t.register(() {
       sub.cancel().whenComplete(() { if (!done.isCompleted) done.complete(); });
     });
@@ -30,7 +30,7 @@ final reads = <String, Read>{
   },
   'download': (p, f, t) => p.downloadToFile(f, '${tmp.path}/d', chunkSize: 1 << 20, cancelToken: t),
   'readChunks': (p, f, t) => p.readChunks(f, (_) {}, chunkSize: 1 << 20, cancelToken: t),
-  'withFile': (p, f, t) => p.withFile(f, (x) async {
+  'withFile': (p, f, t) => p.withFile<void>(f, (x) async {
     for (var o = 0; o < big; o += 1 << 20) { await x.read(offset: o, length: 1 << 20); }
   }, cancelToken: t),
 };
@@ -56,7 +56,6 @@ Future<void> main(List<String> args) async {
   for (final delay in [0, 10]) {
     final proxy = await TcpProxy.start()..requestDelay = Duration(milliseconds: delay);
     for (final lanes in [(5, 1), (1, 0)]) {
-      if (pipelinedRun && lanes.$1 == 5) {}
       final pool = await connectPool(
         workers: pipelinedRun && lanes.$1 == 5 ? 4 : lanes.$1,
         interactiveWorkers: pipelinedRun ? 0 : lanes.$2,
@@ -85,7 +84,7 @@ Future<void> main(List<String> args) async {
                 await c.value(pool, f);
               } on Smb2Exception catch (e) {
                 e.type == Smb2ErrorType.inUse ? used++ : other++;
-                if (e.type != Smb2ErrorType.inUse) what = '$e';
+                if (e.type != Smb2ErrorType.inUse) what = e.type.name;
               }
               if (clock.elapsedMilliseconds > slow) slow = clock.elapsedMilliseconds;
               final got = await read;
@@ -111,6 +110,30 @@ Future<void> main(List<String> args) async {
         }
       }
       // A file left open by a cancelled open, on a pool that then rests.
+      // What a server keeps open of a read cancelled at each moment.
+      for (final r in reads.entries.take(4)) {
+        final open = <String>[];
+        for (var i = 0; i < 12; i++) {
+          final f = scratch.path('k${n++}');
+          client.writeFile(f, r.key == 'readFile16K' ? small : a);
+          final t = Smb2CancelToken();
+          final o = r.value(pool, f, t).then<void>((_) {}, onError: (_) {});
+          await Future<void>.delayed(Duration(microseconds: i * (delay == 0 ? 300 : 2000)));
+          t.cancel();
+          await o;
+          final clock = Stopwatch()..start();
+          while (true) {
+            try { client.deleteFile(f); break; } on Smb2Exception catch (e) {
+              if (e.isNotFound) break;
+              if (clock.elapsedMilliseconds > 8000) { open.add('$i:for ever'); break; }
+              await Future<void>.delayed(const Duration(milliseconds: 100));
+              await Future.wait([for (var q = 0; q < 10; q++) pool.stat('')]);
+            }
+          }
+          if (clock.elapsedMilliseconds > 150 && clock.elapsedMilliseconds < 8000) open.add('$i:${clock.elapsedMilliseconds}ms');
+        }
+        stdout.writeln('RACE pipe=$pipelinedRun rtt=$delay w=${pool.workerCount} kept open after a cancelled ${r.key}, though the pool goes on: $open');
+      }
       for (final wait in [100, 3000]) {
         final f = scratch.path('idle$n${n++}');
         client.writeFile(f, small);
