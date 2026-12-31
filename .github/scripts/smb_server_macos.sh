@@ -109,10 +109,10 @@ done
   exit 1
 }
 # Kept warm for the rest of the job: started on demand, samba-dcerpcd
-# exits once idle, and a cold start again took longer than smbd waits for
-# the pipe, so a listing a quarter of an hour on failed with
-# NT_STATUS_PIPE_DISCONNECTED (CI 49593148839, iOS). The runner ends the
-# loop with the job.
+# exits once idle, and a cold start takes seconds. The runner ends the loop
+# with the job. A listing can fail with NT_STATUS_PIPE_DISCONNECTED on a warm
+# service too (CI 52169461493, 52797038494): the apps make it again, see
+# _listShares in .github/device_app/main.dart.
 nohup bash -c "while sleep 5; do
   '$smbclient' -L 127.0.0.1 -p $port -U '$user%$pass' -m SMB3 >/dev/null 2>&1
 done" >/dev/null 2>&1 &
