@@ -96,6 +96,9 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
           reads,
         );
         handle = opened;
+        // At the cancel itself: a change of the file that follows it waits
+        // for the close.
+        reads.register(() => _closeLater(opened));
         var received = 0;
         var head = first.isEmpty ? null : first;
         var sent = start + first.length;
@@ -374,6 +377,8 @@ mixin _PoolTransfers on _PoolCore, _PoolCalls, _PoolServerCopy {
         cancelToken: reads,
       );
       handle = opened;
+      // As [streamFile].
+      reads.register(() => _closeLater(opened));
       if (first.length < min(asked, size)) {
         throw _shrank(first.length, size, path);
       }

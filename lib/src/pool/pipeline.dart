@@ -414,23 +414,26 @@ final class _Async {
     }, close: true);
   }
 
-  /// Closes handle [id] with nobody to answer: an open whose caller gave
-  /// up before it heard of the handle.
-  void _closeQuietly(int id) {
+  /// Closes handle [id], of an open whose caller gave up before it heard of
+  /// the handle, and calls [then] once the server has.
+  void _closeQuietly(int id, void Function() then) {
     _io.remove(id);
     final h = server.handles.remove(id);
-    if (h == null || _broken != null) return;
-    _closeNative(h);
+    if (h == null || _broken != null) return then();
+    _closeNative(h, then);
   }
 
-  /// Closes [h], a handle the worker does not keep, with nobody to answer.
-  void _closeNative(Smb2Handle h) {
+  /// Closes [h], a handle the worker does not keep, and calls [then].
+  void _closeNative(Smb2Handle h, [void Function() then = _nothing]) {
     try {
-      pipeline.close(h, (_) {});
+      pipeline.close(h, (_) => then());
     } on Smb2Exception {
       // The client closes it when it disconnects.
+      then();
     }
   }
+
+  static void _nothing() {}
 
   // ─── Requests other than reads ───────────────────────────────────────────
 
@@ -1023,11 +1026,12 @@ final class _Async {
     final failure = r.error ?? (r.aborted ? _abandoned(r.handle.path) : null);
     if (failure != null || r.answered) {
       malloc.free(Pointer<Uint8>.fromAddress(opened.address));
-      _closeQuietly(file.id);
-      if (!r.answered) {
-        r.answered = true;
-        server._fail(r.call, failure!);
-      }
+      final answered = r.answered;
+      r.answered = true;
+      // Answered once the file is closed: a change to it may follow.
+      _closeQuietly(file.id, () {
+        if (!answered) server._fail(r.call, failure!);
+      });
       return;
     }
     r.answered = true;
