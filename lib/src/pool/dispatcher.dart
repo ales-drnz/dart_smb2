@@ -440,6 +440,10 @@ abstract class _PoolCore {
           slot,
     ];
     final ready = equals[readiest([for (final s in equals) s.worker.lastWork])];
+    // A file stays where it is opened, and its reads may be long. Behind a
+    // rest the opens go around: a stream would fill the link sooner on a
+    // connection that is still half warm, and the calls next to it would
+    // wait longer. Those one after the other keep theirs.
     return request is OpensHandle && ready.worker.hasRested ? best : ready;
   }
 

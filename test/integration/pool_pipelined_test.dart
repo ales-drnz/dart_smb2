@@ -515,13 +515,23 @@ void main() {
     }
   });
 
-  test('streams one after the other go around the workers', () async {
+  test('files opened after a rest go around the workers', () async {
     final pool = await connectPool(workers: 4, pipelined: true);
+    Future<void> rested(Future<void> Function() call) async {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await call();
+    }
+
     try {
-      expect(
-        await usedBy(pool, () => pool.streamFile(smallFile).drain<void>()),
-        4,
-      );
+      Future<void> stream() => pool.streamFile(smallFile).drain<void>();
+      Future<void> handle() => pool.withFile(smallFile, (h) => h.read(length: 100));
+      Future<void> read() => pool.readFileRange(bigFile, length: 100);
+      expect(await usedBy(pool, () => rested(stream)), 4);
+      expect(await usedBy(pool, () => rested(handle)), 4);
+      expect(await usedBy(pool, () => rested(read)), 1);
+      // One after the other they take the warm ones: the close of the file
+      // before may still be on its way, and then it is another one's turn.
+      expect(await usedBy(pool, stream), lessThan(4));
     } finally {
       await pool.disconnect();
     }
