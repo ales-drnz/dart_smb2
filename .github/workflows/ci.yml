@@ -141,16 +141,13 @@ jobs:
       - shell: bash
         run: |
           preset=integration; [[ "$RUNNER_OS" == Windows ]] && preset=other-server
-          D=lib/src/pool/dispatcher.dart; cp $D ../d.dart
-          python3 - <<'PY'
-          p='lib/src/pool/dispatcher.dart'; t=open(p).read(); a=" &&\n      request is! Write &&\n      request is! OpenWrite;"
-          t=t.replace("\r\n","\n"); assert t.count(a)==1; open(p,'w').write(t.replace(a,';'))
-          PY
-          if dart test -P $preset test/integration/pool_pipelined_test.dart --name 'writes one after the other' > old.txt 2>&1; then echo "passes without the fix"; exit 1; fi
-          grep -E 'Expected|Actual' old.txt; cp ../d.dart $D
+          git fetch -q --depth 1 origin 63f8625a 2>/dev/null || git fetch -q --unshallow origin
+          cp -r lib ../lib-now; git checkout -q 63f8625 -- lib
+          if dart test -P $preset test/integration/pool_pipelined_test.dart --name 'with writes between them' > old.txt 2>&1; then echo "passes without the fix"; exit 1; fi
+          grep -E 'Expected|Actual|Error' old.txt; rm -r lib; cp -r ../lib-now lib
           bad=0
           for i in $(seq 40); do
             dart test -P $preset test/integration/pool_reconnect_test.dart test/integration/pool_pipelined_test.dart \
-              --name 'after one connect|echoes go around|stay on the connection used last|writes one after the other' > out.txt 2>&1 || { bad=$((bad+1)); tail -n 25 out.txt; }
+              --name 'after one connect|echoes go around|stay on the connection used last|writes one after the other|with writes between them' > out.txt 2>&1 || { bad=$((bad+1)); tail -n 25 out.txt; }
           done
           tail -n 2 out.txt; echo "failed $bad of 40"; [ $bad = 0 ]
