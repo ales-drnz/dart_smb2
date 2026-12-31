@@ -453,7 +453,8 @@ abstract class _PoolCore {
       best.worker.isUsable &&
       request is! Echo &&
       request is! Write &&
-      request is! OpensHandle;
+      request is! OpenWrite &&
+      request is! OpenRead;
 
   bool _better(Slot a, Slot b, Request<Object?>? request) {
     final aLive = a.worker.isUsable, bLive = b.worker.isUsable;
