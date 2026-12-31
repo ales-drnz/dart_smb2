@@ -1,20 +1,29 @@
 name: CI
-# The probe: 0.8.2 against this branch on a real Samba, over links shaped with netem.
+# The probe: 0.8.2 against this branch on ksmbd and on Windows Server.
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: trial, full or rows
-        default: trial
-      links:
-        description: 'rows: the link and the workers, as far-4'
-        default: far-4
+        description: full or rows
+        default: full
+      cells:
+        description: 'rows: server/link/workers:piped, comma separated, as ksmbd/far/4:1'
+        default: ksmbd/lo/4:1
       tests:
         description: 'rows: the tests, comma separated'
         default: stat
       reps:
-        description: 'rows: how many machines for each link'
-        default: '6'
+        description: 'rows: how many machines for each cell'
+        default: '4'
+      orders:
+        description: 'the connections of each row on a machine, by their order'
+        default: '01'
+      rounds:
+        description: rounds on each connection
+        default: '2'
+      at:
+        description: 'the commit to compare with 0.8.2, or nothing for this one'
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -26,34 +35,33 @@ jobs:
       - id: m
         env:
           MODE: ${{ inputs.mode }}
-          LINKS: ${{ inputs.links }}
+          CELLS: ${{ inputs.cells }}
           TESTS: ${{ inputs.tests }}
           REPS: ${{ inputs.reps }}
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
           import json, os
-          X, A = 'ubuntu-24.04', 'ubuntu-24.04-arm'
-          m = os.environ['MODE']; L = os.environ['LINKS']; T = os.environ['TESTS']
-          job = lambda os_, l, s='0/1', t='', n='': dict(os=os_, links=l, shard=s, tests=t, name=f"{os_[13:] or 'x64'} {l} {n or s}".strip())
-          if m == 'trial':
-              J = [job(o, 'far-4', t='stat,seek_256k,covers_serial4,stat_during_rf', n='trial') for o in (X, A)]
-          elif m == 'full':
-              J = [job(X, f'{n}-{w}', f'{s}/2') for w in (4, 1, 5) for n in ('wifi', 'far', 'lan', 'slow') for s in (0, 1)]
-              J += [job(X, 'loss-4', f'{s}/2') for s in (0, 1)] + [job(A, f'{n}-4', f'{s}/2') for n in ('wifi', 'far', 'lan') for s in (0, 1)]
-              J = [j for j in J if j['links'] != 'lan-5']
-          else:
-              J = [job(X, l, t=T, n=f'rows {r}') for l in L.split(',') for r in range(1, int(os.environ['REPS']) + 1)]
+          full = os.environ['MODE'] == 'full'
+          C = ('ksmbd/lo/0:0 ksmbd/lo/1:0 ksmbd/lo/1:1 ksmbd/lo/4:1 ksmbd/lo/5:1 '
+               'windows/lo/0:0 windows/lo/1:0 windows/lo/1:1 windows/lo/4:1 windows/lo/5:1 '
+               'ksmbd/far/0:0 ksmbd/far/1:1 ksmbd/far/4:1 ksmbd/far/5:1 ksmbd/slow/1:1 ksmbd/slow/4:1 '
+               'windows/far/1:1 windows/far/4:1 windows/far/5:1').split() if full else os.environ['CELLS'].split(',')
+          J = [dict(zip(('server', 'link', 'config'), c.split('/')), rep=r, tests='all' if full else os.environ['TESTS'])
+               for r in range(1, 2 if full else int(os.environ['REPS']) + 1) for c in C]
           print('matrix=' + json.dumps(dict(include=J)))
           PY
-  samba:
+  servers:
     needs: plan
-    if: inputs.mode != 'repeat'
-    name: ${{ matrix.name }}
+    name: ${{ matrix.server }} ${{ matrix.link }} ${{ matrix.config }} ${{ matrix.rep }}
     strategy:
       fail-fast: false
+      max-parallel: 12
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.server == 'ksmbd' && 'ubuntu-26.04' || 'windows-2025' }}
     timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,92 +73,49 @@ jobs:
           token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
           pubspecs: pubspec.yaml
       - name: Build both
-        run: |
-          mkdir ../v82; git archive 38a468f lib hook pubspec.yaml | tar -x -C ../v82
-          sed -i '/^  flutter: .*[0-9]/d' ../v82/pubspec.yaml
-          if [ "${{ inputs.mode }}" = nohot ]; then
-            rm -r ../v82; mkdir ../v82; cp -r lib hook pubspec.yaml ../v82/
-            sed -i 's/      _params.pipelined &&$/      false \&\& _params.pipelined \&\&/' ../v82/lib/src/pool/dispatcher.dart
-            diff -r lib ../v82/lib && exit 1
-          fi
-          export PROGS=perf; probe/build.sh v82 ../v82; case "${{ inputs.mode }}" in
-            at-*) M="${{ inputs.mode }}"; mkdir ../at; cp -r hook pubspec.yaml ../at/; git archive "${M#at-}" lib | tar -x -C ../at; probe/build.sh new ../at;;
-            *) probe/build.sh new "$PWD";;
-          esac
-          sha256sum probe/{v82,new}/bundle/{bin/perf,lib/*}
-      - name: The link
-        run: |
-          sudo modprobe sch_netem || { sudo apt-get update -q; sudo apt-get install -yq "linux-modules-extra-$(uname -r)"; sudo modprobe sch_netem; }
-          echo "PKG=$PWD" >> "$GITHUB_ENV"; export PKG=$PWD RIG=smb83-link; cd probe
-          nproc; uname -r; grep -E 'CONFIG_HIGH_RES_TIMERS|CONFIG_HZ=' "/boot/config-$(uname -r)" || true
-          ./rig.sh image; ip=$(./rig.sh up); sleep 3
-          for l in '0.2 1000mbit' '5 300mbit' '20 100mbit' '10 20mbit'; do
-            ./rig.sh shape $l; echo "$l: $(docker exec $RIG-tc-cli ping -c 100 -i 0.02 -q "$ip" | tail -1)"
-          done
-          docker exec $RIG-tc-smb ip link show eth0 | head -1; ./rig.sh down
-      - name: Trace
-        if: inputs.mode == 'trace'
-        run: |
-          mkdir ../mid ../cur; git archive bfd97fc lib hook pubspec.yaml | tar -x -C ../mid; cp -r lib hook pubspec.yaml ../cur/
-          sed -i '/^  flutter: .*[0-9]/d' ../mid/pubspec.yaml
-          for v in v82 mid cur; do sed -i 's/window: room.window, subRead: room.part)/window: room.window, subRead: server.async!.board!.roundTrip)/' ../$v/lib/src/pool/worker_faults.dart; grep -c roundTrip ../$v/lib/src/pool/worker_faults.dart; done
-          export PROGS=trace; probe/build.sh v82 ../v82; probe/build.sh mid ../mid "$RUNNER_TEMP/libsmb2"; probe/build.sh cur ../cur
-          cd probe; mkdir -p out; W=${{ matrix.links }}
-          one() { export RIG=smb83-t$1; ./rig.sh up >/dev/null; sleep 4; QL=256 ./rig.sh shape 10 20mbit; H=$(./rig.sh ip)
-            timeout 120 ./rig.sh run /w/$1/bundle/bin/trace $H $H ${W#slow-} 1 300 /tmp > out/trace-$1.txt 2>&1; ./rig.sh down; }
-          one v82 & one mid & one cur & wait; tail -n 30 out/trace-*.txt
-      - name: Measure
-        if: inputs.mode != 'trace'
         env:
-          LINKS: ${{ matrix.links }}
-          SHARD: ${{ matrix.shard }}
-          TESTS: ${{ matrix.tests }}
-          T: 1800
-        run: python3 probe/screen.py run 2
-      - name: Rows
-        if: always() && inputs.mode != 'trace'
-        run: cd probe; python3 screen.py read -a; grep -hE 'ERROR|did not|Error' out/*.txt || true
+          AT: ${{ inputs.at }}
+        run: |
+          mkdir -p ../b/old ../b/new
+          git archive 38a468f lib hook pubspec.yaml | tar -x -C ../b/old
+          sed -i '/^  flutter: .*[0-9]/d' ../b/old/pubspec.yaml
+          cp -r lib hook pubspec.yaml ../b/new/
+          if [[ -n "$AT" ]]; then rm -r ../b/new/lib; git archive "$AT" lib | tar -x -C ../b/new; fi
+          sed -i 's#libsmb2: ../../_temp#libsmb2: ../../../_temp#' ../b/new/pubspec.yaml; tail -4 ../b/new/pubspec.yaml
+          for v in old new; do
+            mkdir ../b/$v/bin; cp probe/perf.dart ../b/$v/bin/
+            (cd ../b/$v; dart pub get >/dev/null; dart build cli -t bin/perf.dart -o "$GITHUB_WORKSPACE/probe/$v" | tail -1)
+          done
+          sha256sum probe/{old,new}/bundle/{bin/*,lib/*}
+      - if: matrix.server == 'ksmbd'
+        env:
+          LINK: ${{ matrix.link }}
+        run: |
+          .github/scripts/smb_server_ksmbd.sh
+          case $LINK in
+            lo) sudo tc qdisc add dev lo root netem delay 10ms limit 100000;;
+            # The packets of a real link: a cold connection starts from ten of 1500 bytes.
+            far) R='delay 10ms rate 100mbit limit 1000';;
+            slow) R='delay 5ms rate 20mbit limit 256';;
+          esac
+          if [[ $LINK != lo ]]; then
+            sudo ip link set lo mtu 1500; sudo ethtool -K lo tso off gso off gro off
+            sudo tc qdisc add dev lo root netem $R
+          fi
+          tc qdisc show dev lo; ip link show lo | head -1; ping -c 20 -i 0.05 -q 127.0.0.1 | tail -1
+      - if: matrix.server == 'windows'
+        shell: pwsh
+        run: .github/scripts/smb_server_windows.ps1
+      - name: Measure
+        run: |
+          export PERF_HOST=127.0.0.1:445 PYTHONUTF8=1
+          if [[ ${{ matrix.server }} == windows ]]; then
+            mkdir ../proxy; cp probe/proxy.dart ../proxy/; (cd ../proxy; dart compile exe proxy.dart -o "$GITHUB_WORKSPACE/proxy.exe")
+            ./proxy.exe ${{ matrix.link == 'far' && '100' || '' }} & sleep 3; export PERF_HOST=127.0.0.1:1445
+          fi
+          python3 probe/servers.py ${{ matrix.server }}_${{ matrix.link }} ${{ matrix.config }} '${{ matrix.tests }}' '${{ inputs.orders }}' ${{ inputs.rounds }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: screen ${{ strategy.job-index }}
+          name: servers ${{ strategy.job-index }}
           path: probe/out/
-
-  repeat:
-    name: repeat ${{ matrix.os }}
-    if: inputs.mode == 'repeat'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/dart
-      - uses: ./.github/actions/libsmb2-from-run
-        with:
-          run-id: '52574522469'
-          token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
-          pubspecs: pubspec.yaml
-      - if: matrix.os == 'ubuntu-24.04'
-        run: dart run test/integration/bootstrap.dart
-      - if: matrix.os == 'windows-2025'
-        shell: pwsh
-        run: .github/scripts/smb_server_windows.ps1
-      - shell: bash
-        run: |
-          preset=integration; [[ "$RUNNER_OS" == Windows ]] && preset=other-server
-          D=lib/src/pool/dispatcher.dart; cp $D ../d.dart
-          python3 - <<'PY'
-          p='lib/src/pool/dispatcher.dart'; t=open(p).read(); a=" &&\n      request is! Write &&\n      request is! OpenWrite;"
-          t=t.replace("\r\n","\n"); assert t.count(a)==1; open(p,'w').write(t.replace(a,';'))
-          PY
-          if dart test -P $preset test/integration/pool_pipelined_test.dart --name 'writes one after the other' > old.txt 2>&1; then echo "passes without the fix"; exit 1; fi
-          grep -E 'Expected|Actual' old.txt; cp ../d.dart $D
-          bad=0
-          for i in $(seq 40); do
-            dart test -P $preset test/integration/pool_reconnect_test.dart test/integration/pool_pipelined_test.dart \
-              --name 'after one connect|echoes go around|stay on the connection used last|writes one after the other' > out.txt 2>&1 || { bad=$((bad+1)); tail -n 25 out.txt; }
-          done
-          tail -n 2 out.txt; echo "failed $bad of 40"; [ $bad = 0 ]

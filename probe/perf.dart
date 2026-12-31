@@ -39,14 +39,11 @@ Uint8List pattern(int n) {
 final data = pattern(20 * mib);
 late final Smb2Pool p, admin;
 late final Directory tmp;
-late final String root;
+/// [root] holds what the tests read, one folder for every version; [own] what this one writes.
+late final String root, own;
 late final Duration settle;
-late final Future<String> other = () async {
-  final e = await admin.listDirectory('perf');
-  return 'perf/${e.map((d) => d.name).firstWhere((n) => n != '$pid' && int.tryParse(n) != null)}';
-}();
 var seq = 0;
-String fresh(String x) => '$root/$x${seq++}';
+String fresh(String x) => '$own/$x${seq++}';
 
 Stream<Uint8List> pieces(int total, int size) async* {
   for (var at = 0; at < total; at += size) {
@@ -334,11 +331,6 @@ late final Map<String, T> tests = {
   'open_during_rf': during((x) async { final (h, _) = await p.openFileWithSize('$root/s$mib'); await p.readFromHandle(h, length: 64 * kib); await p.closeHandle(h); }, file: true),
   'readFile_20m': T((x) => whole('$root/s${20 * mib}', 20 * mib), inner: 2),
   'range_9m': T((x) async { if ((await p.readFileRange('$root/s${20 * mib}', offset: mib, length: 9 * mib)).length != 9 * mib) throw 'short'; }, inner: 2),
-  // The folder the other version made: whether a difference is of the folder or of the version.
-  'ls5_other': T((x) async {
-    final o = await other; // known since the warm run
-    await Future.wait([for (var i = 0; i < 5; i++) p.listDirectory('$o/big')]);
-  }, inner: 3),
   'ls5': T((x) => Future.wait([for (var i = 0; i < 5; i++) p.listDirectory('$root/big')]), inner: 3),
   'stat_during_up': during((x) => p.stat('$root/s$mib'), up: true),
   // rest: the buffers were freed
@@ -373,7 +365,10 @@ Future<void> main(List<String> a) async {
   tmp = Directory('$tmpDir/$pid')..createSync(recursive: true);
   admin = await connect(direct, 4, true);
   p = await connect(host, int.parse(workers), piped == '1');
-  root = 'perf/$pid';
+  root = 'perf/shared';
+  own = 'perf/$pid';
+  await admin.mkdir(own, recursive: true);
+  if (!await admin.exists('$root/.ready')) {
   await admin.mkdir('$root/tree', recursive: true);
   await admin.mkdir('$root/deep/a/b', recursive: true);
   await dup('$root/s10k', 10 * kib);
@@ -387,6 +382,8 @@ Future<void> main(List<String> a) async {
     for (var i = 0; i < 12; i++) dup('$root/album/cover$i.jpg', 60 * kib),
     for (var i = 0; i < 1000; i++) dup('$root/big/A file of the library number $i.flac', 1),
   ]);
+  await dup('$root/.ready', 1);
+  }
   File('${tmp.path}/s8').writeAsBytesSync(Uint8List.sublistView(data, 0, 8 * mib));
   File('${tmp.path}/s20').writeAsBytesSync(data);
   // The other workers join after connect.
@@ -425,7 +422,7 @@ Future<void> main(List<String> a) async {
   if (_h != null) await p.closeHandle(_h!);
   await _idlePool?.disconnect();
   await p.disconnect();
-  await admin.rmdir(root, recursive: true);
+  await admin.rmdir(own, recursive: true);
   await admin.disconnect();
   tmp.deleteSync(recursive: true);
   await stdout.flush();

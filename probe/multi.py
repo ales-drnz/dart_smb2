@@ -5,8 +5,7 @@ H=os.path.dirname(os.path.abspath(__file__)); V=sys.argv[1].split(); T=sys.argv[
 P={}; os.makedirs(f'{H}/tmp',exist_ok=True)
 for v in V:
     b,w,p=v.split(':'); P[v]=subprocess.Popen(([f'{H}/rig.sh','run',f'/w/{b}/bundle/bin/perf',host,host,w,p,S,'/tmp'] if os.environ.get('RIG') else [f'{H}/{b}/bundle/bin/perf'+('.exe' if os.name=='nt' else ''),host,'127.0.0.1:445',w,p,S,f'{H}/tmp']),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=None if os.name=='nt' else subprocess.DEVNULL,text=True)
-for v in V:
-    if not P[v].stdout.readline(): sys.exit(f'{v} did not start')
+    if not P[v].stdout.readline(): sys.exit(f'{v} did not start') # one after the other: the first makes the folder both read
 def run(v,t,w):
     P[v].stdin.write(f'{t} {w}\n'); P[v].stdin.flush(); return json.loads(P[v].stdout.readline())
 print(f"{'':20}"+''.join(f'{v:>16}' for v in V),flush=True)
