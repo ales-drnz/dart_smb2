@@ -31,7 +31,7 @@ import 'protocol.dart';
 /// - over it on two echoes in a row (one alone may have waited for a packet
 ///   sent again), it shrinks, by 40% at most, unless it still doubles and
 ///   the wait is getting shorter by itself;
-/// - reads of whole files alone may wait for two of the smallest parts,
+/// - reads of whole files alone may wait for four of the smallest parts,
 ///   which on a slow link is more than the target;
 /// - over it at the smallest window, the wait is not the pool's: the route
 ///   is longer now, or others use the link. It counts as the round trip for
@@ -279,9 +279,10 @@ final class LinkBoard {
     if (!write && now - _m[_apart] > _lately) {
       // Only whole files on the way. On a slow link the smallest part takes
       // longer than the wait aimed at: with two of them in flight the link
-      // rests between one and the next. The wait makes room for two more,
-      // at the pace that the echo tells; next to a stream it stays short.
-      target = max(target, 5 * _minPart ~/ 2 * _m[_pace] ~/ 1000000);
+      // rests between one and the next. The wait is of four, at the pace the
+      // link has shown: with room for two and a half it was 3% idle. Next to
+      // a stream it stays short.
+      target = max(target, 4 * _minPart * _m[_pace] ~/ 1000000);
     }
     final floor = 2 * _minPart * sharers(write: write);
     var w = _m[_window + d].toDouble();
