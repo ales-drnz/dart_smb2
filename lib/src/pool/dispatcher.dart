@@ -643,7 +643,12 @@ abstract class _PoolCore {
           cancelToken: cancelToken,
         );
       } on Smb2Exception catch (e) {
-        if (e.ntStatus != 0xC0000043 ||
+        // A rename over a file that is open is refused as ACCESS_DENIED.
+        final inUse = switch (request) {
+          Rename(overwrite: true) when e.ntStatus == 0xC0000022 => true,
+          _ => e.ntStatus == 0xC0000043,
+        };
+        if (!inUse ||
             pause > _longestLetGo ||
             _closed ||
             request is! Mutation ||
@@ -1266,6 +1271,7 @@ final class _LeftOpen {
   final _PoolCore _pool;
   final Slot _slot;
   final Worker _worker;
+  final String _path;
 
   /// The [pathKey] of the file.
   final String key;
@@ -1275,13 +1281,12 @@ final class _LeftOpen {
   /// [Worker.completed] as the worker was done with the read; null before.
   int? _mark;
 
-  _LeftOpen(this._pool, this._slot, this._worker, String path, Future<void> end)
-    : key = pathKey(path),
-      _ended = end {
+  _LeftOpen(this._pool, this._slot, this._worker, this._path, this._ended)
+    : key = pathKey(_path) {
     unawaited(
-      end.then((_) {
+      _ended.then((_) {
         _mark = _worker.completed;
-        _pool._noteClosed(path);
+        _pool._noteClosed(_path);
       }),
     );
   }
@@ -1312,6 +1317,8 @@ final class _LeftOpen {
         await _pool._probe(_slot);
       }
     }
+    // An echo may be answered before the close of a file still being read.
+    _pool._noteClosed(_path);
   }
 }
 
