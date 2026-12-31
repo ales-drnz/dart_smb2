@@ -183,6 +183,18 @@ final refusedCloseCases = <Case>[
   ],
 ];
 
+/// The first read of a file brings part of it, the next is refused, and the
+/// connection ends at the close: the caller is answered all the same.
+final cutCloseCases = <Case>[
+  for (final by in ['y', 'p'])
+    for (final op in ['stream', 'with'])
+      (
+        'close_cut_after_refused_read',
+        '$by$op',
+        fails(by == 'y' ? 'inUse' : 'connection'),
+      ),
+];
+
 /// A server on SMB 3 with its encryption off. A client that asks for it is
 /// refused for good: another try would end the same. On 3.1.1 the harness of
 /// libsmb2-scripts checks it, as the fake server's sessions are guest there
@@ -286,6 +298,7 @@ void main() {
     ('a file replaced between two opens', replacedCases),
     ('a disk found full at the close', diskFullCases),
     ('a close refused after a read', refusedCloseCases),
+    ('a connection that ends at the close', cutCloseCases),
     ('a server without encryption', sealCases),
   ]) {
     group(what, () {

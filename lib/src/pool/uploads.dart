@@ -107,6 +107,8 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
       onProgress: onProgress,
       cancelToken: cancelToken,
     );
+    // At the cancel itself, as [Smb2Pool.withFile].
+    final unlink = cancelToken?.register(() => _closeLater(handle)) ?? _noop;
     try {
       await fill(writer);
       await writer.flush();
@@ -114,7 +116,12 @@ mixin _PoolUploads on _PoolCore, _PoolCalls, _PoolServerCopy, _PoolTransfers {
       writer.drop();
       _closeLater(handle);
       rethrow;
+    } finally {
+      unlink();
     }
+    // By the last [onProgress]: the file was closed with nobody to hear that
+    // the server could not keep the data.
+    cancelToken?.throwIfCancelled(path: path);
     await _closeWritten(handle);
     return writer.offset;
   }

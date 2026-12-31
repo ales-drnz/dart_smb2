@@ -49,6 +49,20 @@ extension RequestKind on Request<Object?> {
     CloseHandle(:final wrote) => !wrote,
     _ => false,
   };
+
+  /// The file or directory it opens, which the server may still have open when
+  /// the caller has given up; null for none.
+  String? get opens => switch (this) {
+    ListDirectory(:final path) ||
+    ListDirectoryIds(:final path) ||
+    ReadFile(:final path) ||
+    ReadRange(:final path) ||
+    Open(:final path) ||
+    OpenRead(:final path) ||
+    OpenWrite(:final path) ||
+    OpenCopy(source: final path) => path,
+    _ => null,
+  };
 }
 
 /// A request that conflicts with a file still open on the server: it waits

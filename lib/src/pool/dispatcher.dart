@@ -33,6 +33,10 @@ abstract class _PoolCore {
   /// would conflict with one waits for it (see [Mutation]).
   final Map<String, Future<void>> _heldPaths = {};
 
+  /// The calls whose caller gave up and whose file the server may still have
+  /// open: see [_LeftOpen].
+  final List<_LeftOpen> _leftOpen = [];
+
   /// When the pool closed a file last, by path, oldest first, for those of
   /// the last second or so: see [_noteClosed].
   final Map<String, Duration> _closedAt = {};
@@ -133,7 +137,14 @@ abstract class _PoolCore {
     worker.onLost = () {
       if (!_closed) _reconnect(slot, worker).ignore();
     };
-    worker.onAbandoned = _holdChange;
+    worker.onAbandoned = (request, ended) {
+      if (request.opens case final path?) {
+        _leftOpen
+          ..removeWhere((left) => left.isOver)
+          ..add(_LeftOpen(this, slot, worker, path, ended));
+      }
+      if (request case final Mutation change) _holdChange(change, ended);
+    };
   }
 
   /// Starts the checks of the idle workers' connections: one that has had
@@ -349,8 +360,13 @@ abstract class _PoolCore {
   /// What is on its way for [key], and with [below] for the paths in the
   /// directory [key] too.
   Iterable<Future<void>> _holdsOf(String key, {required bool below}) sync* {
+    bool about(String path) =>
+        path == key || (below && path.startsWith('$key/'));
     for (final MapEntry(key: path, value: end) in _heldPaths.entries) {
-      if (path == key || (below && path.startsWith('$key/'))) yield end;
+      if (about(path)) yield end;
+    }
+    for (final left in _leftOpen) {
+      if (about(left.key)) yield left.closed;
     }
   }
 
@@ -627,7 +643,12 @@ abstract class _PoolCore {
           cancelToken: cancelToken,
         );
       } on Smb2Exception catch (e) {
-        if (e.ntStatus != 0xC0000043 ||
+        // A rename over a file that is open is refused as ACCESS_DENIED.
+        final inUse = switch (request) {
+          Rename(overwrite: true) when e.ntStatus == 0xC0000022 => true,
+          _ => e.ntStatus == 0xC0000043,
+        };
+        if (!inUse ||
             pause > _longestLetGo ||
             _closed ||
             request is! Mutation ||
@@ -681,7 +702,9 @@ abstract class _PoolCore {
   }) async {
     undoing ? _ensureStillOpen(path) : _ensureOpen(path);
     cancelToken?.throwIfCancelled(path: path);
-    if (request case final Mutation mutation when _heldPaths.isNotEmpty) {
+    if (request case final Mutation mutation
+        when _heldPaths.isNotEmpty || _leftOpen.isNotEmpty) {
+      _leftOpen.removeWhere((left) => left.isOver);
       // A rename or rmdir of a directory also waits for the files in it:
       // the server refuses one while a file below is open.
       final ends = [
@@ -883,8 +906,9 @@ abstract class _PoolCore {
   ) async {
     final path = handle.path;
     _ensureOpen(path);
-    _ensureHandleOpen(handle);
+    // First: a transfer that is cancelled closes its file.
     cancelToken?.throwIfCancelled(path: path);
+    _ensureHandleOpen(handle);
     final call = handle.enter();
     try {
       if (handle.writable) {
@@ -1236,6 +1260,65 @@ abstract class _PoolCore {
     for (final part in parts) {
       _removePart(part).ignore();
     }
+  }
+}
+
+/// A call that opened a path and whose caller gave up. A pipelined worker is done with it
+/// once the file is closed. A sync one that was cut short in the middle of the
+/// open has not read the reply: it does with its next call, and sends the
+/// close, which the server has answered by the end of the one after.
+final class _LeftOpen {
+  final _PoolCore _pool;
+  final Slot _slot;
+  final Worker _worker;
+  final String _path;
+
+  /// The [pathKey] of the file.
+  final String key;
+
+  final Future<void> _ended;
+
+  /// [Worker.completed] as the worker was done with the read; null before.
+  int? _mark;
+
+  _LeftOpen(this._pool, this._slot, this._worker, this._path, this._ended)
+    : key = pathKey(_path) {
+    unawaited(
+      _ended.then((_) {
+        _mark = _worker.completed;
+        _pool._noteClosed(_path);
+      }),
+    );
+  }
+
+  /// Whether the file is closed, or the worker is gone.
+  bool get isOver => switch (_mark) {
+    null => false,
+    final mark =>
+      _pool._params.pipelined ||
+          _worker.completed >= mark + 2 ||
+          !_worker.isUsable,
+  };
+
+  /// Completes once [isOver], for a change that conflicts with the file:
+  /// after [_settleLimit] at most. A worker with nothing to do gets echoes.
+  late final Future<void> closed = _close().timeout(
+    _settleLimit,
+    onTimeout: () {},
+  );
+
+  Future<void> _close() async {
+    await _ended;
+    for (var echoes = 0; !isOver && echoes < 2;) {
+      if (_worker.load > 0) {
+        await _worker.nextAnswer;
+      } else {
+        echoes++;
+        await _pool._probe(_slot);
+      }
+    }
+    // An echo may be answered before the close of a file still being read.
+    _pool._noteClosed(_path);
   }
 }
 
