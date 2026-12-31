@@ -153,7 +153,7 @@ jobs:
         shell: bash
         run: |
           preset=integration; [[ "$RUNNER_OS" == Windows ]] && preset=other-server
-          mv lib ../new; git archive 9e8a184 lib | tar -x
+          mv lib ../new; git archive efff17b lib | tar -x
           dart test -P $preset test/integration/pool_cancel_change_test.dart 2>&1 | grep -vE '^ +(package|dart|test)' | tail -n 150 || true
       - name: The tests with the fix
         if: matrix.what == 'race' && !cancelled()
