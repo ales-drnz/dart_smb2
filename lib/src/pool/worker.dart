@@ -154,6 +154,10 @@ final class Worker {
   /// The answers that came so far.
   int answers = 0;
 
+  /// The calls that ran to their end so far: with them a sync worker reads the
+  /// late replies of the ones cut short before.
+  int completed = 0;
+
   /// How long the worker has had nothing to do, the device's sleep
   /// included: zero while it has a request.
   Duration get idleFor {
@@ -248,9 +252,10 @@ final class Worker {
   /// reconnects the slot.
   void Function()? onLost;
 
-  /// Called when a caller gives up on a request that changes the share, with
-  /// what completes once the worker is done with it, or gone.
-  void Function(Mutation request, Future<void> ended)? onAbandoned;
+  /// Called when a caller gives up on a request that changes the share or
+  /// opens a file to read it, with what completes once the worker is done
+  /// with it, or gone.
+  void Function(Request<Object?> request, Future<void> ended)? onAbandoned;
 
   /// Whether the isolate has exited, or [close] was called.
   bool get isDead => _dead;
@@ -596,8 +601,8 @@ final class Worker {
         }
         if (_pending.remove(id) == null) return;
         final abandoned = _abandoned[id] = _Abandoned(request, chunk);
-        if (request case final Mutation mutation) {
-          onAbandoned?.call(mutation, abandoned.ended.future);
+        if (request is Mutation || request.readsFrom != null) {
+          onAbandoned?.call(request, abandoned.ended.future);
         }
         // The worker skips the call if it has not started it; a sync one
         // interrupts it if it is the call in progress (libsmb2 drops the
@@ -629,14 +634,14 @@ final class Worker {
   void _receive(Object? message) {
     switch (message) {
       case Reply(:final id, :final value):
+        completed++;
         _noteAnswer();
         _again.remove(id);
         final pending = _pending.remove(id);
         if (pending == null) {
           final abandoned = _abandoned.remove(id);
           abandoned?.chunk?.release();
-          _dispose(abandoned?.request, value);
-          abandoned?.ended.complete();
+          _dispose(value, () => abandoned?.ended.complete());
           return;
         }
         _interrupted = false;
@@ -644,7 +649,7 @@ final class Worker {
         pending.unregister?.call();
         if (_dead) {
           pending.chunk?.release();
-          _dispose(pending.request, value);
+          _dispose(value);
         } else if (pending.request is Fills) {
           // The hold goes to the caller with the bytes.
           pending.complete(FilledChunk(pending.chunk!, value! as int));
@@ -804,21 +809,37 @@ final class Worker {
     cause: cause,
   );
 
-  /// Frees what an abandoned request returned.
-  void _dispose(Request<Object?>? request, Object? value) {
+  /// Frees what an abandoned request returned, and calls [then]: once a
+  /// pipelined worker has closed the files it opened, at once for a sync one,
+  /// which closes them before its next call.
+  void _dispose(Object? value, [void Function() then = _noop]) {
     switch (value) {
       case NativeBytes(:final address) when address != 0:
         malloc.free(Pointer<Uint8>.fromAddress(address));
         debugReadBuffersFreed++;
+        then();
       case Opened(:final id):
-        post(CloseHandle(id));
+        _closeUnwanted(id, then);
       case (final Opened opened, final NativeBytes bytes):
-        post(CloseHandle(opened.id));
-        _dispose(null, bytes);
+        _dispose(bytes);
+        _closeUnwanted(opened.id, then);
       case (final Opened source, final Opened target):
-        post(CloseHandle(source.id));
-        post(CloseHandle(target.id));
+        _closeUnwanted(source.id, () => _closeUnwanted(target.id, then));
+      default:
+        then();
     }
+  }
+
+  void _closeUnwanted(int id, void Function() then) {
+    if (_wake == null || !isUsable) {
+      post(CloseHandle(id));
+      return then();
+    }
+    unawaited(
+      call(
+        CloseHandle(id, wrote: false),
+      ).then<void>((_) => then(), onError: (Object _) => then()),
+    );
   }
 }
 

@@ -418,12 +418,17 @@ final class Smb2Pool extends _PoolCore
     } else {
       (handle, size) = await openFileWithSize(path, cancelToken: cancelToken);
     }
+    // At the cancel itself, which fails the reads that follow it: a change of
+    // the file waits for the close.
+    final unlink = cancelToken?.register(() => _closeLater(handle)) ?? _noop;
     final T result;
     try {
       result = await body(Smb2File(this, handle, size, cancelToken, first));
     } catch (_) {
       _closeLater(handle);
       rethrow;
+    } finally {
+      unlink();
     }
     if (first != null) {
       _closeLater(handle);
