@@ -15,6 +15,9 @@ on:
       reps:
         description: 'rows: how many machines for each link'
         default: '6'
+      libs:
+        description: 'repeat: the Build of libsmb2-scripts to test with'
+        default: '52574522469'
 permissions:
   contents: read
 jobs:
@@ -125,9 +128,9 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        os: [ubuntu-24.04, windows-2025]
-        pipelined: ['', '1']
-        what: ${{ fromJSON(inputs.tests == 'all' && '["suites"]' || inputs.tests == 'kept' && '["kept"]' || '["race"]') }}
+        os: ${{ fromJSON(inputs.tests == 'cancels' && '["windows-2025"]' || '["ubuntu-24.04", "windows-2025"]') }}
+        pipelined: ${{ fromJSON(inputs.tests == 'cancels' && '[""]' || '["", "1"]') }}
+        what: ${{ fromJSON(inputs.tests == 'all' && '["suites"]' || inputs.tests == 'cancels' && '["cancels"]' || '["race"]') }}
     env:
       SMB2_TEST_PIPELINED: ${{ matrix.pipelined }}
     steps:
@@ -135,13 +138,9 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/dart
-      - if: matrix.what == 'kept'
-        shell: bash
-        run: mv lib ../new; mv hook ../newhook; git archive 38a468f lib hook | tar -x
-      - if: matrix.what != 'kept'
-        uses: ./.github/actions/libsmb2-from-run
+      - uses: ./.github/actions/libsmb2-from-run
         with:
-          run-id: '52574522469'
+          run-id: ${{ inputs.libs }}
           token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
           pubspecs: pubspec.yaml
       - if: matrix.os == 'ubuntu-24.04'
@@ -174,11 +173,7 @@ jobs:
           preset=integration; [[ "$RUNNER_OS" == Windows ]] && preset=other-server
           [[ -n "$SMB2_TEST_PIPELINED" ]] && preset=$([[ "$RUNNER_OS" == Windows ]] && echo pipelined,other-server || echo pipelined)
           dart test -P $preset test/integration
-      - name: What 0.8.2 keeps open, then the tests of this branch
-        if: matrix.what == 'kept'
+      - name: The PDUs of a cancelled call
+        if: matrix.what == 'cancels'
         shell: bash
-        run: |
-          dart run probe/race.dart 1 kept 2>&1 | tail -n 60
-          preset=integration; [[ "$RUNNER_OS" == Windows ]] && preset=other-server
-          rm -r .dart_tool; mv lib ../v82; mv hook ../v82hook; mv ../new lib; mv ../newhook hook; dart pub get > pub.txt
-          dart test -P $preset test/integration/pool_cancel_change_test.dart 2>&1 | tail -n 40
+        run: dart run probe/cancels.dart ${{ inputs.reps }} 2>&1 | grep -E 'CANCELS|rror|xception'
