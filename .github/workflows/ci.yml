@@ -75,6 +75,7 @@ jobs:
           fi
           export PROGS=perf; probe/build.sh v82 ../v82; case "${{ inputs.mode }}" in
             at-*) M="${{ inputs.mode }}"; mkdir ../at; cp -r hook pubspec.yaml ../at/; git archive "${M#at-}" lib | tar -x -C ../at; probe/build.sh new ../at;;
+            pace-*) M="${{ inputs.mode }}"; sed -i "s|5 \* _minPart ~/ 2|${M#pace-} * _minPart ~/ 2|" lib/src/pool/window.dart; grep -n "_minPart ~/ 2 " lib/src/pool/window.dart | grep "${M#pace-} \*"; probe/build.sh new "$PWD";;
             *) probe/build.sh new "$PWD";;
           esac
           sha256sum probe/{v82,new}/bundle/{bin/perf,lib/*}
