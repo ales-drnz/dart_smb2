@@ -12,7 +12,7 @@
 /// message, ntStatus, errno}}`, then `done`.
 ///
 /// The ops starting with `p` (`pread`, `pwrite`, `pstat`, `pecho`, `plist`, `popen`,
-/// `preadfile`, `prange`, `pstream`, `pcompounds`, `pdelete`,
+/// `preadfile`, `prange`, `pstream`, `pwith`, `pcompounds`, `pdelete`,
 /// `psealed`) go through a pool of one pipelined worker, which reads and writes handles, lists, opens, closes, reads small
 /// files and stats with libsmb2's async calls. The same op with a `y` in
 /// place of the `p` goes through a pool of one sync worker.
@@ -254,6 +254,10 @@ Future<Object?> _pipelined(
           'dir/file.bin',
           length: 200000,
         )).length;
+      case 'pwith':
+        return await pool.withFile('dir/file.bin', (f) async {
+          return (await f.read(length: 100)).length;
+        });
       case 'pstream':
         var n = 0;
         await for (final chunk in pool.streamFile(
