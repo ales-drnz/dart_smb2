@@ -153,3 +153,43 @@ jobs:
               --name 'after one connect|echoes go around|stay on the connection used last|writes one after the other|with writes between them|opened after a rest' > out.txt 2>&1 || { bad=$((bad+1)); tail -n 25 out.txt; }
           done
           tail -n 2 out.txt; echo "failed $bad of 40"; [ $bad = 0 ]
+
+  cancel:
+    name: cancel ${{ matrix.os }} ${{ matrix.pipelined }}
+    if: inputs.mode == 'cancel'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+        pipelined: ['0', '1']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/dart
+      - uses: ./.github/actions/libsmb2-from-run
+        with:
+          run-id: '52574522469'
+          token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
+          pubspecs: pubspec.yaml
+      - if: matrix.os == 'ubuntu-24.04'
+        run: dart run test/integration/bootstrap.dart
+      - if: matrix.os == 'windows-2025'
+        shell: pwsh
+        run: .github/scripts/smb_server_windows.ps1
+      - shell: bash
+        env:
+          SMB2_TEST_PIPELINED: ${{ matrix.pipelined }}
+        run: |
+          preset=integration; [[ "$RUNNER_OS" == Windows ]] && preset=other-server
+          t="test/integration/pool_cancel_change_test.dart test/integration/pool_transfers_test.dart"
+          n='openFileWrite|streamWrite|cancelled by its last progress'
+          git fetch -q --unshallow origin
+          cp -r lib ../lib-now; git checkout -q 484b46b -- lib
+          dart test -P $preset $t --name "$n" > old.txt 2>&1 || true
+          echo "== without the fix"; grep -E '\[E\]|Actual|passed|failed' old.txt; rm -r lib; cp -r ../lib-now lib
+          bad=0
+          for i in $(seq 8); do
+            dart test -P $preset $t --name "$n" > out.txt 2>&1 || { bad=$((bad+1)); grep -E '\[E\]|Actual' out.txt; }
+          done
+          tail -n 2 out.txt; echo "failed $bad of 8"; [ $bad = 0 ]
