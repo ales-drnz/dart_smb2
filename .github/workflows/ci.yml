@@ -48,6 +48,7 @@ jobs:
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
           import json, os
           full = os.environ['MODE'] == 'full'
+          # "all" as the tests: every one of them, in the cells given.
           C = ('ksmbd/lo/0:0 ksmbd/lo/1:0 ksmbd/lo/1:1 ksmbd/lo/4:1 ksmbd/lo/5:1 '
                'windows/lo/0:0 windows/lo/1:0 windows/lo/1:1 windows/lo/4:1 windows/lo/5:1 '
                'ksmbd/far/0:0 ksmbd/far/1:1 ksmbd/far/4:1 ksmbd/far/5:1 ksmbd/slow/1:1 ksmbd/slow/4:1 '
@@ -107,7 +108,10 @@ jobs:
           esac
           if [[ $LINK != lo ]]; then
             sudo ip link set lo mtu 1500; sudo ethtool -K lo tso off gso off gro off
-            sudo tc qdisc add dev lo root netem $R
+            # Each direction a link of its own: in one queue, an echo would wait behind the replies twice.
+            sudo tc qdisc add dev lo root handle 1: prio bands 3 priomap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+            sudo tc qdisc add dev lo parent 1:1 handle 10: netem $R; sudo tc qdisc add dev lo parent 1:2 handle 20: netem $R
+            sudo tc filter add dev lo parent 1: protocol ip prio 1 u32 match ip sport 445 0xffff flowid 1:1
           fi
           tc qdisc show dev lo; ip link show lo | head -1; ping -c 20 -i 0.05 -q 127.0.0.1 | tail -1
       - if: matrix.server == 'windows'
@@ -124,6 +128,8 @@ jobs:
             mkdir -p probe/out; sudo tcpdump -i lo -s 400 -B 65536 -w probe/out/lo.pcap port 445 >/dev/null 2>&1 & sleep 1
           fi
           python3 probe/servers.py ${{ matrix.server }}_${{ matrix.link }} ${{ matrix.config }} '${{ matrix.tests }}' '${{ inputs.orders }}' ${{ inputs.rounds }}
+      - if: always() && matrix.server == 'ksmbd'
+        run: tc -s qdisc show dev lo
       - if: always() && inputs.pcap != ''
         run: sudo pkill tcpdump || true; sleep 1; sudo chmod a+r probe/out/lo.pcap
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
