@@ -524,7 +524,8 @@ void main() {
 
     try {
       Future<void> stream() => pool.streamFile(smallFile).drain<void>();
-      Future<void> handle() => pool.withFile(smallFile, (h) => h.read(length: 100));
+      Future<void> handle() =>
+          pool.withFile(smallFile, (h) => h.read(length: 100));
       Future<void> read() => pool.readFileRange(bigFile, length: 100);
       expect(await usedBy(pool, () => rested(stream)), 4);
       expect(await usedBy(pool, () => rested(handle)), 4);
