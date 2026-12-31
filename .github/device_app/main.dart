@@ -99,6 +99,26 @@ Future<void> _offline() async {
   });
 }
 
+/// The shares of the server. Samba on macOS loses the pipe of a listing now
+/// and then: it passes the socket to its RPC service and closes its own copy
+/// at once, and the kernel may shut a socket down while it is on the way. The
+/// listing then fails with STATUS_PIPE_DISCONNECTED, and is made again.
+Future<List<Smb2ShareInfo>> _listShares() async {
+  for (var tries = 1; ; tries++) {
+    try {
+      return await Smb2Pool.listSharesOn(
+        host: _host,
+        user: _user,
+        password: _pass,
+      );
+    } on Smb2Exception catch (e) {
+      if (e.ntStatus != 0xC00000B0 || tries == 5) rethrow;
+      _say('Listing $tries lost its pipe: $e');
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+  }
+}
+
 Future<void> _server({required bool pipelined}) async {
   final kind = 'pipelined: $pipelined,';
   final pool = await _connect(pipelined: pipelined);
@@ -106,11 +126,7 @@ Future<void> _server({required bool pipelined}) async {
   await pool.mkdir(dir);
 
   await _check('$kind lists the shares and the share', () async {
-    final shares = await Smb2Pool.listSharesOn(
-      host: _host,
-      user: _user,
-      password: _pass,
-    );
+    final shares = await _listShares();
     _expect(shares.any((s) => s.name == _share), true);
     final names = (await pool.listDirectory('')).map((e) => e.name);
     _expect(names.contains(_seed), true);
