@@ -157,6 +157,21 @@ void main() {
     });
   }
 
+  for (final (name, rate, from, to) in const [
+    ('100 Mbit, 2 ms to 60', 12e6, 2000, 60000),
+    ('100 Mbit, 20 ms to 40', 12e6, 20000, 40000),
+    ('20 Mbit, 10 ms to 60', 2.5e6, 10000, 60000),
+  ]) {
+    test('one whole file fills a route that got longer, $name', () {
+      final sim = Sim(rate, from, lines: 1, whole: true)..start();
+      sim.run(3000000);
+      sim.rtt = to;
+      sim.run(6000000);
+      final (filled, _) = sim.run(3000000);
+      expect(filled, greaterThan(0.95));
+    });
+  }
+
   test('a stream next to whole files has the short wait back', () {
     final sim = Sim(2.5e6, 10000, lines: 1, whole: true)..start();
     sim.run(3000000);
@@ -178,8 +193,9 @@ void main() {
     }
     sim.board.starting(0, write: false);
     expect(sim.board.roundTrip, 10000);
-    // A real one still is.
+    // A real one still is, whichever bytes come first after it.
     sim.now += 11000000;
+    sim.board.moved();
     sim.board.starting(0, write: false);
     expect(sim.board.roundTrip, 0);
   });

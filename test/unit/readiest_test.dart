@@ -27,6 +27,10 @@ void main() {
     expect(readiest([span(100, 183), span(100, 159), span(0, 90)]), 1);
   });
 
+  test('not one that has rested since', () {
+    expect(readiest([span(0, 10000), span(0, 6000)]), 0);
+  });
+
   test('not one with a short call next to a long one', () {
     expect(readiest([span(0, 900), span(300, 320)]), 0);
   });
