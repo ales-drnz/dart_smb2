@@ -16,6 +16,7 @@ up) docker image inspect $TC >/dev/null 2>&1 || $0 image >/dev/null || exit 1
   -e SAMBA_VOLUME_CONFIG_public="$(printf '[public]\npath = /shares/public\nvalid users = testuser\nwritable = yes\nread only = no\nguest ok = no\nforce user = testuser\nvfs objects =\n%s' "$SMB_EXTRA")" \
   -v $N-share:/shares/public $IMG >/dev/null
  docker exec $N-smb chmod 777 /shares/public
+ [ -z "$SMB_CPU" ] || docker update --cpu-period 10000 --cpu-quota ${SMB_CPU}00 $N-smb >/dev/null || exit 1
  docker run -d --name $N-cli -v "$W":/src:ro debian:trixie-slim sh -c 'mkdir -p /w; for d in /src/*/bundle; do n=$(basename $(dirname $d)); mkdir -p /w/$n; cp -r $d /w/$n/; done; touch /w/.ready; exec sleep 1000000' >/dev/null
  # Docker Desktop's bridge has an MTU of 65535: the first ten packets of a cold connection would hold 640 KB, not 14.
  for r in smb cli; do docker run -d --name $N-tc-$r --network container:$N-$r --cap-add NET_ADMIN $TC >/dev/null

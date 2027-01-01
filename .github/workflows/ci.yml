@@ -15,6 +15,12 @@ on:
       reps:
         description: 'rows: how many machines for each link'
         default: '6'
+      smb:
+        description: 'more lines for the share of Samba, as aio read size = 0'
+        default: ''
+      cpu:
+        description: 'how many percent of a core Samba may use, or nothing'
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -126,6 +132,8 @@ jobs:
           SHARD: ${{ matrix.shard }}
           TESTS: ${{ matrix.tests }}
           T: 1800
+          SMB_EXTRA: ${{ inputs.smb }}
+          SMB_CPU: ${{ inputs.cpu }}
         run: python3 probe/screen.py run 2
       - name: Rows
         if: always() && inputs.mode != 'trace' && inputs.mode != 'steps'
