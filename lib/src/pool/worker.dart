@@ -14,6 +14,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
 
+import '../client/pool_io.dart' show firstRead;
 import '../ffi/owned_list.dart';
 import '../ffi/wake.dart';
 import '../smb2_cancel_token.dart';
@@ -127,6 +128,16 @@ final class Worker {
   /// Whether the server has sent it no data for so long that its TCP has
   /// begun to slow down ([_rest]).
   bool get hasRested => _now().difference(_dataTo) >= _rest;
+
+  /// Whether the last data it got was a whole file, or a range, of more than
+  /// one request: what the line lost meanwhile still slows its TCP down.
+  bool get endedLong => _endedLong;
+  bool _endedLong = false;
+
+  static bool _isLong(Request<Object?> r, Object? value) =>
+      (r is ReadFile || r is ReadRange) &&
+      value is NativeBytes &&
+      value.length > firstRead;
 
   static bool _bringsData(Request<Object?> r) => switch (r) {
     ReadFile() ||
@@ -645,7 +656,10 @@ final class Worker {
           return;
         }
         _interrupted = false;
-        if (_bringsData(pending.request)) _dataTo = _active;
+        if (_bringsData(pending.request)) {
+          _dataTo = _active;
+          _endedLong = _isLong(pending.request, value);
+        }
         pending.unregister?.call();
         if (_dead) {
           pending.chunk?.release();
