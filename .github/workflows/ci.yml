@@ -22,7 +22,7 @@ on:
         description: rounds on each connection
         default: '2'
       at:
-        description: 'the commit to compare with 0.8.2, or nothing for this one'
+        description: 'the commit to compare with 0.8.2, var-<name> for a patch of probe/var, or nothing for this one'
         default: ''
       rmem:
         description: 'ksmbd: the receive buffer a connection starts with, in bytes, or nothing'
@@ -76,7 +76,7 @@ jobs:
       - uses: ./.github/actions/dart
       - uses: ./.github/actions/libsmb2-from-run
         with:
-          run-id: '52574522469'
+          run-id: '52961915149'
           token: ${{ secrets.LIBSMB2_SCRIPTS_TOKEN }}
           pubspecs: pubspec.yaml
       - name: Build both
@@ -87,6 +87,7 @@ jobs:
           git archive 38a468f lib hook pubspec.yaml | tar -x -C ../b/old
           sed -i '/^  flutter: .*[0-9]/d' ../b/old/pubspec.yaml
           cp -r lib hook pubspec.yaml ../b/new/
+          if [[ "$AT" == var-* ]]; then (cd ../b/new; patch -p1 < "$GITHUB_WORKSPACE/probe/var/${AT#var-}.patch"); AT=; fi
           if [[ -n "$AT" ]]; then rm -r ../b/new/lib; git archive "$AT" lib | tar -x -C ../b/new; fi
           sed -i 's#libsmb2: ../../_temp#libsmb2: ../../../_temp#' ../b/new/pubspec.yaml; tail -4 ../b/new/pubspec.yaml
           for v in old new; do

@@ -142,9 +142,27 @@ abstract class _PoolCore {
         _leftOpen
           ..removeWhere((left) => left.isOver)
           ..add(_LeftOpen(this, slot, worker, path, ended));
+        if (!_params.pipelined) _echoAfter(slot, worker, ended).ignore();
       }
       if (request case final Mutation change) _holdChange(change, ended);
     };
+  }
+
+  /// Has a sync [worker] close the file that a call cut short may have left
+  /// open, when it gets no call that does: it reads the reply to the open
+  /// with its next one, and other clients find the file in use till then. An
+  /// echo is enough. It waits [_restAfterCancel], as most cancelled calls have
+  /// another behind them, which would wait for the echo.
+  Future<void> _echoAfter(Slot slot, Worker worker, Future<void> ended) async {
+    await ended;
+    final completed = worker.completed;
+    await _pause(_restAfterCancel);
+    if (worker.load > 0 ||
+        worker.completed != completed ||
+        !identical(slot.worker, worker)) {
+      return;
+    }
+    await _probe(slot);
   }
 
   /// Starts the checks of the idle workers' connections: one that has had
@@ -456,6 +474,9 @@ abstract class _PoolCore {
           slot,
     ];
     final ready = equals[readiest([for (final s in equals) s.worker.lastWork])];
+    // On a line that loses packets a connection sends less after each loss,
+    // and long reads that all went to one would be slower than on several.
+    if (ready.worker.endedLong) return best;
     // A file stays where it is opened, and its reads may be long. Behind a
     // rest the opens go around: a stream would fill the link sooner on a
     // connection that is still half warm, and the calls next to it would
@@ -1372,6 +1393,10 @@ Worker _workerOf(Object outcome) => outcome is Worker
 /// How long a cancelled call waits for a change of the share under way: as
 /// long as a [Probe] for its echo.
 const Duration _settleLimit = Duration(seconds: 5);
+
+/// How long a worker has nothing to do after a cancelled call that opens a file
+/// before it gets an echo.
+const Duration _restAfterCancel = Duration(milliseconds: 200);
 
 /// How long a disconnect waits for the uploads and copies it cuts short to
 /// remove their temporary files.

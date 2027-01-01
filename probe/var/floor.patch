@@ -1,0 +1,15 @@
+diff --git a/lib/src/pool/window.dart b/lib/src/pool/window.dart
+index f84e2bf..d99defb 100644
+--- a/lib/src/pool/window.dart
++++ b/lib/src/pool/window.dart
+@@ -312,6 +312,10 @@ final class LinkBoard {
+       }
+     }
+     _m[_limited + d] = 0;
++    if (!write && now - _m[_apart] > _lately && _m[_pace] > 0) {
++      // What the link holds in a round trip is no queue, whatever it waits.
++      w = max(w, min(_m[_window + d].toDouble(), base * 1000000 / _m[_pace] + 4 * _minPart));
++    }
+     _m[_window + d] = min(max(w.round(), floor), pipelineMaxWindow);
+   }
+ }
