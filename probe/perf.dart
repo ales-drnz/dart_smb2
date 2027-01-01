@@ -275,6 +275,8 @@ late final Map<String, T> tests = {
   'photos4_1m': T((x) => Future.wait([for (var i = 0; i < 4; i++) p.readFile('$root/s$mib')]), inner: 4),
   'files8_5m': T((x) => Future.wait([for (var i = 0; i < 8; i++) p.readFile('$root/s${5 * mib}')]), inner: 2),
   'read1m_x6': T((x) async { for (var i = 0; i < 6; i++) { await p.readFile('$root/s$mib'); } }, inner: 2),
+  'down5m_x4': T((x) async { for (var i = 0; i < 4; i++) { check(await p.downloadToFile('$root/s${5 * mib}', '${tmp.path}/d'), 5 * mib); } }, inner: 2),
+  'sf5m_x4': T((x) async { for (var i = 0; i < 4; i++) { await drain('$root/s${5 * mib}', 5 * mib); } }, inner: 2),
   'read5m_x4': T((x) async { for (var i = 0; i < 4; i++) { await p.readFile('$root/s${5 * mib}'); } }, inner: 2),
   'range2m_x6': T((x) async { for (var i = 0; i < 6; i++) { await p.readFileRange('$root/s${5 * mib}', offset: mib, length: 2 * mib); } }, inner: 2),
   'range1m_x12': T((x) => Future.wait([for (var i = 0; i < 12; i++) p.readFileRange('$root/s${20 * mib}', offset: i * mib, length: mib)]), inner: 4),

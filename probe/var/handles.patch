@@ -1,0 +1,35 @@
+diff --git a/lib/src/pool/worker.dart b/lib/src/pool/worker.dart
+index 22147da..9cc0ad1 100644
+--- a/lib/src/pool/worker.dart
++++ b/lib/src/pool/worker.dart
+@@ -105,6 +105,7 @@ final class Worker {
+   /// one request.
+   bool get endedLong => _endedLong;
+   bool _endedLong = false;
++  int _inARow = 0;
+ 
+   /// Whether the last data it got was the listing of a large directory.
+   bool get endedListing => _endedListing;
+@@ -112,10 +113,18 @@ final class Worker {
+ 
+   void _noteData(Request<Object?> request, Object? value) {
+     _lastData = _active;
+-    _endedLong =
+-        (request is ReadFile || request is ReadRange) &&
+-        value is NativeBytes &&
+-        value.length > firstRead;
++    final bytes = switch (value) {
++      NativeBytes(:final length) => length,
++      (Opened(), NativeBytes(:final length)) => length,
++      final int filled => filled,
++      _ => 0,
++    };
++    // The reads of an open file are one long read, in parts.
++    _inARow = switch (request) {
++      ReadHandle() || ReadHandleInto() => _inARow + bytes,
++      _ => bytes,
++    };
++    _endedLong = _inARow > firstRead;
+     _endedListing = switch (value) {
+       final List<Smb2DirEntry> entries => entries.length >= _largeListing,
+       (_, _, final List<Smb2DirEntry> entries) =>
