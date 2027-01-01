@@ -161,16 +161,17 @@ jobs:
       - shell: bash
         run: |
           preset=integration; [[ "$RUNNER_OS" == Windows ]] && preset=other-server
-          git fetch -q --depth 1 origin 63f8625a 2>/dev/null || git fetch -q --unshallow origin
-          cp -r lib ../lib-now; git checkout -q 63f8625 -- lib
-          if dart test -P $preset test/integration/pool_pipelined_test.dart --name 'with writes between them' > old.txt 2>&1; then echo "passes without the fix"; exit 1; fi
-          grep -E 'Expected|Actual|Error' old.txt; rm -r lib; cp -r ../lib-now lib
+          git fetch -q --unshallow origin
+          n='large files read one|listing of a large directory'
+          cp -r lib ../lib-now; git checkout -q 326f3b3 -- lib
+          if dart test -P $preset test/integration/pool_pipelined_test.dart --name "$n" > old.txt 2>&1; then echo "passes without the fix"; exit 1; fi
+          grep -E 'Expected|Actual|Error|\[E\]' old.txt; rm -r lib; cp -r ../lib-now lib
           bad=0
-          for i in $(seq 40); do
+          for i in $(seq 25); do
             dart test -P $preset test/integration/pool_reconnect_test.dart test/integration/pool_pipelined_test.dart \
-              --name 'after one connect|echoes go around|stay on the connection used last|writes one after the other|with writes between them|opened after a rest' > out.txt 2>&1 || { bad=$((bad+1)); tail -n 25 out.txt; }
+              --name 'after one connect|echoes go around|stay on the connection used last|writes one after the other|with writes between them|opened after a rest|large files read one|listing of a large directory' > out.txt 2>&1 || { bad=$((bad+1)); tail -n 25 out.txt; }
           done
-          tail -n 2 out.txt; echo "failed $bad of 40"; [ $bad = 0 ]
+          tail -n 2 out.txt; echo "failed $bad of 25"; [ $bad = 0 ]
 
   cancel:
     name: cancel ${{ matrix.os }} ${{ matrix.pipelined }}

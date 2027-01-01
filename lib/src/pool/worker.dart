@@ -20,6 +20,7 @@ import '../smb2_cancel_token.dart';
 import '../smb2_client.dart' show firstRead;
 import '../smb2_error_type.dart';
 import '../smb2_exception.dart';
+import '../smb2_types.dart';
 import 'buffers.dart';
 import 'file_identity.dart';
 import 'protocol.dart';
@@ -32,40 +33,12 @@ Duration debugClockAhead = Duration.zero;
 
 DateTime _now() => DateTime.now().add(debugClockAhead);
 
-/// A time a worker had something to do.
-@internal
-typedef WorkSpan = ({DateTime from, DateTime to});
-
-/// Which of the workers whose last times at work are [spans], all with
-/// nothing to do now, has the connection to use next.
-///
-/// The one used last: after a rest of some 200 ms the TCP of the server
-/// starts again from a few packets, and a reply longer than those takes more
-/// round trips. When others worked next to it, at least half as long, the
-/// first of them to end: they shared a burst, as the covers of a folder, and
-/// the last to end is the one whose TCP sends the least at once.
-@internal
-int readiest(List<WorkSpan> spans) {
-  var last = 0;
-  for (var i = 1; i < spans.length; i++) {
-    if (spans[i].to.isAfter(spans[last].to)) last = i;
-  }
-  final (:from, :to) = spans[last];
-  var first = last;
-  for (var i = 0; i < spans.length; i++) {
-    final s = spans[i];
-    if (s.to.isAfter(from) &&
-        s.to.difference(s.from) * 2 >= to.difference(from) &&
-        to.difference(s.to) < _rest &&
-        s.to.isBefore(spans[first].to)) {
-      first = i;
-    }
-  }
-  return first;
-}
-
 /// After how long a rest the TCP of a server starts again from a few packets.
 const Duration _rest = Duration(milliseconds: 200);
+
+/// The entries of a listing that is longer than what the TCP of a server sends
+/// at first.
+const int _largeListing = 100;
 
 /// One worker isolate: its connection, the requests it is serving, and
 /// the replies nobody waits for any more.
@@ -119,25 +92,37 @@ final class Worker {
   /// does not on every platform (Android, iOS).
   DateTime _active = _now();
 
-  /// The last time the server sent it data: reads and listings alone, as an
-  /// echo or a write leaves the TCP of the server as it was.
-  WorkSpan get lastWork => (from: _dataFrom, to: _dataTo);
-  DateTime _dataFrom = _now();
-  DateTime _dataTo = _now();
+  /// When the server last sent it data: reads and listings alone, as an echo
+  /// or a write leaves the TCP of the server as it was.
+  DateTime get lastData => _lastData;
+  DateTime _lastData = _now();
 
   /// Whether the server has sent it no data for so long that its TCP has
   /// begun to slow down ([_rest]).
-  bool get hasRested => _now().difference(_dataTo) >= _rest;
+  bool get hasRested => _now().difference(_lastData) >= _rest;
 
   /// Whether the last data it got was a whole file, or a range, of more than
-  /// one request: what the line lost meanwhile still slows its TCP down.
+  /// one request.
   bool get endedLong => _endedLong;
   bool _endedLong = false;
 
-  static bool _isLong(Request<Object?> r, Object? value) =>
-      (r is ReadFile || r is ReadRange) &&
-      value is NativeBytes &&
-      value.length > firstRead;
+  /// Whether the last data it got was the listing of a large directory.
+  bool get endedListing => _endedListing;
+  bool _endedListing = false;
+
+  void _noteData(Request<Object?> request, Object? value) {
+    _lastData = _active;
+    _endedLong =
+        (request is ReadFile || request is ReadRange) &&
+        value is NativeBytes &&
+        value.length > firstRead;
+    _endedListing = switch (value) {
+      final List<Smb2DirEntry> entries => entries.length >= _largeListing,
+      (_, _, final List<Smb2DirEntry> entries) =>
+        entries.length >= _largeListing,
+      _ => false,
+    };
+  }
 
   static bool _bringsData(Request<Object?> r) => switch (r) {
     ReadFile() ||
@@ -595,10 +580,6 @@ final class Worker {
     final id = _nextId++;
     _active = _now();
     if (load == 0) _heard = _active;
-    if (_bringsData(request) &&
-        !_pending.values.any((p) => _bringsData(p.request))) {
-      _dataFrom = _active;
-    }
     final pending = _Pending<T>(id, request, path, chunk);
     _pending[id] = pending;
     if (cancelToken != null) {
@@ -656,10 +637,7 @@ final class Worker {
           return;
         }
         _interrupted = false;
-        if (_bringsData(pending.request)) {
-          _dataTo = _active;
-          _endedLong = _isLong(pending.request, value);
-        }
+        if (_bringsData(pending.request)) _noteData(pending.request, value);
         pending.unregister?.call();
         if (_dead) {
           pending.chunk?.release();
