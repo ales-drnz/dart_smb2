@@ -515,6 +515,25 @@ void main() {
     }
   });
 
+  test('large files read one after the other go around the workers', () async {
+    final pool = await connectPool(workers: 4, pipelined: true);
+    try {
+      expect(await usedBy(pool, () => pool.readFile(bigFile)), 4);
+      expect(
+        await usedBy(
+          pool,
+          () => pool.readFileRange(bigFile, length: 2 * 1024 * 1024),
+        ),
+        4,
+      );
+      // The small reads after them keep theirs, from the second on.
+      await pool.readFileRange(bigFile, length: 100);
+      expect(await usedBy(pool), 1);
+    } finally {
+      await pool.disconnect();
+    }
+  });
+
   test('files opened after a rest go around the workers', () async {
     final pool = await connectPool(workers: 4, pipelined: true);
     Future<void> rested(Future<void> Function() call) async {
