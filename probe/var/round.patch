@@ -1,0 +1,19 @@
+diff --git a/lib/src/pool/dispatcher.dart b/lib/src/pool/dispatcher.dart
+index 2b8acbe..9895445 100644
+--- a/lib/src/pool/dispatcher.dart
++++ b/lib/src/pool/dispatcher.dart
+@@ -473,7 +473,13 @@ abstract class _PoolCore {
+             slot.files == best.files)
+           slot,
+     ];
+-    final ready = equals[readiest([for (final s in equals) s.worker.lastWork])];
++    var li = 0;
++    for (var i = 1; i < equals.length; i++) {
++      if (equals[i].worker.lastWork.to.isAfter(equals[li].worker.lastWork.to)) li = i;
++    }
++    final ready = equals[li];
++    // Those that shared a burst are all as warm: they go around.
++    if (readiest([for (final s in equals) s.worker.lastWork]) != li) return best;
+     // On a line that loses packets a connection sends less after each loss,
+     // and long reads that all went to one would be slower than on several.
+     if (ready.worker.endedLong) return best;
