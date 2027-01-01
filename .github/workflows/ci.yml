@@ -170,16 +170,14 @@ jobs:
         run: |
           preset=integration; [[ "$RUNNER_OS" == Windows ]] && preset=other-server
           git fetch -q --unshallow origin
-          n='large files read one|listing of a large directory'
-          cp -r lib ../lib-now; git checkout -q 326f3b3 -- lib
-          if dart test -P $preset test/integration/pool_pipelined_test.dart --name "$n" > old.txt 2>&1; then echo "passes without the fix"; exit 1; fi
-          grep -E 'Expected|Actual|Error|\[E\]' old.txt; rm -r lib; cp -r ../lib-now lib
-          bad=0
-          for i in $(seq 25); do
-            dart test -P $preset test/integration/pool_reconnect_test.dart test/integration/pool_pipelined_test.dart \
-              --name 'after one connect|echoes go around|stay on the connection used last|writes one after the other|with writes between them|opened after a rest|large files read one|listing of a large directory' > out.txt 2>&1 || { bad=$((bad+1)); tail -n 25 out.txt; }
-          done
-          tail -n 2 out.txt; echo "failed $bad of 25"; [ $bad = 0 ]
+          n='a handle changes a file once|gives up on writeFile|cancel just after checkConnections'
+          t="test/integration/pool_pipelined_test.dart test/integration/pool_slow_link_test.dart test/integration/pool_checks_test.dart"
+          cp -r lib ../lib-now; git checkout -q 8a83df2 -- lib
+          dart test -P $preset $t --name "$n" > old.txt 2>&1 || true
+          echo "== before"; grep -E 'Expected|Actual|Error|\[E\]|^[0-9:]+ .*(passed|failed)' old.txt | tail -n 40
+          rm -r lib; cp -r ../lib-now lib; bad=0
+          for i in $(seq 8); do dart test -P $preset $t --name "$n" > out.txt 2>&1 || { bad=$((bad+1)); tail -n 40 out.txt; }; done
+          echo "== after"; tail -n 2 out.txt; echo "failed $bad of 8"; [ $bad = 0 ] && [ $(grep -c '\[E\]' old.txt) -ge 4 ]
 
   cancel:
     name: cancel ${{ matrix.os }} ${{ matrix.pipelined }}
