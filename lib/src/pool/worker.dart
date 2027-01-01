@@ -14,7 +14,6 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
 
-import '../client/pool_io.dart' show firstRead;
 import '../ffi/owned_list.dart';
 import '../ffi/wake.dart';
 import '../smb2_cancel_token.dart';
