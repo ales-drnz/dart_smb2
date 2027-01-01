@@ -473,10 +473,18 @@ abstract class _PoolCore {
             slot.files == best.files)
           slot,
     ];
-    final ready = equals[readiest([for (final s in equals) s.worker.lastWork])];
+    // The one used last: after a rest of some 200 ms the TCP of the server
+    // starts again from a few packets, and a reply longer than those takes
+    // more round trips.
+    final ready = equals.reduce(
+      (a, b) => b.worker.lastData.isAfter(a.worker.lastData) ? b : a,
+    );
     // On a line that loses packets a connection sends less after each loss,
     // and long reads that all went to one would be slower than on several.
     if (ready.worker.endedLong) return best;
+    // A large listing warms its connection, and the covers of the folder take
+    // them all: behind one the reads go around, so that each has its turn.
+    if (ready.worker.endedListing && !_lists(request)) return best;
     // A file stays where it is opened, and its reads may be long. Behind a
     // rest the opens go around: a stream would fill the link sooner on a
     // connection that is still half warm, and the calls next to it would
@@ -484,8 +492,11 @@ abstract class _PoolCore {
     return request is OpensHandle && ready.worker.hasRested ? best : ready;
   }
 
-  /// Whether [best] is taken for its connection, among the pipelined workers
-  /// with nothing to do ([readiest]). A sync worker is held by each call and
+  static bool _lists(Request<Object?>? request) =>
+      request is ListDirectory || request is ListDirectoryIds;
+
+  /// Whether [best] is not taken by turns but for its connection, among the
+  /// pipelined workers with nothing to do ([_pickAmong]). A sync worker is held by each call and
   /// by the close after it, so there the calls keep going around. So do the
   /// writes everywhere: on a line that loses packets a connection sends less
   /// after each loss, and one that carried them all would be the slowest.

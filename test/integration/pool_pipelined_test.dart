@@ -534,6 +534,28 @@ void main() {
     }
   });
 
+  test('a read after the listing of a large directory goes around', () async {
+    final pool = await connectPool(workers: 4, pipelined: true);
+    final folder = scratch.path('large');
+    try {
+      await pool.mkdir(folder);
+      await Future.wait([
+        for (var i = 0; i < 100; i++)
+          pool.writeFile('$folder/$i', Uint8List(0)),
+      ]);
+      expect(await usedBy(pool, () => pool.listDirectory(folder)), 1);
+      var turn = 0;
+      Future<void> inTurn(String folder) => (turn++).isEven
+          ? pool.listDirectory(folder)
+          : pool.readFileRange(bigFile, length: 100);
+      expect(await usedBy(pool, () => inTurn(folder)), greaterThan(1));
+      // Behind a small one they stay.
+      expect(await usedBy(pool, () => inTurn(tree)), 1);
+    } finally {
+      await pool.disconnect();
+    }
+  });
+
   test('files opened after a rest go around the workers', () async {
     final pool = await connectPool(workers: 4, pipelined: true);
     Future<void> rested(Future<void> Function() call) async {
