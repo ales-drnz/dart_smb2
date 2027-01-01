@@ -200,6 +200,12 @@ late final Map<String, T> tests = {
     if (warm) await same(x, 20 * mib);
     await admin.deleteFile(x);
   }),
+  for (final n in [1, 2, 3]) 'upload_20m_s$n': T((x) async => check(await p.uploadFile('${tmp.path}/s20', x), 20 * mib), post: (x) async {
+    for (var i = 0; i < n; i++) {
+      await p.stat(x);
+    }
+    await admin.deleteFile(x);
+  }),
   'download_20m': T((x) async => check(await p.downloadToFile('$root/s${20 * mib}', '${tmp.path}/d'), 20 * mib), post: (x) async {
     if (warm) {
       final b = File('${tmp.path}/d').readAsBytesSync();
