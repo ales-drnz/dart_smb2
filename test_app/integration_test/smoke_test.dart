@@ -76,6 +76,7 @@ Future<List<Smb2ShareInfo>> _listShares() async {
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  Timer.periodic(const Duration(seconds: 5), (_) => print('ALIVE'));
 
   group('offline', () {
     testWidgets('libsmb2 loads and a client starts unconnected', (_) async {
@@ -198,12 +199,19 @@ void _serverGroup({required bool pipelined}) {
 
     testWidgets('writes, renames and deletes', (_) async {
       final data = Uint8List.fromList(List.generate(70000, (i) => i & 0xff));
+      print('STEP 1');
       await pool.writeFile('$dir/a.bin', data);
+      print('STEP 2');
       await pool.rename('$dir/a.bin', '$dir/b.bin');
+      print('STEP 3');
       expect(await pool.readFile('$dir/b.bin'), data);
+      print('STEP 4');
       await pool.streamWrite('$dir/c.bin', Stream.fromIterable([data, data]));
+      print('STEP 5');
       expect((await pool.stat('$dir/c.bin')).size, data.length * 2);
+      print('STEP 6');
       await pool.deleteFile('$dir/b.bin');
+      print('STEP 7');
       expect(await pool.exists('$dir/b.bin'), isFalse);
     });
 
