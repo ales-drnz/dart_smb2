@@ -474,6 +474,9 @@ abstract class _PoolCore {
           slot,
     ];
     final ready = equals[readiest([for (final s in equals) s.worker.lastWork])];
+    // On a line that loses packets a connection sends less after each loss,
+    // and long reads that all went to one would be slower than on several.
+    if (ready.worker.endedLong) return best;
     // A file stays where it is opened, and its reads may be long. Behind a
     // rest the opens go around: a stream would fill the link sooner on a
     // connection that is still half warm, and the calls next to it would
