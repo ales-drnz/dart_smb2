@@ -76,6 +76,7 @@ jobs:
           export PROGS=perf; probe/build.sh v82 ../v82; case "${{ inputs.mode }}" in
             at-*) M="${{ inputs.mode }}"; mkdir ../at; cp -r hook pubspec.yaml ../at/; git archive "${M#at-}" lib | tar -x -C ../at; probe/build.sh new ../at;;
             aa) probe/build.sh new ../v82;;
+            var-*) M="${{ inputs.mode }}"; git apply "probe/var/${M#var-}.patch"; git diff lib; probe/build.sh new "$PWD";;
             pick-*) python3 probe/pick.py "${{ inputs.mode }}"; git diff lib; probe/build.sh new "$PWD";;
             pace-*) M="${{ inputs.mode }}"; sed -i "s|5 \* _minPart ~/ 2|${M#pace-} * _minPart ~/ 2|" lib/src/pool/window.dart; grep -n "_minPart ~/ 2 " lib/src/pool/window.dart | grep "${M#pace-} \*"; probe/build.sh new "$PWD";;
             *) probe/build.sh new "$PWD";;
@@ -91,6 +92,22 @@ jobs:
             ./rig.sh shape $l; echo "$l: $(docker exec $RIG-tc-cli ping -c 100 -i 0.02 -q "$ip" | tail -1)"
           done
           docker exec $RIG-tc-smb ip link show eth0 | head -1; ./rig.sh down
+      - name: The steps of the window, with packets lost
+        if: inputs.mode == 'steps'
+        run: |
+          mkdir ../cur; cp -r lib hook pubspec.yaml ../cur/
+          python3 - ../cur/lib/src/pool/window.dart <<'PY'
+          import sys
+          f=sys.argv[1]; s=open(f).read(); a='    _m[_limited + d] = 0;\n    _m[_window + d] = min(max(w.round(), floor), pipelineMaxWindow);\n'
+          assert s.count(a)==1
+          s=s.replace(a,"    stderr.writeln('STEP ${now ~/ 1000} ${write ? 'w' : 'r'} took $took last $last base $base target $target pace ${_m[_pace]} lim ${_m[_limited + d]} start ${_m[_startup + d]} win ${_m[_window + d] ~/ 1024} -> ${w ~/ 1024}');\n"+a).replace("import 'dart:ffi';","import 'dart:ffi';\nimport 'dart:io' show stderr;")
+          open(f,'w').write(s)
+          PY
+          export PROGS=lossy; probe/build.sh v82 ../v82; probe/build.sh cur ../cur; cd probe; mkdir -p out
+          one() { export RIG=smb83-t$1; ./rig.sh up >/dev/null; sleep 4; QL=1000 ./rig.sh shape 5 100mbit 0.5; H=$(./rig.sh ip)
+            (while sleep .01; do docker exec $RIG-tc-smb ss -tinH state established sport = :445; done > out/ss-$1.txt 2>/dev/null) & W=$!
+            timeout 120 ./rig.sh run /w/$1/bundle/bin/lossy $H 4 40 > out/steps-$1.txt 2>&1; kill $W; ./rig.sh down; }
+          one v82 & one cur & wait; grep -h took out/steps-v82.txt | grep READ | awk '{s+=$4}END{print "v82", s/NR}'; grep READ out/steps-cur.txt | grep took | awk '{s+=$4}END{print "cur", s/NR}'
       - name: Trace
         if: inputs.mode == 'trace'
         run: |
@@ -103,7 +120,7 @@ jobs:
             timeout 120 ./rig.sh run /w/$1/bundle/bin/trace $H $H ${W#slow-} 1 300 /tmp > out/trace-$1.txt 2>&1; ./rig.sh down; }
           one v82 & one mid & one cur & wait; tail -n 30 out/trace-*.txt
       - name: Measure
-        if: inputs.mode != 'trace'
+        if: inputs.mode != 'trace' && inputs.mode != 'steps'
         env:
           LINKS: ${{ matrix.links }}
           SHARD: ${{ matrix.shard }}
@@ -111,7 +128,7 @@ jobs:
           T: 1800
         run: python3 probe/screen.py run 2
       - name: Rows
-        if: always() && inputs.mode != 'trace'
+        if: always() && inputs.mode != 'trace' && inputs.mode != 'steps'
         run: cd probe; python3 screen.py read -a; grep -hE 'ERROR|did not|Error' out/*.txt || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
