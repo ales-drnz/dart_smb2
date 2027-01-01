@@ -19,11 +19,13 @@ jobs:
         run: |
           date
           find "$HOME/tizen-studio/tools/certificate-generator" -type f | while read -r f; do
-            for how in "x509 -inform PEM -in" "x509 -inform DER -in"; do openssl $how "$f" -noout -subject -dates 2>/dev/null && echo "  ^ $f"; done; done
+            for how in "x509 -inform PEM -in" "x509 -inform DER -in"; do openssl $how "$f" -noout -subject -dates 2>/dev/null && echo "  ^ $f"; done; done || true
+          find "$HOME/tizen-studio/tools/certificate-generator" -type f | grep -v default-root
           find "$HOME/tizen-studio/tools/certificate-generator" -name '*.p12' -ls
       - name: Make one, today and yesterday
         run: |
           export PATH="$HOME/tizen-studio/tools/ide/bin:$PATH"
+          set +e
           one() { rm -rf "$HOME/tizen-studio-data/keystore"; dbus-run-session -- bash -c "echo tizen | gnome-keyring-daemon --unlock >/dev/null; $1 tizen certificate -a tizen -p tizen -f tizen"; echo "== [$1] exit $?"; }
           one ''; one "faketime '2026-12-31 12:00:00'" || true
           find "$HOME/tizen-studio-data" -name '*.log' | while read -r f; do echo "== $f"; tail -n 40 "$f"; done
