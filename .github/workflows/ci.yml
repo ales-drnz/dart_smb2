@@ -857,7 +857,7 @@ jobs:
           sudo add-apt-repository -y ppa:deadsnakes/ppa
           sudo apt-get update
           sudo apt-get install -y libncurses5 python3.8=3.8.20-1+jammy1 libpython3.8=3.8.20-1+jammy1 \
-            gettext dbus-x11 gnome-keyring
+            gettext dbus-x11 gnome-keyring faketime
           curl -fsSL https://download.tizen.org/sdk/Installer/tizen-sdk_10.0/web-cli_Tizen_SDK_10.0_ubuntu-64.bin -o install.bin
           # The installer of 03-11-2025, 401290863 bytes: the site publishes
           # no checksum, so a new one fails here until this is moved.
@@ -873,9 +873,11 @@ jobs:
           echo "$HOME/tizen-studio/tools/ide/bin" >> "$GITHUB_PATH"
       - name: Certificate profile
         run: |
+          # From 01-01-2027 the tool of this SDK fails to make a certificate:
+          # it is made with the date of the day before.
           dbus-run-session -- bash -c "
           echo tizen | gnome-keyring-daemon --unlock &&
-          tizen certificate -a tizen -p tizen -f tizen &&
+          faketime '2026-12-31 12:00:00' tizen certificate -a tizen -p tizen -f tizen &&
           tizen security-profiles add -n tizen -a $HOME/tizen-studio-data/keystore/author/tizen.p12 -p tizen
           "
       - name: flutter-tizen
