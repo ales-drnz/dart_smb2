@@ -1,0 +1,17 @@
+diff --git a/lib/src/pool/dispatcher.dart b/lib/src/pool/dispatcher.dart
+index e357537..8401037 100644
+--- a/lib/src/pool/dispatcher.dart
++++ b/lib/src/pool/dispatcher.dart
+@@ -484,7 +484,11 @@ abstract class _PoolCore {
+     if (ready.worker.endedLong) return best;
+     // A large listing warms its connection, and the covers of the folder take
+     // them all: behind one the reads go around, so that each has its turn.
+-    if (ready.worker.endedListing && !_lists(request)) return best;
++    if (ready.worker.endedListing && !_lists(request)) {
++      return equals.reduce(
++        (a, b) => b.worker.lastData.isBefore(a.worker.lastData) ? b : a,
++      );
++    }
+     // A file stays where it is opened, and its reads may be long. Behind a
+     // rest the opens go around: a stream would fill the link sooner on a
+     // connection that is still half warm, and the calls next to it would
