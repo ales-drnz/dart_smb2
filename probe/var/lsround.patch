@@ -1,0 +1,32 @@
+diff --git a/lib/src/pool/dispatcher.dart b/lib/src/pool/dispatcher.dart
+index 2b8acbe..a0824ce 100644
+--- a/lib/src/pool/dispatcher.dart
++++ b/lib/src/pool/dispatcher.dart
+@@ -477,6 +477,7 @@ abstract class _PoolCore {
+     // On a line that loses packets a connection sends less after each loss,
+     // and long reads that all went to one would be slower than on several.
+     if (ready.worker.endedLong) return best;
++    if (ready.worker.endedListing && request is! ListDirectory && request is! ListDirectoryIds) return best;
+     // A file stays where it is opened, and its reads may be long. Behind a
+     // rest the opens go around: a stream would fill the link sooner on a
+     // connection that is still half warm, and the calls next to it would
+diff --git a/lib/src/pool/worker.dart b/lib/src/pool/worker.dart
+index e922397..608bca4 100644
+--- a/lib/src/pool/worker.dart
++++ b/lib/src/pool/worker.dart
+@@ -133,6 +133,7 @@ final class Worker {
+   /// one request: what the line lost meanwhile still slows its TCP down.
+   bool get endedLong => _endedLong;
+   bool _endedLong = false;
++  bool endedListing = false;
+ 
+   static bool _isLong(Request<Object?> r, Object? value) =>
+       (r is ReadFile || r is ReadRange) &&
+@@ -659,6 +660,7 @@ final class Worker {
+         if (_bringsData(pending.request)) {
+           _dataTo = _active;
+           _endedLong = _isLong(pending.request, value);
++          endedListing = pending.request is ListDirectory || pending.request is ListDirectoryIds;
+         }
+         pending.unregister?.call();
+         if (_dead) {
