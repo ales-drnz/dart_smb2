@@ -1,0 +1,12 @@
+diff --git a/lib/src/pool/dispatcher.dart b/lib/src/pool/dispatcher.dart
+index 2b8acbe..5428fd0 100644
+--- a/lib/src/pool/dispatcher.dart
++++ b/lib/src/pool/dispatcher.dart
+@@ -476,7 +476,6 @@ abstract class _PoolCore {
+     final ready = equals[readiest([for (final s in equals) s.worker.lastWork])];
+     // On a line that loses packets a connection sends less after each loss,
+     // and long reads that all went to one would be slower than on several.
+-    if (ready.worker.endedLong) return best;
+     // A file stays where it is opened, and its reads may be long. Behind a
+     // rest the opens go around: a stream would fill the link sooner on a
+     // connection that is still half warm, and the calls next to it would
