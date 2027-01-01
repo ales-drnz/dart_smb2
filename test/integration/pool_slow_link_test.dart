@@ -232,6 +232,35 @@ void main() {
     });
   }
 
+  test('a disconnect that gives up on writeFile ends it', () async {
+    // Each request of the write takes a second and a half to be there.
+    proxy.requestDelay = const Duration(milliseconds: 1500);
+    final pool = await connectPool(
+      workers: 1,
+      host: proxy.host,
+      pipelined: true,
+      timeout: const Duration(seconds: 30),
+    );
+    const all = 96 << 20;
+    final path = scratch.path('given_up');
+    final write = pool.writeFile(path, Uint8List(all))..ignore();
+    await Future<void>.delayed(const Duration(seconds: 2));
+    await pool.disconnect();
+    await expectLater(write, throwsA(isA<Smb2Exception>()));
+    // The request on its way may still land, and no other after it.
+    await Future<void>.delayed(const Duration(seconds: 4));
+    final size = File(hostPath(path)).lengthSync();
+    await Future<void>.delayed(const Duration(seconds: 4));
+    expect(File(hostPath(path)).lengthSync(), size);
+    expect(size, lessThan(all));
+    final other = await connectPool(workers: 1);
+    try {
+      await other.deleteFile(path);
+    } finally {
+      await other.disconnect();
+    }
+  });
+
   test('a removal that fails again and again does not reconnect without '
       'end', () async {
     final local = File('${Directory.systemTemp.createTempSync('smb2').path}/up')

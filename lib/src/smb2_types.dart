@@ -244,7 +244,9 @@ final class Smb2Stat {
 @immutable
 @pragma('vm:deeply-immutable')
 final class Smb2DirEntry {
-  /// File or directory name (not a full path).
+  /// File or directory name (not a full path), as the server sent it. Check
+  /// it before you make a local path of it: a hostile server may send `..`
+  /// and separators in it.
   final String name;
 
   /// Metadata for this entry.

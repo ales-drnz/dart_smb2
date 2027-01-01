@@ -280,14 +280,34 @@ final class _Async {
   /// nothing before it.
   bool _onHandle(Call c, int id) {
     final io = _io[id];
-    if (io != null && (io.waiting.isNotEmpty || io.holds(c))) {
+    if (io != null && (io.waiting.isNotEmpty || io.holds(c)) ||
+        _duringLong(c, id)) {
       if (_down case final e?) throw e;
-      io.waiting.add(c);
+      (_io[id] ??= _HandleIo()).waiting.add(c);
       return true;
     }
     if (!_isTransfer(c)) return false;
     _transfer(c);
     return true;
+  }
+
+  /// Whether [c] changes, through handle [id], a file that a long read sent
+  /// before it is not done with.
+  bool _duringLong(Call c, int id) {
+    final changes = switch (c.request) {
+      WriteHandle(:final ordered) => ordered,
+      FtruncateHandle() => true,
+      _ => false,
+    };
+    if (!changes) return false;
+    final path = server.handles[id]?.path;
+    return path != null &&
+        _ops.values.any(
+          (o) =>
+              o is _LongRead &&
+              o.call.id < c.id &&
+              pathKey(o.path) == pathKey(path),
+        );
   }
 
   /// Whether [c] is a read or a write the lanes carry; one of nothing, or
@@ -332,7 +352,7 @@ final class _Async {
     if (io == null) return;
     while (io.waiting.isNotEmpty) {
       final c = io.waiting.first;
-      if (io.holds(c)) return;
+      if (io.holds(c) || _duringLong(c, id)) return;
       io.waiting.removeFirst();
       if (_isTransfer(c)) {
         _guard(c, () => _transfer(c));
@@ -774,6 +794,9 @@ final class _Async {
     }
     if (identical(_longNow, l)) _longNow = null;
     if (_broken != null) return;
+    for (final id in _io.keys.toList()) {
+      _advance(id);
+    }
     _nextLong();
     _nextTurns();
   }
