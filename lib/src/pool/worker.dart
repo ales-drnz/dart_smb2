@@ -18,6 +18,7 @@ import '../client/pool_io.dart' show firstRead;
 import '../ffi/owned_list.dart';
 import '../ffi/wake.dart';
 import '../smb2_cancel_token.dart';
+import '../smb2_client.dart' show firstRead;
 import '../smb2_error_type.dart';
 import '../smb2_exception.dart';
 import 'buffers.dart';
