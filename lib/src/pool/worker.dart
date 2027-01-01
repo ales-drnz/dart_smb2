@@ -654,8 +654,9 @@ final class Worker {
         var e = message.toException();
         if (_again.remove(id) && e.isCancelled) {
           if (_requeue(id)) return;
-          // Closing: its caller cancelled nothing.
-          if (_pending[id]?.path case final path) e = _gone(path);
+          // Closing: its caller cancelled nothing. One that did is not
+          // pending any more, and its failure says nothing of the line.
+          if (_pending[id] case final pending?) e = _gone(pending.path);
         }
         final abandoned = _abandoned.remove(id);
         abandoned?.chunk?.release();
@@ -728,7 +729,12 @@ final class Worker {
           closing: true,
         ).timeout(const Duration(seconds: 5));
       } catch (_) {
-        // Dead, stuck or failing: kill it below either way.
+        // Dead, stuck or failing: kill it below either way. The kill waits
+        // for the call it is in, and a long write would go on to its last
+        // byte: it stops between two of its requests.
+        for (final id in [..._pending.keys, ..._abandoned.keys]) {
+          _cancels?.signalToken(id);
+        }
       }
     }
     _isolate?.kill(priority: _killPriority);

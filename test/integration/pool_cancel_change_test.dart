@@ -77,6 +77,10 @@ void main() {
     'delete': (pool, path) => pool.deleteFile(path),
     'rename': (pool, path) => pool.rename(path, '$path.moved'),
     'replace': (pool, path) => pool.rename('$path.new', path, overwrite: true),
+    'writeFile': (pool, path) => pool.writeFile(path, Uint8List(16)),
+    'streamWrite': (pool, path) =>
+        pool.streamWrite(path, Stream.value(Uint8List(16))),
+    'truncate': (pool, path) => pool.truncate(path, 16),
   };
 
   /// Cancels [call] at one moment after the other of its first round trips,
@@ -87,6 +91,7 @@ void main() {
     final pool = await connectPool(workers: 3, host: proxy.host);
     final direct = await connectPool(workers: 1);
     final failed = <String>[];
+    var cancelled = 0;
     try {
       for (var ms = 0; ms < 60; ms += 6) {
         for (final MapEntry(key: name, value: change) in changes.entries) {
@@ -94,11 +99,12 @@ void main() {
           await direct.writeFile(path, Uint8List(size));
           await direct.writeFile('$path.new', Uint8List(16));
           final token = Smb2CancelToken();
-          final running = call(
-            pool,
-            path,
-            token,
-          ).then<void>((_) {}, onError: (Object _) {});
+          final running = call(pool, path, token).then<void>(
+            (_) {},
+            onError: (Object e) {
+              if (e is Smb2Exception && e.isCancelled) cancelled++;
+            },
+          );
           await Future<void>.delayed(Duration(milliseconds: ms));
           token.cancel();
           if (awaited) await running;
@@ -115,6 +121,7 @@ void main() {
       await direct.disconnect();
     }
     expect(failed, isEmpty);
+    expect(cancelled, isPositive, reason: 'every call ended by itself');
   }
 
   group('a change right after', () {

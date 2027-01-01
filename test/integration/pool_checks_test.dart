@@ -329,6 +329,38 @@ void main() {
       }
     });
 
+    test('a cancel just after checkConnections costs no connection', () async {
+      // Two seconds of replies: an echo behind them is back in time.
+      proxy.replyRate = 1 << 20;
+      final pool = await connectPool(
+        workers: 1,
+        host: proxy.host,
+        pipelined: false,
+      );
+      final path = scratch.path('cut');
+      File(hostPath(path)).writeAsBytesSync(Uint8List(2 << 20));
+      try {
+        final spawns = Worker.debugSpawns;
+        final token = Smb2CancelToken();
+        final read = pool.readFile(path, cancelToken: token)..ignore();
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        // As if nothing had come for long: the read is cut short at once.
+        debugClockAhead += const Duration(seconds: 6);
+        final check = pool.checkConnections();
+        token.cancel();
+        await expectLater(
+          read,
+          throwsA(
+            isA<Smb2Exception>().having((e) => e.isCancelled, 'cancel', isTrue),
+          ),
+        );
+        expect(await check, isTrue);
+        expect(Worker.debugSpawns, spawns);
+      } finally {
+        await pool.disconnect();
+      }
+    });
+
     test('checkConnections leaves a worker in a change alone', () async {
       final pool = await connectPool(workers: 1, host: proxy.host);
       try {
