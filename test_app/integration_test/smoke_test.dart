@@ -77,6 +77,14 @@ Future<List<Smb2ShareInfo>> _listShares() async {
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
+  // When a run hangs, the log of the device says whether this isolate still
+  // ran: `ALIVE 0` is there in every run.
+  var beats = 0;
+  void beat([Timer? _]) => debugPrint('ALIVE ${beats++}');
+  beat();
+  final heart = Timer.periodic(const Duration(seconds: 5), beat);
+  tearDownAll(heart.cancel);
+
   group('offline', () {
     testWidgets('libsmb2 loads and a client starts unconnected', (_) async {
       final client = Smb2Client();

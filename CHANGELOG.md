@@ -2,17 +2,19 @@
 
 **Changed**
 - In a pool with `pipelined` and several workers, small reads made one after the other, such as the covers of a list, are up to twice as fast on a connection with a long round trip.
-- In a pool with `pipelined`, other calls no longer wait behind a `readFile` or a `readFileRange` of several megabytes.
+- In a pool with `pipelined`, other calls wait much less behind a `readFile` or a `readFileRange` of several megabytes on most connections.
 - In a pool with `pipelined`, `readFile` of a large file is faster on a fast connection with a long round trip.
+- `streamWrite` fails with `cancelled` when its token is cancelled during the last `onProgress`, in every pool.
 - libsmb2 is now [libsmb2-r29](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r29).
 
 **Fixed**
 - A `deleteFile`, a `rename` or a write right after a cancelled read or write of the same file no longer fails with `inUse` or `accessDenied`.
 - A file that a cancelled call had opened no longer stays in use for other clients while the pool is idle.
 - A cancelled call no longer leaves its file open on a Windows server until the connection ends.
-- In a pool with `pipelined`, a call whose connection drops while its file is being closed no longer waits forever.
 - In a pool with `pipelined`, a change cancelled while it waited behind another call is no longer made.
-- In a pool with `pipelined`, a `disconnect` that gives up on its calls after five seconds closes their files on the server.
+- In a pool with `pipelined`, a `disconnect` that gives up on its calls after five seconds closes their files on the server, and the program no longer crashes as it ends.
+- In a pool with `pipelined`, a `writeFile` or a `writeFileRange` that `disconnect` gave up on no longer goes on writing.
+- A call cancelled right after `checkConnections` no longer makes it return `false` and replace a connection that works.
 
 ## [0.8.2] - 28-12-2026
 

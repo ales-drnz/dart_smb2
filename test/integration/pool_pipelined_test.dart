@@ -534,6 +534,36 @@ void main() {
     }
   });
 
+  for (final (what, read) in [
+    ('readFile', (Smb2Pool p, String path) => p.readFile(path)),
+    (
+      'readFileRange',
+      (Smb2Pool p, String path) => p.readFileRange(path, length: 3 << 20),
+    ),
+  ]) {
+    test('a handle changes a file once the $what before it is over', () async {
+      final pool = await connectPool(workers: 1, pipelined: true);
+      final path = scratch.path('behind_$what');
+      final old = pattern(3 << 20, 5);
+      try {
+        for (var i = 0; i < 10; i++) {
+          await pool.writeFile(path, old);
+          final handle = await pool.openFileWrite(path);
+          final bytes = read(pool, path)..ignore();
+          final change = i.isEven
+              ? pool.ftruncateHandle(handle, 0)
+              : handle.write(Uint8List(3 << 20));
+          expect(await bytes, old);
+          await change;
+          await handle.close();
+          expect(await pool.fileSize(path), i.isEven ? 0 : 3 << 20);
+        }
+      } finally {
+        await pool.disconnect();
+      }
+    });
+  }
+
   test('a read after the listing of a large directory goes around', () async {
     final pool = await connectPool(workers: 4, pipelined: true);
     final folder = scratch.path('large');
