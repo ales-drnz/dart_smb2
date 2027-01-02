@@ -48,7 +48,13 @@ void main() {
     'a stream left': (pool, path, token) {
       final left = Completer<void>();
       final sub = pool.streamFile(path, chunkSize: chunk).listen((_) {});
-      token.register(() => left.complete(sub.cancel()));
+      // It ends with no error of its own.
+      token.register(() async {
+        await sub.cancel();
+        left.completeError(
+          const Smb2Exception('Left', type: Smb2ErrorType.cancelled),
+        );
+      });
       return left.future;
     },
     'readChunks': (pool, path, token) =>
