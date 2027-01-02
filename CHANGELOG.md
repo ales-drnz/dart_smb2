@@ -4,6 +4,7 @@
 - In a pool with `pipelined` and several workers, small reads made one after the other, such as the covers of a list, are up to twice as fast on a connection with a long round trip.
 - In a pool with `pipelined`, other calls wait much less behind a `readFile` or a `readFileRange` of several megabytes on most connections.
 - In a pool with `pipelined`, `readFile` of a large file is faster on a fast connection with a long round trip.
+- In a pool with `pipelined`, `streamFile` of a large file over a local network is up to three times as fast from a server with a slow CPU.
 - `streamWrite` fails with `cancelled` when its token is cancelled during the last `onProgress`, in every pool.
 - libsmb2 is now [libsmb2-r29](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r29).
 
