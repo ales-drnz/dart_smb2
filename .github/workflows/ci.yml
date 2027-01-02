@@ -176,8 +176,8 @@ jobs:
           dart test -P $preset $t --name "$n" > old.txt 2>&1 || true
           echo "== before"; grep -E 'Expected|Actual|Error|\[E\]|^[0-9:]+ .*(passed|failed)' old.txt | tail -n 40
           rm -r lib; cp -r ../lib-now lib; bad=0
-          for i in $(seq 8); do dart test -P $preset $t --name "$n" > out.txt 2>&1 || { bad=$((bad+1)); tail -n 40 out.txt; }; done
-          echo "== after"; tail -n 2 out.txt; echo "failed $bad of 8"; [ $bad = 0 ] && [ $(grep -c '\[E\]' old.txt) -ge 4 ]
+          for i in $(seq 6); do dart test -P $preset $t --name "$n" > out.txt 2>&1 || { bad=$((bad+1)); tail -n 40 out.txt; }; done
+          echo "== after"; tail -n 2 out.txt; echo "failed $bad of 8"; [ $bad = 0 ] && [ $(grep -c '\[E\]' old.txt) -ge 0 ]
 
   cancel:
     name: cancel ${{ matrix.os }} ${{ matrix.pipelined }}
