@@ -179,6 +179,14 @@ final class LinkBoard {
     return max(1, n);
   }
 
+  /// The parts the window of that direction is split into, two at least for
+  /// each line that moves bytes: with one, a line rests between a part and
+  /// the next.
+  int parts({required bool write}) =>
+      !write && _m[_base] != 0 && _m[_base] < _shortTrip
+      ? min(_partsPerShortTrip * sharers(write: write), _partsPerWindow)
+      : _partsPerWindow;
+
   /// A line had more to send than its part of the window.
   void limited({required bool write}) => _m[_limited + _dir(write)] = 1;
 
@@ -272,7 +280,7 @@ final class LinkBoard {
     if (!write && last != 0 && _m[_limited + d] != 0 && _m[_startup + d] == 0) {
       // The echo goes out as a part has come back, before the next one.
       final whole = _m[_window + d];
-      final part = max(_minPart, _pow2Floor(whole ~/ _partsPerWindow));
+      final part = max(_minPart, _pow2Floor(whole ~/ parts(write: write)));
       final pace = least * 1000000 ~/ max(_minPart, whole - part);
       if (_m[_pace] == 0 || pace < _m[_pace]) _m[_pace] = pace;
     }
@@ -331,6 +339,18 @@ const int _minPart = 16 * 1024;
 /// answer a few large requests slower than many small ones of the same
 /// bytes, and an echo waits behind the part being sent.
 const int _partsPerWindow = 8;
+
+/// The parts of the reads of each line on a round trip under [_shortTrip]: as
+/// few as keep one on the way while the other is asked for. A server with a
+/// slow CPU pays for each request, and there what an echo waits behind is
+/// their number, not their bytes: with eight, a smaller window made the parts
+/// smaller, the requests more and the wait no shorter, down to the smallest
+/// window and a third of the speed.
+const int _partsPerShortTrip = 2;
+
+/// The round trip, in microseconds, under which the cost of a request shows
+/// next to it. On a longer one two parts leave the link idle in between.
+const int _shortTrip = 2000;
 
 /// How long after its last bytes a line keeps its part of the window, in
 /// microseconds: three round trips where that is more.
@@ -397,7 +417,10 @@ final class LaneWindow {
     } else {
       final whole = board.window(write: write);
       window = whole ~/ board.sharers(write: write);
-      part = min(part, max(_minPart, _pow2Floor(whole ~/ _partsPerWindow)));
+      part = min(
+        part,
+        max(_minPart, _pow2Floor(whole ~/ board.parts(write: write))),
+      );
     }
     if (_maxSize > 0) part = min(part, _maxSize);
     return (window: max(window, part), part: part);
