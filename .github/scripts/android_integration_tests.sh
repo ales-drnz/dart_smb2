@@ -36,12 +36,6 @@ for n in 1 2 3 4 5 6; do
   if [ "$status" -ne 124 ] && [ "$status" -ne 137 ]; then exit "$status"; fi
   # "00:01 +3: ...", after "+0: loading ...".
   if grep -E ' \+[0-9]+( ~[0-9]+)?( -[0-9]+)?: ' "$log" | grep -vq ': loading '; then
-    echo "::group::The app: its heartbeat and its threads"
-    timeout 30 adb -s "$device" logcat -d | grep ALIVE | tail -5 || true
-    timeout 60 adb -s "$device" root || true
-    timeout 60 adb -s "$device" wait-for-device || true
-    timeout 60 adb -s "$device" shell "debuggerd -b \$(pidof $app)" || true
-    echo "::endgroup::"
     echo "::group::The device's log"
     timeout 30 adb -s "$device" logcat -d -t 2000 || true
     echo "::endgroup::"
