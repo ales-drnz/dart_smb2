@@ -329,7 +329,7 @@ const int _firstWindow = 256 * 1024;
 /// trip where that is more.
 const int _target = 4000;
 
-const int _wholeParts = 2;
+const int _wholeParts = 4;
 
 /// The smallest part of a transfer: below it the cost of each request shows.
 const int _minPart = 16 * 1024;
