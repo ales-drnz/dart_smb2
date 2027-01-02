@@ -49,7 +49,11 @@ check "a run that fails is not" 1 1 fail pass
 check "nor one that hangs after a result" 1 1 hang pass
 rm -f "$scratch/adb"
 check "nor one that hangs inside its first test" 1 1 stuck pass
-expect_eq "what the device logged is asked for" \
-  "-s emulator-5554 logcat -d -t 2000" "$(cat "$scratch/adb")"
+expect_eq "what the app did and the device logged is asked for" \
+  "-s emulator-5554 logcat -d
+-s emulator-5554 root
+-s emulator-5554 wait-for-device
+-s emulator-5554 shell debuggerd -b \$(pidof com.alesdrnz.dart_smb2_test_app)
+-s emulator-5554 logcat -d -t 2000" "$(cat "$scratch/adb")"
 check "six mute runs fail" 1 6 mute mute mute mute mute mute pass
 finish
