@@ -28,6 +28,12 @@ final class Sim {
   /// Whether they read whole files.
   bool whole;
 
+  /// What the server takes for each request, one at a time, in microseconds.
+  int cost = 0;
+
+  /// When the server has served what is queued so far.
+  int _served = 0;
+
   int now = 1000000;
   late final int address = LinkBoard.allocate(lines);
   late final LinkBoard board = LinkBoard(address, clock: () => now);
@@ -49,7 +55,8 @@ final class Sim {
   Sim(this.bytesPerSecond, this.rtt, {this.lines = 4, this.whole = false});
 
   void _send(int bytes, void Function() back) {
-    final start = max(now + rtt ~/ 2, _free);
+    _served = max(now + rtt ~/ 2, _served) + cost;
+    final start = max(_served, _free);
     _free = start + (bytes * 1e6 / bytesPerSecond).round();
     _events.add((_free + rtt - rtt ~/ 2, back));
   }
@@ -172,6 +179,22 @@ void main() {
     });
   }
 
+  for (final whole in const [false, true]) {
+    for (final lines in const [1, 4]) {
+      test('a server slow at each request still fills a LAN, '
+          '${whole ? 'whole files' : 'streams'}, $lines at once', () {
+        final sim = Sim(120e6, 500, lines: lines, whole: whole)
+          // Four lines have four times the requests.
+          ..cost = lines == 1 ? 500 : 250
+          ..start();
+        sim.run(1000000);
+        final (filled, wait) = sim.run(3000000);
+        expect(filled, greaterThan(0.95));
+        expect(wait, lessThan(500 + 2 * 4000));
+      });
+    }
+  }
+
   test('a stream next to whole files has the short wait back', () {
     final sim = Sim(2.5e6, 10000, lines: 1, whole: true)..start();
     sim.run(3000000);
@@ -203,10 +226,10 @@ void main() {
   test('a link that gets slower shrinks the window, and back', () {
     final sim = Sim(120e6, 500)..start();
     sim.run(2000000);
-    final fast = sim.board.window(write: false);
     sim.bytesPerSecond = 12e6;
     sim.run(4000000);
-    expect(sim.board.window(write: false), lessThan(fast ~/ 2));
+    // Little more than the smallest, 128 KiB.
+    expect(sim.board.window(write: false), lessThan(256 * _kib));
     sim.bytesPerSecond = 120e6;
     sim.run(2000000);
     final (filled, _) = sim.run(1000000);
