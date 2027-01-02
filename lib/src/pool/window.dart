@@ -179,6 +179,11 @@ final class LinkBoard {
     return max(1, n);
   }
 
+  int parts({required bool write}) =>
+      !write && _m[_base] < 2000 && now - _m[_apart] > _lately
+      ? _wholeParts
+      : _partsPerWindow;
+
   /// A line had more to send than its part of the window.
   void limited({required bool write}) => _m[_limited + _dir(write)] = 1;
 
@@ -272,7 +277,7 @@ final class LinkBoard {
     if (!write && last != 0 && _m[_limited + d] != 0 && _m[_startup + d] == 0) {
       // The echo goes out as a part has come back, before the next one.
       final whole = _m[_window + d];
-      final part = max(_minPart, _pow2Floor(whole ~/ _partsPerWindow));
+      final part = max(_minPart, _pow2Floor(whole ~/ parts(write: write)));
       final pace = least * 1000000 ~/ max(_minPart, whole - part);
       if (_m[_pace] == 0 || pace < _m[_pace]) _m[_pace] = pace;
     }
@@ -323,6 +328,8 @@ const int _firstWindow = 256 * 1024;
 /// The wait behind the window it aims at, in microseconds: half the round
 /// trip where that is more.
 const int _target = 4000;
+
+const int _wholeParts = 2;
 
 /// The smallest part of a transfer: below it the cost of each request shows.
 const int _minPart = 16 * 1024;
@@ -397,7 +404,10 @@ final class LaneWindow {
     } else {
       final whole = board.window(write: write);
       window = whole ~/ board.sharers(write: write);
-      part = min(part, max(_minPart, _pow2Floor(whole ~/ _partsPerWindow)));
+      part = min(
+        part,
+        max(_minPart, _pow2Floor(whole ~/ board.parts(write: write))),
+      );
     }
     if (_maxSize > 0) part = min(part, _maxSize);
     return (window: max(window, part), part: part);
