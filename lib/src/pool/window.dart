@@ -171,7 +171,10 @@ final class LinkBoard {
 
   /// The lines that moved bytes lately, among which the window is split.
   int sharers({required bool write}) {
-    final since = now - max(_lately, 3 * _m[_base]);
+    final base = _m[_base];
+    final since =
+        now -
+        (base != 0 && base < _shortTrip ? 20000 : max(_lately, 3 * base));
     var n = 0;
     for (var i = _slots + _dir(write); i < _slots + 2 * _m[_lines]; i += 2) {
       if (_m[i] > since) n++;
@@ -182,7 +185,7 @@ final class LinkBoard {
   /// The parts the window of that direction is split into.
   int parts({required bool write}) =>
       !write && _m[_base] != 0 && _m[_base] < _shortTrip
-      ? _partsPerShortTrip * sharers(write: write)
+      ? _partsPerShortTrip
       : _partsPerWindow;
 
   /// A line had more to send than its part of the window.
