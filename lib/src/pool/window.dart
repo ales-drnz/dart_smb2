@@ -180,9 +180,7 @@ final class LinkBoard {
   }
 
   int parts({required bool write}) =>
-      !write && _m[_base] < 2000 && now - _m[_apart] > _lately
-      ? _wholeParts
-      : _partsPerWindow;
+      !write && _m[_base] != 0 && _m[_base] < 2000 ? 2 : _partsPerWindow;
 
   /// A line had more to send than its part of the window.
   void limited({required bool write}) => _m[_limited + _dir(write)] = 1;
@@ -328,8 +326,6 @@ const int _firstWindow = 256 * 1024;
 /// The wait behind the window it aims at, in microseconds: half the round
 /// trip where that is more.
 const int _target = 4000;
-
-const int _wholeParts = 4;
 
 /// The smallest part of a transfer: below it the cost of each request shows.
 const int _minPart = 16 * 1024;
