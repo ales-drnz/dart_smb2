@@ -195,6 +195,14 @@ final cutCloseCases = <Case>[
       ),
 ];
 
+/// A file read whole although its second read came short, or the connection
+/// ended at its close: never cut, and no error.
+final wholeFileCases = <Case>[
+  for (final (op, size) in [('preadfile', 300000), ('prange', 200000)])
+    ('close_cut_after_whole_read', op, ok(size)),
+  ('second_read_short', 'preadfile', ok(300000)),
+];
+
 /// A server on SMB 3 with its encryption off. A client that asks for it is
 /// refused for good: another try would end the same. On 3.1.1 the harness of
 /// libsmb2-scripts checks it, as the fake server's sessions are guest there
@@ -299,6 +307,7 @@ void main() {
     ('a disk found full at the close', diskFullCases),
     ('a close refused after a read', refusedCloseCases),
     ('a connection that ends at the close', cutCloseCases),
+    ('a whole file all the same', wholeFileCases),
     ('a server without encryption', sealCases),
   ]) {
     group(what, () {
