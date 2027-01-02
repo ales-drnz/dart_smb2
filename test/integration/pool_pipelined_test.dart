@@ -702,10 +702,13 @@ void main() {
       const kib = 1024;
       final [a, b] = poolWorkers(pool);
       // What any link starts with: nobody moves bytes, so a line that began
-      // now would have it all.
-      const start = (window: 256 * kib, subRead: 32 * kib);
-      expect(await a.readWindow(), start);
-      expect(await b.readWindow(), start);
+      // now would have it all, in two parts once the round trip is known to
+      // be short.
+      for (final w in [a, b]) {
+        final room = (await w.readWindow())!;
+        expect(room.window, 256 * kib);
+        expect(room.subRead, anyOf(32 * kib, 128 * kib));
+      }
       await Future.wait([
         for (var i = 0; i < 8; i++) pool.streamFile(bigFile).forEach((_) {}),
       ]);
@@ -715,7 +718,7 @@ void main() {
         expect(room.window, inInclusiveRange(32 * kib, 16 * 1024 * kib));
         expect(room.subRead, inInclusiveRange(16 * kib, 512 * kib));
       }
-      expect(x, isNot(start));
+      expect(x.window, isNot(256 * kib));
       expect(x, y);
     } finally {
       await pool.disconnect();
