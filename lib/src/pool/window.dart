@@ -179,8 +179,11 @@ final class LinkBoard {
     return max(1, n);
   }
 
+  /// The parts the window of that direction is split into.
   int parts({required bool write}) =>
-      !write && _m[_base] != 0 && _m[_base] < 2000 ? 2 : _partsPerWindow;
+      !write && _m[_base] != 0 && _m[_base] < _shortTrip
+      ? _partsPerShortTrip * sharers(write: write)
+      : _partsPerWindow;
 
   /// A line had more to send than its part of the window.
   void limited({required bool write}) => _m[_limited + _dir(write)] = 1;
@@ -334,6 +337,18 @@ const int _minPart = 16 * 1024;
 /// answer a few large requests slower than many small ones of the same
 /// bytes, and an echo waits behind the part being sent.
 const int _partsPerWindow = 8;
+
+/// The parts of the reads on a round trip under [_shortTrip]: as few as keep
+/// one on the way while the other is asked for. A server with a slow CPU
+/// pays for each request, and there what an echo waits behind is their
+/// number, not their bytes: with eight, a smaller window made the parts
+/// smaller, the requests more and the wait no shorter, down to the smallest
+/// window and a third of the speed.
+const int _partsPerShortTrip = 2;
+
+/// The round trip, in microseconds, under which the cost of a request shows
+/// next to it. On a longer one two parts leave the link idle in between.
+const int _shortTrip = 2000;
 
 /// How long after its last bytes a line keeps its part of the window, in
 /// microseconds: three round trips where that is more.
