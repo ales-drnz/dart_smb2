@@ -1,4 +1,4 @@
-## [0.8.4] - 30-12-2026
+## [0.8.4] - 02-01-2027
 
 **Changed**
 - In a pool with `pipelined` and several workers, small reads made one after the other, such as the covers of a list, are up to twice as fast on a connection with a long round trip.
@@ -9,6 +9,7 @@
 - libsmb2 is now [libsmb2-r29](https://github.com/ales-drnz/dart_smb2/releases/tag/libsmb2-r29).
 
 **Fixed**
+- `connect` with `seal: true` fails with `accessDenied` when the server asked for no proof of the password, instead of encrypting with keys that anyone can work out.
 - A `deleteFile`, a `rename` or a write right after a cancelled read or write of the same file no longer fails with `inUse` or `accessDenied`.
 - A file that a cancelled call had opened no longer stays in use for other clients while the pool is idle.
 - A cancelled call no longer leaves its file open on a Windows server until the connection ends.
