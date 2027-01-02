@@ -894,11 +894,10 @@ external void smb2_set_password(
   ffi.Pointer<ffi.Char> password,
 );
 
-/// The session the next connects of this context take the place of: the
-/// server closes it, with the files it has open, when it is still there and
-/// of the same user. 0, the default, for none. The id is what
-/// smb2_get_session_id() gave on a connection that has dropped since, never
-/// that of one in use. Added by libsmb2-scripts.
+/// Name the session of a lost connection that the next connect replaces. The
+/// server closes that session, and the files it still has open, if it belongs
+/// to the same user. The default is 0, for none, and it is 0 again once a
+/// server has granted the new session.
 @ffi.Native<ffi.Void Function(ffi.Pointer<smb2_context>, ffi.Uint64)>()
 external void smb2_set_previous_session_id(
   ffi.Pointer<smb2_context> smb2,
