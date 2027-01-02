@@ -185,7 +185,7 @@ final class LinkBoard {
   /// The parts the window of that direction is split into.
   int parts({required bool write}) =>
       !write && _m[_base] != 0 && _m[_base] < _shortTrip
-      ? _partsPerShortTrip
+      ? _partsPerShortTrip * sharers(write: write)
       : _partsPerWindow;
 
   /// A line had more to send than its part of the window.
